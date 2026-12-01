@@ -540,6 +540,11 @@ final class MotionArtworkStore: ObservableObject {
 
         lastScanFound = found
         isScanning = false
+        // New links can belong to the song already on screen, so let the player
+        // refresh its artwork instead of waiting for the next track.
+        if found > 0 {
+            NotificationCenter.default.post(name: .motionArtworkCacheChanged, object: nil)
+        }
         return found
     }
 
