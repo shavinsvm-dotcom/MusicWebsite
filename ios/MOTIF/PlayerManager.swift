@@ -853,7 +853,7 @@ final class PlayerManager: ObservableObject {
 
         if isShuffled, queue.count > 1 {
             return shuffleBag.lazy
-                .compactMap { id in queue.firstIndex { $0.id == id } }
+                .compactMap { id in self.queue.firstIndex { $0.id == id } }
                 .first
         }
 

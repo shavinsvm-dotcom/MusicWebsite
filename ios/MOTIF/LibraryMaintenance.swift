@@ -305,8 +305,8 @@ enum AudioTrimmer {
             guard length >= MemoryLayout<Float>.size else { continue }
 
             var chunk = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
-            chunk.withUnsafeMutableBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
+            chunk.withUnsafeMutableBufferPointer { destination in
+                guard let base = destination.baseAddress else { return }
                 _ = CMBlockBufferCopyDataBytes(
                     buffer,
                     atOffset: 0,
@@ -378,7 +378,6 @@ enum AudioTrimmer {
     ) -> (fileType: AVFileType, extensionName: String)? {
         let candidates: [(AVFileType, String)] = [
             (.m4a, "m4a"),
-            (.m4b, "m4b"),
             (.aiff, "aiff"),
             (.wav, "wav"),
             (.caf, "caf")
