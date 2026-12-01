@@ -112,9 +112,13 @@ final class PlayerManager: ObservableObject {
     var upNext: Track? { upNextTracks.first }
 
     var upNextTracks: [Track] {
-        guard let current,
-              let index = queue.firstIndex(where: { $0.id == current.id })
-        else { return [] }
+        guard let current else { return [] }
+        // Shuffle plays a fixed order for the whole cycle, so the queue panel
+        // can show exactly what is coming instead of a fresh guess.
+        if isShuffled {
+            return shuffleBag.compactMap { id in queue.first { $0.id == id } }
+        }
+        guard let index = queue.firstIndex(where: { $0.id == current.id }) else { return [] }
         return Array(queue.dropFirst(index + 1))
     }
 
@@ -145,6 +149,9 @@ final class PlayerManager: ObservableObject {
     private var itemStatusObservation: NSKeyValueObservation?
     private var wasPlayingBeforeInterruption = false
     private var navigationHistory: [Int] = []
+    /// Track IDs left in the current shuffle cycle. IDs survive the queue being
+    /// reordered or appended to, which indices do not.
+    private var shuffleBag: [UUID] = []
     private var lastWidgetTrackID: UUID?
     private var lastWidgetIsPlaying: Bool?
     private var lastWidgetElapsed: Double?
@@ -222,6 +229,7 @@ final class PlayerManager: ObservableObject {
             queue = [track]
             navigationHistory.removeAll()
         }
+        resetShuffleBag()
 
         // Re-selecting the current song from another playlist should still
         // adopt that playlist's queue instead of silently keeping the old one.
@@ -453,8 +461,45 @@ final class PlayerManager: ObservableObject {
         isShuffled.toggle()
         navigationHistory.removeAll()
         automixNextIndex = nil
+        resetShuffleBag()
         prepareAutomixAnalysis()
         prepareNextTrack()
+    }
+
+    /// Rebuilds the play order for a new shuffle cycle: every song in the queue
+    /// once, never the one already playing.
+    private func resetShuffleBag() {
+        guard isShuffled else {
+            shuffleBag.removeAll(keepingCapacity: true)
+            return
+        }
+        var identifiers = queue.map(\.id)
+        if let current {
+            identifiers.removeAll { $0 == current.id }
+        }
+        identifiers.shuffle()
+        shuffleBag = identifiers
+    }
+
+    /// Pops the next song of the cycle. A cycle only repeats when repeat is on,
+    /// which is what makes shuffle end instead of looping forever.
+    private func nextShuffledTrack() -> Track? {
+        guard isShuffled, queue.count > 1 else { return nil }
+
+        while let identifier = shuffleBag.first {
+            shuffleBag.removeFirst()
+            if identifier == current?.id { continue }
+            if let track = queue.first(where: { $0.id == identifier }) { return track }
+        }
+
+        guard repeatMode == .all else { return nil }
+        resetShuffleBag()
+        while let identifier = shuffleBag.first {
+            shuffleBag.removeFirst()
+            if identifier == current?.id { continue }
+            if let track = queue.first(where: { $0.id == identifier }) { return track }
+        }
+        return nil
     }
 
     func cycleRepeat() {
@@ -489,6 +534,7 @@ final class PlayerManager: ObservableObject {
         automixNextIndex = nil
         playbackError = nil
         current = track
+        shuffleBag.removeAll { $0 == track.id }
         progress.elapsed = 0
         duration = max(track.duration, 0)
         isDurationLoaded = false
@@ -543,11 +589,16 @@ final class PlayerManager: ObservableObject {
             navigationHistory.append(currentIndex)
         }
 
-        if isShuffled, queue.count > 1, offset > 0 {
-            let choices = queue.indices.filter { $0 != currentIndex }
-            if let randomIndex = choices.randomElement() {
-                currentIndex = randomIndex
-                load(queue[randomIndex])
+        if isShuffled, offset > 0 {
+            if let shuffled = nextShuffledTrack() {
+                currentIndex = queue.firstIndex(where: { $0.id == shuffled.id }) ?? currentIndex
+                load(shuffled)
+                return
+            }
+            // Every song in the queue has played once and repeat is off.
+            if repeatMode != .all {
+                pause()
+                seek(to: 0)
                 return
             }
         }
@@ -801,7 +852,9 @@ final class PlayerManager: ObservableObject {
         guard !queue.isEmpty else { return nil }
 
         if isShuffled, queue.count > 1 {
-            return queue.indices.filter { $0 != currentIndex }.randomElement()
+            return shuffleBag.lazy
+                .compactMap { id in queue.firstIndex { $0.id == id } }
+                .first
         }
 
         let next = currentIndex + 1
@@ -860,6 +913,7 @@ final class PlayerManager: ObservableObject {
         navigationHistory.append(currentIndex)
         currentIndex = nextIndex
         current = next
+        shuffleBag.removeAll { $0 == next.id }
         playbackError = nil
         duration = max(next.duration, 0)
         isDurationLoaded = false
@@ -953,6 +1007,7 @@ final class PlayerManager: ObservableObject {
         navigationHistory.append(currentIndex)
         currentIndex = plan.nextIndex
         current = next
+        shuffleBag.removeAll { $0 == next.id }
         playbackError = nil
         duration = max(next.duration, 0)
         isDurationLoaded = false

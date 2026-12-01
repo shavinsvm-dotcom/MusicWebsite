@@ -47,6 +47,8 @@ struct SettingsView: View {
     @State private var confirmClearSavedCovers = false
     @State private var widgetRefreshNote: String?
     @State private var appGroupCopied = false
+    @StateObject private var maintenance = LibraryMaintenance()
+    @State private var confirmCleanUp = false
 
     private var widgetGroupReady: Bool {
         FileManager.default.containerURL(
@@ -89,9 +91,31 @@ struct SettingsView: View {
         return "\(count) · \(bytesText(motionArtwork.savedCoverBytes))"
     }
 
+    private var maintenanceLabel: String {
+        if maintenance.isRunning {
+            return "\(Int((maintenance.progress * 100).rounded()))%"
+        }
+        guard let outcome = maintenance.lastOutcome else { return "Scan" }
+        if outcome.isEmpty { return "Nothing to do" }
+        var parts: [String] = []
+        if outcome.trimmed > 0 { parts.append("\(outcome.trimmed) trimmed") }
+        if outcome.duplicates > 0 { parts.append("\(outcome.duplicates) removed") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func cleanUpLibrary() {
+        let playing = player.current?.id
+        Task {
+            await maintenance.run(library: library, playingTrackID: playing)
+            storageUsage = await library.storageUsage()
+        }
+    }
+
     private func findAnimatedCovers() {
         Task {
-            let found = await motionArtwork.scan(tracks: library.tracks)
+            // A manual scan is a retry: albums that failed before deserve
+            // another look instead of staying dark for a month.
+            let found = await motionArtwork.scan(tracks: library.tracks, force: true)
             if found > 0 {
                 animatedCovers = true
             }
@@ -249,6 +273,33 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        confirmCleanUp = true
+                    } label: {
+                        SettingsValueRow(
+                            title: "Clean Up Library",
+                            systemImage: "scissors",
+                            value: maintenanceLabel,
+                            indicator: maintenance.isRunning ? nil : "arrow.clockwise"
+                        )
+                    }
+                    .disabled(maintenance.isRunning || library.tracks.isEmpty)
+                    .accessibilityLabel("Clean up library")
+                    .accessibilityValue(maintenanceLabel)
+                    .accessibilityHint("Removes duplicate songs and cuts long silent endings")
+
+                    if maintenance.isRunning, let status = maintenance.statusText {
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Label("Library", systemImage: "music.note.list")
+                } footer: {
+                    Text("Removes duplicate copies of the same recording and cuts more than \(Int(LibraryMaintenance.minimumTrailingSilence)) seconds of silence from the end of each imported file. Cloud songs and downloads are left alone.")
+                }
+
+                Section {
                     LabeledContent("Imported Music") {
                         Text(bytesText(storageUsage?.library))
                             .foregroundStyle(.secondary)
@@ -344,6 +395,16 @@ struct SettingsView: View {
             .task {
                 storageUsage = await library.storageUsage()
                 motionArtwork.refreshSavedCoverUsage()
+            }
+            .confirmationDialog(
+                "Clean up the library?",
+                isPresented: $confirmCleanUp,
+                titleVisibility: .visible
+            ) {
+                Button("Clean Up", role: .destructive, action: cleanUpLibrary)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Duplicate copies are deleted and silent endings are cut. Imported audio files are rewritten in place.")
             }
             .confirmationDialog(
                 "Remove all downloads?",

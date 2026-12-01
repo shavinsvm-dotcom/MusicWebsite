@@ -1044,6 +1044,20 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    /// A maintenance pass rewrote a file without its silent tail. The path can
+    /// change when the cut lands in a different container.
+    func applyTrimmedAudio(to trackID: UUID, mediaURL: URL, duration: Double) {
+        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { return }
+        let durationChanged = abs(tracks[index].duration - duration) > 0.05
+        guard tracks[index].mediaURL != mediaURL || durationChanged else { return }
+
+        tracks[index].mediaURL = mediaURL
+        if duration.isFinite, duration > 0 {
+            tracks[index].duration = duration
+        }
+        save()
+    }
+
     @discardableResult
     func createPlaylist(
         named name: String,

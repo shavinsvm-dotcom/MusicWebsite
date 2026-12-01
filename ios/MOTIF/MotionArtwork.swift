@@ -48,26 +48,55 @@ actor MotionArtworkResolver {
             throw MotionArtworkError.rateLimited
         }
 
-        let storefront = Self.storefront
+        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let album = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
-        let searchAlbum = album.isEmpty ? track.title : album
-        let term = [track.artist, searchAlbum]
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .joined(separator: " ")
-        guard !term.isEmpty else { return nil }
-        guard let bearer = try await fetchToken(storefront: storefront) else { return nil }
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        do {
-            let data = try await search(term: term, storefront: storefront, token: bearer)
-            return Self.motionResolution(in: data, track: track)
-        } catch MotionArtworkError.unauthorized {
-            // Web player tokens rotate; drop the cached one and retry once.
-            bearerToken = nil
-            bearerFetchedAt = nil
-            guard let refreshed = try await fetchToken(storefront: storefront) else { return nil }
-            let data = try await search(term: term, storefront: storefront, token: refreshed)
-            return Self.motionResolution(in: data, track: track)
+        // The album is the usual search anchor. A missing or wrong album tag is
+        // why a song can resolve to nothing while the rest of its record works,
+        // so the title gets a second, narrower try.
+        var terms: [String] = []
+        func addTerm(_ parts: [String]) {
+            let term = parts
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            guard !term.isEmpty, !terms.contains(term) else { return }
+            terms.append(term)
         }
+        addTerm([artist, album.isEmpty ? title : album])
+        addTerm([artist, title])
+        guard !terms.isEmpty else { return nil }
+
+        // A phone set to a storefront with a thinner catalogue would otherwise
+        // never see motion artwork that only the US store carries.
+        var storefronts = [Self.storefront]
+        if storefronts[0] != "us" { storefronts.append("us") }
+
+        for storefront in storefronts {
+            guard let bearer = try await fetchToken(storefront: storefront) else { continue }
+
+            for term in terms {
+                do {
+                    let data = try await search(term: term, storefront: storefront, token: bearer)
+                    if let resolution = Self.motionResolution(in: data, track: track) {
+                        return resolution
+                    }
+                } catch MotionArtworkError.unauthorized {
+                    // Web player tokens rotate; drop the cached one and retry once.
+                    bearerToken = nil
+                    bearerFetchedAt = nil
+                    guard let refreshed = try await fetchToken(storefront: storefront) else {
+                        break
+                    }
+                    let data = try await search(term: term, storefront: storefront, token: refreshed)
+                    if let resolution = Self.motionResolution(in: data, track: track) {
+                        return resolution
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: Token
@@ -172,6 +201,9 @@ actor MotionArtworkResolver {
         let wantedArtist = normalized(track.artist)
         let wantedAlbum = normalized(track.album)
         let wantedBase = baseAlbum(wantedAlbum)
+        // A single is named after its song; when the album tag is missing that
+        // name is the only thing left to match on.
+        let wantedTitle = baseAlbum(normalized(track.title))
         var best: (score: Int, resolution: MotionArtworkResolution)?
 
         for item in items {
@@ -191,22 +223,32 @@ actor MotionArtworkResolver {
             let foundAlbum = normalized(name)
             let foundBase = baseAlbum(foundAlbum)
 
-            var score = 0
-            if foundArtist == wantedArtist {
-                score += 4
-            } else if !wantedArtist.isEmpty,
-                      foundArtist.contains(wantedArtist) || wantedArtist.contains(foundArtist) {
-                score += 2
-            }
-            if foundAlbum == wantedAlbum {
-                score += 4
-            } else if !wantedBase.isEmpty,
-                      foundBase == wantedBase || foundAlbum.hasPrefix(wantedBase) {
-                score += 2
+            var artistPoints = 0
+            if wantedArtist.isEmpty {
+                // No usable artist tag: the album or title still has to line up.
+                artistPoints = 2
+            } else if foundArtist == wantedArtist {
+                artistPoints = 4
+            } else if foundArtist.contains(wantedArtist) || wantedArtist.contains(foundArtist) {
+                artistPoints = 2
+            } else {
+                continue
             }
 
-            // An artist-only match is too loose; require the album to line up.
-            guard score >= 4 else { continue }
+            var albumPoints = 0
+            if !wantedBase.isEmpty,
+               foundAlbum == wantedAlbum || foundBase == wantedBase
+                || foundAlbum.hasPrefix(wantedBase) {
+                albumPoints = 4
+            } else if !wantedTitle.isEmpty,
+                      foundAlbum == wantedTitle || foundBase == wantedTitle {
+                // The single for this song shares the record's artwork.
+                albumPoints = 3
+            }
+
+            // An artist-only match is too loose; the record has to line up too.
+            guard albumPoints > 0 else { continue }
+            let score = artistPoints + albumPoints
             if score > (best?.score ?? -1) {
                 best = (
                     score,
@@ -420,9 +462,14 @@ final class MotionArtworkStore: ObservableObject {
         }
     }
 
+    /// `force` clears the miss cache: a user asking again should retry the
+    /// albums that failed, not reuse a month-old "not found".
     @discardableResult
-    func scan(tracks: [Track]) async -> Int {
+    func scan(tracks: [Track], force: Bool = false) async -> Int {
         guard !isScanning else { return lastScanFound ?? 0 }
+        if force {
+            missing.removeAll()
+        }
 
         var seen = Set<String>()
         var unique: [Track] = []

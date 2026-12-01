@@ -536,13 +536,13 @@ struct NowPlayingView: View {
 
                 Spacer()
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     AirPlayRoutePicker()
                         .frame(width: 40, height: 40)
                         .playerGlass(Circle())
 
                     Menu {
-                        Section("Song") {
+                        Section("This Song") {
                             if track.isCloud {
                                 if library.isDownloaded(track) {
                                     Button(role: .destructive) {
@@ -685,8 +685,8 @@ struct NowPlayingView: View {
     }
 
     private func controls(_ track: Track) -> some View {
-        GlassGroup(spacing: 6) {
-            HStack(spacing: 6) {
+        GlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
             FavoriteHeartButton(isFavorite: library.isFavorite(track)) {
                 withAnimation(MotifMotion.control) {
                     library.toggleFavorite(track)
@@ -768,10 +768,12 @@ struct NowPlayingView: View {
 
     private var repeatButton: some View {
         Button {
-            player.cycleRepeat()
+            withAnimation(MotifMotion.control) {
+                player.cycleRepeat()
+            }
         } label: {
             ZStack(alignment: .bottom) {
-                Image(systemName: "repeat")
+                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(player.repeatMode == .off ? Color.white.opacity(0.62) : Color.white)
                     .motifBounce(player.repeatMode != .off)
