@@ -163,6 +163,7 @@ struct RootView: View {
                 } ?? track
                 let currentLevel = LyricsService.syncLevel(for: libraryTrack)
                 guard automaticLyrics,
+                      !libraryTrack.isPodcastEpisode,
                       libraryTrack.lyricsSource != .manual,
                       currentLevel < .wordSynced,
                       !attemptedLyricsIDs.contains(libraryTrack.id)
@@ -325,17 +326,32 @@ struct RootView: View {
         "now-playing-\(selectedTab.rawValue)"
     }
 
+    @ViewBuilder
     private var playerCoverContent: some View {
-        NowPlayingView(
-            backdropImage: currentBackdrop,
-            onClose: { showNowPlaying = false }
-        )
-        .environmentObject(library)
-        .environmentObject(player)
-        .environmentObject(player.progress)
-        .environmentObject(player.nowPlaying)
-        .overlay {
-            AirPodsMomentOverlay(monitor: routeMonitor)
+        if player.current?.isPodcastEpisode == true {
+            PodcastNowPlayingView(
+                backdropImage: currentBackdrop,
+                onClose: { showNowPlaying = false }
+            )
+            .environmentObject(library)
+            .environmentObject(player)
+            .environmentObject(player.progress)
+            .environmentObject(player.nowPlaying)
+            .overlay {
+                AirPodsMomentOverlay(monitor: routeMonitor)
+            }
+        } else {
+            NowPlayingView(
+                backdropImage: currentBackdrop,
+                onClose: { showNowPlaying = false }
+            )
+            .environmentObject(library)
+            .environmentObject(player)
+            .environmentObject(player.progress)
+            .environmentObject(player.nowPlaying)
+            .overlay {
+                AirPodsMomentOverlay(monitor: routeMonitor)
+            }
         }
     }
 

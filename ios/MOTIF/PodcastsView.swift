@@ -578,7 +578,10 @@ struct PodcastDetailView: View {
             artworkURL: podcast.artworkURL,
             mediaURL: episode.audioURL,
             duration: episode.duration,
-            source: .local
+            source: .local,
+            isPodcast: true,
+            episodeSummary: episode.summary.isEmpty ? nil : episode.summary,
+            episodePublishedAt: episode.publishedAt
         )
     }
 

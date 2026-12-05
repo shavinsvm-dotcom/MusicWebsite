@@ -974,7 +974,7 @@ private struct FavoriteHeartButton: View {
     }
 }
 
-private struct NowPlayingScrubber: View {
+struct NowPlayingScrubber: View {
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var progress: PlaybackProgress
 
@@ -1157,7 +1157,7 @@ struct UpNextView: View {
     }
 }
 
-private struct AirPlayRoutePicker: UIViewRepresentable {
+struct AirPlayRoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.tintColor = .white

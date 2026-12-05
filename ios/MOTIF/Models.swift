@@ -41,6 +41,13 @@ struct Track: Identifiable, Codable, Hashable {
     /// Namespaced provider id (`sc:<trackID>` or `yt:<videoID>`). Kept separate
     /// from `remoteID`, which belongs to the Tigris cloud library.
     var providerTrackID: String? = nil
+    /// Podcast episodes use the normal player queue but get their own
+    /// full-screen surface and episode metadata.
+    var isPodcast: Bool? = nil
+    var episodeSummary: String? = nil
+    var episodePublishedAt: Date? = nil
+
+    var isPodcastEpisode: Bool { isPodcast == true }
 
     var isCloud: Bool { source == .cloud }
     var isProvider: Bool { source == .soundcloud || source == .youtube }

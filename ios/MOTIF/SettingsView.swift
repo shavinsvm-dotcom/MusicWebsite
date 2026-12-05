@@ -39,6 +39,8 @@ struct SettingsView: View {
     @AppStorage("motif.animatedCovers") private var animatedCovers = false
     @AppStorage("motif.offlineAnimatedCovers") private var offlineAnimatedCovers = true
     @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
+    @AppStorage("motif.podcast.background") private var podcastBackgroundRaw =
+        PodcastPlayerBackground.gradient.rawValue
     @ObservedObject private var equalizer = Equalizer.shared
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
 
@@ -204,6 +206,20 @@ struct SettingsView: View {
                     Label("Appearance", systemImage: "circle.lefthalf.filled")
                 } footer: {
                     Text("Follow the system, or keep Lilt light or dark.")
+                }
+
+                Section {
+                    Picker("Podcast player", selection: $podcastBackgroundRaw) {
+                        ForEach(PodcastPlayerBackground.allCases) { option in
+                            Text(option.title).tag(option.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityHint("Chooses the backdrop behind podcast episodes")
+                } header: {
+                    Label("Podcast Player", systemImage: "dot.radiowaves.left.and.right")
+                } footer: {
+                    Text("Gradient follows the episode artwork. Grain adds a quiet textured film over a darker wash.")
                 }
 
                 Section {
