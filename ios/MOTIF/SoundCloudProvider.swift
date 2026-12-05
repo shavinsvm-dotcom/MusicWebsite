@@ -112,6 +112,30 @@ actor SoundCloudProvider {
     }
 
     private func stream(from payload: [String: Any]) async throws -> ProviderStream {
+        let policy = (payload["policy"] as? String)?.uppercased() ?? "ALLOW"
+        if policy == "BLOCK" {
+            throw ProviderError.unavailable("This SoundCloud track is blocked.")
+        }
+        if policy == "SNIP" {
+            throw ProviderError.unavailable(
+                "SoundCloud only offers a preview of this track."
+            )
+        }
+        if let streamable = payload["streamable"] as? Bool, !streamable {
+            throw ProviderError.unavailable("This SoundCloud track is not streamable.")
+        }
+
+        let duration = (payload["duration"] as? Double)
+            ?? (payload["duration"] as? Int).map(Double.init)
+        let fullDuration = (payload["full_duration"] as? Double)
+            ?? (payload["full_duration"] as? Int).map(Double.init)
+        if let duration, let fullDuration,
+           duration > 0, fullDuration > duration + 5_000 {
+            throw ProviderError.unavailable(
+                "SoundCloud only offers a preview of this track."
+            )
+        }
+
         // Current SoundCloud responses nest transcodings under `media`; older
         // responses kept them at the top level.
         let nested = (payload["media"] as? [String: Any])?["transcodings"]
@@ -121,13 +145,25 @@ actor SoundCloudProvider {
         guard !transcodings.isEmpty else {
             throw ProviderError.unavailable("This SoundCloud track has no playable stream.")
         }
+        if transcodings.allSatisfy({ $0["snipped"] as? Bool == true }) {
+            throw ProviderError.unavailable(
+                "SoundCloud only offers a preview of this track."
+            )
+        }
 
+        let trackAuthorization = payload["track_authorization"] as? String
         let candidates: [Candidate] = transcodings.compactMap { item in
-            guard let urlString = item["url"] as? String,
+            guard item["snipped"] as? Bool != true,
+                  let urlString = item["url"] as? String,
                   let format = item["format"] as? [String: Any],
                   let protocolName = format["protocol"] as? String,
-                  let mime = format["mime_type"] as? String
+                  let mime = (format["mime_type"] as? String)?.lowercased()
             else { return nil }
+
+            // The mpegurl HLS preset is advertised but commonly returns 404.
+            if protocolName == "hls" && mime.contains("mpegurl") {
+                return nil
+            }
 
             let codec: String
             if mime.contains("opus") {
@@ -148,7 +184,7 @@ actor SoundCloudProvider {
             }
         guard !ranked.isEmpty else {
             throw ProviderError.unavailable(
-                "This SoundCloud track is only available as Opus, which AVPlayer cannot play."
+                "This SoundCloud track has no compatible AAC or MP3 stream."
             )
         }
 
@@ -159,8 +195,13 @@ actor SoundCloudProvider {
                     throw ProviderError.badResponse
                 }
                 var items = components.queryItems ?? []
-                items.removeAll { $0.name == "client_id" }
+                items.removeAll { $0.name == "client_id" || $0.name == "track_authorization" }
                 items.append(URLQueryItem(name: "client_id", value: try await clientIDValue()))
+                if let trackAuthorization, !trackAuthorization.isEmpty {
+                    items.append(
+                        URLQueryItem(name: "track_authorization", value: trackAuthorization)
+                    )
+                }
                 components.queryItems = items
                 guard let endpoint = components.url else { throw ProviderError.badResponse }
 

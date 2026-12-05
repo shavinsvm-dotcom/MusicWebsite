@@ -702,6 +702,13 @@ final class LibraryStore: ObservableObject {
                     url: stream.url,
                     title: track.title
                 )
+            } else if let length = stream.contentLength, length > 0 {
+                // googlevideo throttles a single long request; Liner downloads
+                // its audio in ranged chunks for the same reason.
+                temporaryURL = try await Self.downloadProviderFile(
+                    from: stream.url,
+                    contentLength: length
+                )
             } else {
                 temporaryURL = try await Self.downloadProviderFile(from: stream.url)
             }
@@ -761,6 +768,85 @@ final class LibraryStore: ObservableObject {
             .appendingPathComponent("provider-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: temporaryURL, to: destination)
         return destination
+    }
+
+    private nonisolated static func downloadProviderFile(
+        from url: URL,
+        contentLength: Int64
+    ) async throws -> URL {
+        let configuration = URLSessionConfiguration.default
+        configuration.allowsCellularAccess = false
+        configuration.waitsForConnectivity = false
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 600
+
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("provider-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw ProviderError.unavailable("Could not create the download file.")
+        }
+
+        let handle = try FileHandle(forWritingTo: destination)
+        do {
+            defer { try? handle.close() }
+            let chunkSize: Int64 = 1_048_576
+            var offset: Int64 = 0
+
+            while offset < contentLength {
+                let end = min(offset + chunkSize, contentLength) - 1
+                let data = try await downloadProviderRange(
+                    from: url,
+                    start: offset,
+                    end: end,
+                    session: session
+                )
+                guard !data.isEmpty else {
+                    throw ProviderError.unavailable("The provider returned an empty audio chunk.")
+                }
+                try handle.write(contentsOf: data)
+                offset += Int64(data.count)
+            }
+
+            guard offset >= contentLength else {
+                throw ProviderError.unavailable("The audio download ended early.")
+            }
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private nonisolated static func downloadProviderRange(
+        from url: URL,
+        start: Int64,
+        end: Int64,
+        session: URLSession
+    ) async throws -> Data {
+        var lastError: Error?
+
+        for _ in 0..<3 {
+            do {
+                var request = URLRequest(url: url)
+                request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      http.statusCode == 200 || http.statusCode == 206
+                else {
+                    throw ProviderError.unavailable(
+                        "The audio chunk returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)."
+                    )
+                }
+                return data
+            } catch {
+                lastError = error
+            }
+        }
+
+        throw lastError ?? ProviderError.unavailable("The audio chunk failed.")
     }
 
     func uploadToCloud(_ track: Track) async {

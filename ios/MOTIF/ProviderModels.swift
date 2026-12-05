@@ -58,4 +58,5 @@ struct ProviderStream {
     let mimeType: String
     let isHLS: Bool
     let expiresAt: Date?
+    var contentLength: Int64? = nil
 }

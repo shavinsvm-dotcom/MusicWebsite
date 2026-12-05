@@ -1,10 +1,47 @@
 import Foundation
 
-/// Best-effort YouTube resolver. It reads the public watch page and uses an
-/// unprotected `audio/mp4` adaptive format when YouTube provides one. It does
-/// not implement BotGuard/PO tokens or signature deciphering, so many videos
-/// will correctly fail with a clear message instead of playing something broken.
+/// YouTube resolver adapted from Liner's InnerTube playback strategy. The
+/// public watch page often returns AAC formats without a playable URL, while
+/// the VISIONOS and ANDROID_VR clients return direct googlevideo URLs without
+/// a PO token or player-JS deciphering. If those clients are refused, the next
+/// profile is tried before the import is rejected.
 actor YouTubeProvider {
+    private struct ClientProfile {
+        let name: String
+        let version: String
+        let clientID: String
+        let userAgent: String
+        let context: [String: Any]
+    }
+
+    private static let profiles: [ClientProfile] = [
+        ClientProfile(
+            name: "VISIONOS",
+            version: "1.02",
+            clientID: "101",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            context: [
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1"
+            ]
+        ),
+        ClientProfile(
+            name: "ANDROID_VR",
+            version: "1.65.10",
+            clientID: "28",
+            userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            context: [
+                "osName": "Android",
+                "osVersion": "12L",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "androidSdkVersion": 32
+            ]
+        )
+    ]
+
     private let session: URLSession
 
     init() {
@@ -29,26 +66,29 @@ actor YouTubeProvider {
 
     func metadata(for url: URL) async throws -> ProviderTrack {
         let id = try videoID(from: url)
-        let response = try await playerResponse(for: id)
-        try validatePlayability(response)
+        var lastError: Error?
 
-        let details = response["videoDetails"] as? [String: Any] ?? [:]
-        let title = details["title"] as? String ?? "YouTube"
-        let artist = details["author"] as? String ?? "YouTube"
-        let length = Double(details["lengthSeconds"] as? String ?? "") ?? 0
-        let thumbnails = (details["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        let artwork = thumbnails?.last?["url"] as? String
+        for profile in Self.profiles {
+            do {
+                let response = try await playerResponse(for: id, profile: profile)
+                try validatePlayability(response)
+                let details = response["videoDetails"] as? [String: Any] ?? [:]
+                return ProviderTrack(
+                    source: .youtube,
+                    providerTrackID: "yt:\(id)",
+                    pageURL: URL(string: "https://www.youtube.com/watch?v=\(id)")!,
+                    title: details["title"] as? String ?? "YouTube",
+                    artist: details["author"] as? String ?? "YouTube",
+                    album: "YouTube",
+                    duration: max(0, Double(details["lengthSeconds"] as? String ?? "") ?? 0),
+                    artworkURL: artworkURL(from: details)
+                )
+            } catch {
+                lastError = error
+            }
+        }
 
-        return ProviderTrack(
-            source: .youtube,
-            providerTrackID: "yt:\(id)",
-            pageURL: URL(string: "https://www.youtube.com/watch?v=\(id)")!,
-            title: title,
-            artist: artist,
-            album: "YouTube",
-            duration: max(0, length),
-            artworkURL: artwork.flatMap(URL.init(string:))
-        )
+        throw lastError ?? ProviderError.unavailable("YouTube is unavailable.")
     }
 
     func stream(for track: Track) async throws -> ProviderStream {
@@ -56,116 +96,144 @@ actor YouTubeProvider {
             throw ProviderError.notFound
         }
         let id = String(providerID.dropFirst(3))
-        let response = try await playerResponse(for: id)
-        try validatePlayability(response)
+        var lastError: Error?
 
-        guard let streaming = response["streamingData"] as? [String: Any],
-              let formats = streaming["adaptiveFormats"] as? [[String: Any]]
-        else {
+        for profile in Self.profiles {
+            do {
+                let response = try await playerResponse(for: id, profile: profile)
+                try validatePlayability(response)
+                guard let format = bestAudioFormat(in: response) else {
+                    throw ProviderError.unavailable(
+                        "\(profile.name) returned no AAC audio for this track."
+                    )
+                }
+                guard let urlString = format["url"] as? String,
+                      let streamURL = URL(string: urlString)
+                else {
+                    if format["signatureCipher"] != nil {
+                        throw ProviderError.youtubeExtractionUnavailable
+                    }
+                    throw ProviderError.unavailable(
+                        "\(profile.name) returned a protected stream URL."
+                    )
+                }
+
+                let contentLength = int64Value(format["contentLength"])
+                try await assertReachable(streamURL, contentLength: contentLength)
+
+                return ProviderStream(
+                    url: streamURL,
+                    codec: "aac",
+                    mimeType: "audio/mp4",
+                    isHLS: false,
+                    expiresAt: expiry(from: streamURL),
+                    contentLength: contentLength
+                )
+            } catch {
+                lastError = error
+            }
+        }
+
+        throw lastError ?? ProviderError.youtubeExtractionUnavailable
+    }
+
+    private func playerResponse(
+        for id: String,
+        profile: ClientProfile
+    ) async throws -> [String: Any] {
+        guard let endpoint = URL(
+            string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        ) else { throw ProviderError.badResponse }
+
+        var client: [String: Any] = [
+            "clientName": profile.name,
+            "clientVersion": profile.version,
+            "hl": "en",
+            "gl": "US",
+            "userAgent": profile.userAgent
+        ]
+        for (key, value) in profile.context {
+            client[key] = value
+        }
+
+        let body: [String: Any] = [
+            "videoId": id,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+            "context": [
+                "client": client,
+                "user": ["lockedSafetyMode": false]
+            ]
+        ]
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(profile.clientID, forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(profile.version, forHTTPHeaderField: "X-YouTube-Client-Version")
+        request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
+        request.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw ProviderError.badResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
             throw ProviderError.unavailable(
-                "YouTube did not return an audio stream. It may require a browser session."
+                "YouTube \(profile.name) returned HTTP \(http.statusCode)."
             )
         }
-
-        let audio = formats.filter {
-            ($0["mimeType"] as? String)?.hasPrefix("audio/mp4") == true
-        }
-        let preferred = audio.first(where: { ($0["itag"] as? Int) == 140 })
-            ?? audio.first(where: { ($0["itag"] as? Int) == 139 })
-            ?? audio.first
-
-        guard let format = preferred else {
-            throw ProviderError.unavailable("YouTube has no AAC audio for this track.")
-        }
-        guard let urlString = format["url"] as? String,
-              let streamURL = URL(string: urlString)
-        else {
-            if format["signatureCipher"] != nil {
-                throw ProviderError.youtubeExtractionUnavailable
-            }
-            throw ProviderError.unavailable("YouTube returned a protected stream URL.")
-        }
-
-        return ProviderStream(
-            url: streamURL,
-            codec: "aac",
-            mimeType: "audio/mp4",
-            isHLS: false,
-            expiresAt: expiry(from: streamURL)
-        )
+        guard let raw = try? JSONSerialization.jsonObject(with: data),
+              let object = raw as? [String: Any]
+        else { throw ProviderError.badResponse }
+        return object
     }
 
     private func validatePlayability(_ response: [String: Any]) throws {
         guard let status = response["playabilityStatus"] as? [String: Any] else { return }
-        guard let state = status["status"] as? String, state != "OK" else { return }
-        let reason = status["reason"] as? String ?? "YouTube refused playback."
-        throw ProviderError.unavailable(reason)
+        guard let state = status["status"] as? String, state == "OK" else {
+            let reason = status["reason"] as? String ?? "YouTube refused playback."
+            throw ProviderError.unavailable(reason)
+        }
     }
 
-    private func playerResponse(for id: String) async throws -> [String: Any] {
-        guard let url = URL(
-            string: "https://www.youtube.com/watch?v=\(id)&hl=en&gl=US&bpctr=9999999999"
-        ) else { throw ProviderError.badResponse }
+    private func bestAudioFormat(in response: [String: Any]) -> [String: Any]? {
+        guard let streaming = response["streamingData"] as? [String: Any],
+              let formats = streaming["adaptiveFormats"] as? [[String: Any]]
+        else { return nil }
 
+        let audio = formats.filter { format in
+            guard let mime = format["mimeType"] as? String else { return false }
+            return mime.hasPrefix("audio/mp4") && !mime.contains("video")
+        }
+        return audio.first(where: { intValue($0["itag"]) == 140 })
+            ?? audio.first(where: { intValue($0["itag"]) == 139 })
+            ?? audio.first
+    }
+
+    private func artworkURL(from details: [String: Any]) -> URL? {
+        let thumbnails = (details["thumbnail"] as? [String: Any])?["thumbnails"]
+            as? [[String: Any]]
+        guard let value = thumbnails?.last?["url"] as? String else { return nil }
+        return URL(string: value)
+    }
+
+    /// Liner probes the first bytes of a googlevideo URL before accepting it;
+    /// an expired or region-refused URL otherwise fails only after download.
+    private func assertReachable(_ url: URL, contentLength: Int64?) async throws {
+        let offset = (contentLength ?? 0) > 1_048_576 ? 1_048_576 : 0
         var request = URLRequest(url: url)
-        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
-        let (data, response) = try await session.data(for: request)
+        request.setValue("bytes=\(offset)-\(offset)", forHTTPHeaderField: "Range")
+        let (_, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode)
+              http.statusCode == 200 || http.statusCode == 206
         else {
-            throw ProviderError.unavailable("YouTube returned an unreadable page.")
+            throw ProviderError.unavailable(
+                "YouTube refused the audio stream (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))."
+            )
         }
-
-        let html = String(decoding: data, as: UTF8.self)
-        return try jsonObject(after: "ytInitialPlayerResponse", in: html)
-    }
-
-    private func jsonObject(after marker: String, in html: String) throws -> [String: Any] {
-        guard let markerRange = html.range(of: marker),
-              let start = html[markerRange.upperBound...].firstIndex(of: "{")
-        else {
-            throw ProviderError.youtubeExtractionUnavailable
-        }
-
-        var depth = 0
-        var inString = false
-        var escaped = false
-        var index = start
-
-        while index < html.endIndex {
-            let character = html[index]
-
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if character == "\\" {
-                    escaped = true
-                } else if character == "\"" {
-                    inString = false
-                }
-            } else {
-                if character == "\"" {
-                    inString = true
-                } else if character == "{" {
-                    depth += 1
-                } else if character == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        let end = html.index(after: index)
-                        let json = String(html[start..<end])
-                        guard let data = json.data(using: .utf8),
-                              let raw = try? JSONSerialization.jsonObject(with: data),
-                              let object = raw as? [String: Any]
-                        else { throw ProviderError.badResponse }
-                        return object
-                    }
-                }
-            }
-
-            index = html.index(after: index)
-        }
-
-        throw ProviderError.youtubeExtractionUnavailable
     }
 
     private func videoID(from url: URL) throws -> String {
@@ -209,5 +277,19 @@ actor YouTubeProvider {
               let seconds = TimeInterval(expire)
         else { return nil }
         return Date(timeIntervalSince1970: seconds)
+    }
+
+    private func intValue(_ value: Any?) -> Int? {
+        if let value = value as? Int { return value }
+        if let value = value as? NSNumber { return value.intValue }
+        if let value = value as? String { return Int(value) }
+        return nil
+    }
+
+    private func int64Value(_ value: Any?) -> Int64? {
+        if let value = value as? Int64 { return value }
+        if let value = value as? NSNumber { return value.int64Value }
+        if let value = value as? String { return Int64(value) }
+        return nil
     }
 }
