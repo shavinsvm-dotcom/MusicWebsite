@@ -433,15 +433,19 @@ enum SearchText {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
             return nil
         }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text.trimmingCharacters(in: .whitespaces), range: range),
-              let valueRange = Range(match.range(at: 1), in: text)
+        // The range must belong to the string that is searched. Building it
+        // from `text` and searching the trimmed copy could hand the regex an
+        // out-of-bounds range and abort the process.
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        guard let match = regex.firstMatch(in: trimmed, range: range),
+              let valueRange = Range(match.range(at: 1), in: trimmed)
         else { return nil }
-        let raw = text[valueRange].replacingOccurrences(of: ",", with: "")
+        let raw = trimmed[valueRange].replacingOccurrences(of: ",", with: "")
         guard let value = Double(raw) else { return nil }
         var multiplier = 1.0
-        if match.numberOfRanges > 2, let unitRange = Range(match.range(at: 2), in: text) {
-            switch text[unitRange].lowercased() {
+        if match.numberOfRanges > 2, let unitRange = Range(match.range(at: 2), in: trimmed) {
+            switch trimmed[unitRange].lowercased() {
             case "k", "thousand": multiplier = 1_000
             case "m", "million": multiplier = 1_000_000
             case "b", "billion": multiplier = 1_000_000_000

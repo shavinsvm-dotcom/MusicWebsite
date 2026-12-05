@@ -488,6 +488,10 @@ actor YouTubeCatalog {
             guard let carousel = node["musicCarouselShelfRenderer"] as? [String: Any] else {
                 return false
             }
+            if let header = record(record(carousel["header"])?["musicCarouselShelfBasicHeaderRenderer"]),
+               let title = text(record(header["title"])) {
+                LaunchTrace.mark("home shelf \(title)")
+            }
             for raw in array(carousel["contents"]) {
                 if let track = mapTrack(raw, fallbackArtists: []),
                    seenTracks.insert(track.id).inserted {
@@ -1306,9 +1310,10 @@ actor YouTubeCatalog {
         return nil
     }
 
-    private func hasExplicitBadge(_ value: Any) -> Bool {
+    private func hasExplicitBadge(_ value: Any, depth: Int = 0) -> Bool {
+        guard depth < 24 else { return false }
         if let array = value as? [Any] {
-            return array.contains { hasExplicitBadge($0) }
+            return array.contains { hasExplicitBadge($0, depth: depth + 1) }
         }
         guard let node = record(value) else { return false }
         if let badge = record(node["musicInlineBadgeRenderer"]),
@@ -1316,7 +1321,7 @@ actor YouTubeCatalog {
            (icon["iconType"] as? String) == "MUSIC_EXPLICIT_BADGE" {
             return true
         }
-        return node.values.contains { hasExplicitBadge($0) }
+        return node.values.contains { hasExplicitBadge($0, depth: depth + 1) }
     }
 
     private func isUnplayableRow(_ renderer: [String: Any]) -> Bool {
@@ -1476,12 +1481,17 @@ actor YouTubeCatalog {
         return found
     }
 
-    private func walk(_ value: Any, visit: ([String: Any]) -> Bool) {
-        if let record = record(value) {
-            if visit(record) { return }
-            for child in record.values { walk(child, visit: visit) }
+    private func walk(
+        _ value: Any,
+        depth: Int = 0,
+        visit: ([String: Any]) -> Bool
+    ) {
+        guard depth < 64 else { return }
+        if let node = record(value) {
+            if visit(node) { return }
+            for child in node.values { walk(child, depth: depth + 1, visit: visit) }
         } else if let array = value as? [Any] {
-            for child in array { walk(child, visit: visit) }
+            for child in array { walk(child, depth: depth + 1, visit: visit) }
         }
     }
 }
