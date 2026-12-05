@@ -102,7 +102,7 @@ struct CatalogTrack: Identifiable, Hashable {
     }
 
     var durationText: String {
-        guard duration.isFinite, duration > 0 else { return "--:--" }
+        guard duration.isFinite, duration > 0 else { return "" }
         let total = Int(duration.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
     }

@@ -70,7 +70,7 @@ actor YouTubeProvider {
 
         for profile in Self.profiles {
             do {
-                let response = try await playerResponse(for: id, profile: profile)
+                let response = try await playerResponseWithBotRetry(for: id, profile: profile)
                 try validatePlayability(response)
                 let details = response["videoDetails"] as? [String: Any] ?? [:]
                 return ProviderTrack(
@@ -100,7 +100,7 @@ actor YouTubeProvider {
 
         for profile in Self.profiles {
             do {
-                let response = try await playerResponse(for: id, profile: profile)
+                let response = try await playerResponseWithBotRetry(for: id, profile: profile)
                 try validatePlayability(response)
                 guard let format = bestAudioFormat(in: response) else {
                     throw ProviderError.unavailable(
@@ -137,6 +137,27 @@ actor YouTubeProvider {
         throw lastError ?? ProviderError.youtubeExtractionUnavailable
     }
 
+    private func playerResponseWithBotRetry(
+        for id: String,
+        profile: ClientProfile
+    ) async throws -> [String: Any] {
+        var response = try await playerResponse(for: id, profile: profile)
+        if needsFreshVisitor(response) {
+            await YouTubeVisitorStore.shared.reset()
+            response = try await playerResponse(for: id, profile: profile)
+        }
+        return response
+    }
+
+    private func needsFreshVisitor(_ response: [String: Any]) -> Bool {
+        guard let status = response["playabilityStatus"] as? [String: Any],
+              let state = status["status"] as? String,
+              state != "OK"
+        else { return false }
+        let reason = (status["reason"] as? String ?? "").lowercased()
+        return reason.contains("bot") || reason.contains("sign in")
+    }
+
     private func playerResponse(
         for id: String,
         profile: ClientProfile
@@ -145,6 +166,7 @@ actor YouTubeProvider {
             string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
         ) else { throw ProviderError.badResponse }
 
+        let visitorData = await YouTubeVisitorStore.shared.value()
         var client: [String: Any] = [
             "clientName": profile.name,
             "clientVersion": profile.version,
@@ -152,6 +174,9 @@ actor YouTubeProvider {
             "gl": "US",
             "userAgent": profile.userAgent
         ]
+        if let visitorData, !visitorData.isEmpty {
+            client["visitorData"] = visitorData
+        }
         for (key, value) in profile.context {
             client[key] = value
         }
@@ -174,6 +199,9 @@ actor YouTubeProvider {
         request.setValue(profile.version, forHTTPHeaderField: "X-YouTube-Client-Version")
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
         request.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
+        if let visitorData, !visitorData.isEmpty {
+            request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await session.data(for: request)
@@ -291,5 +319,51 @@ actor YouTubeProvider {
         if let value = value as? NSNumber { return value.int64Value }
         if let value = value as? String { return Int64(value) }
         return nil
+    }
+}
+
+/// YouTube binds anonymous playability to a visitor session. The app never
+/// sends cookies, but a visitor id from the public YouTube page makes the
+/// player request look like the web player and lets us refresh that session
+/// once when YouTube asks for a bot check.
+private actor YouTubeVisitorStore {
+    static let shared = YouTubeVisitorStore()
+
+    private var cached: String?
+    private var loading = false
+
+    func value() async -> String? {
+        if let cached { return cached }
+        guard !loading else { return nil }
+        loading = true
+        defer { loading = false }
+
+        guard let url = URL(string: "https://www.youtube.com/") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let html = String(data: data, encoding: .utf8),
+              let match = html.range(
+                of: #"\"VISITOR_DATA\":\"([^\"]+)\""#,
+                options: .regularExpression
+              )
+        else { return nil }
+
+        let token = html[match]
+            .replacingOccurrences(of: "\"VISITOR_DATA\":\"", with: "")
+            .replacingOccurrences(of: "\"", with: "")
+        guard !token.isEmpty else { return nil }
+        cached = token
+        return token
+    }
+
+    func reset() {
+        cached = nil
     }
 }
