@@ -51,9 +51,9 @@ struct CatalogTrack: Identifiable, Hashable {
     /// A row YouTube Music lists but cannot play (upcoming album, greyed out).
     var unavailable: Bool = false
     var trackNumber: Int? = nil
-    /// Official catalog music, or a verified SoundCloud uploader. Used by the
-    /// "Verified only" search filter.
-    var verified: Bool = true
+    /// Official catalog music (an art track or official music video) or a
+    /// verified SoundCloud uploader. Used by the "Verified only" filter.
+    var verified: Bool = false
 
     init(
         id: String,
@@ -72,7 +72,7 @@ struct CatalogTrack: Identifiable, Hashable {
         audioVariant: String? = nil,
         unavailable: Bool = false,
         trackNumber: Int? = nil,
-        verified: Bool = true
+        verified: Bool = false
     ) {
         self.id = id
         self.source = source
@@ -165,15 +165,20 @@ struct CatalogCollection: Identifiable, Hashable {
     let artworkURL: URL?
     let trackCount: Int?
     var year: Int? = nil
+    /// An explicit platform verification result. `nil` means the row did not
+    /// carry a badge; albums and playlists from the official catalog stay
+    /// visible, while artists must be explicitly verified.
+    var verified: Bool? = nil
 
     var isArtist: Bool { kind == .artist }
 
-    /// An artist with enough listeners or followers to count as established,
-    /// using the same threshold as the Liner catalog matcher.
+    var isVerified: Bool { verified ?? true }
+
+    /// Only an explicit platform badge counts for an artist. The old listener
+    /// heuristic let impostor pages with bought followers through.
     var isVerifiedArtist: Bool {
         guard isArtist else { return true }
-        if source == .youtube { return true }
-        return SearchText.isVerifiedArtist(monthlyListeners: subtitle)
+        return verified == true
     }
 }
 

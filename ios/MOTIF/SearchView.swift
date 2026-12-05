@@ -1,9 +1,80 @@
 import SwiftUI
 import UIKit
 
+/// YouTube search rows do not carry a verified badge, so artist names are
+/// cross-checked against Deezer's public artist directory. A cached exact-name
+/// match is the only thing that lets a YouTube artist through the filter.
+actor ArtistVerifier {
+    static let shared = ArtistVerifier()
+
+    private var cache: [String: Bool] = [:]
+
+    func verifiedArtists(_ names: [String]) async -> Set<String> {
+        var result = Set<String>()
+        await withTaskGroup(of: (String, Bool).self) { group in
+            for name in Array(Set(names)).prefix(8) {
+                group.addTask { (name, await self.isKnown(name)) }
+            }
+            for await (name, known) in group where known {
+                result.insert(Self.key(name))
+            }
+        }
+        return result
+    }
+
+    static func key(_ value: String) -> String {
+        value
+            .folding(
+                options: [.diacriticInsensitive, .caseInsensitive],
+                locale: .current
+            )
+            .replacingOccurrences(
+                of: #"[^a-z0-9]+"#,
+                with: "",
+                options: .regularExpression
+            )
+    }
+
+    private func isKnown(_ raw: String) async -> Bool {
+        let key = Self.key(raw)
+        guard !key.isEmpty else { return false }
+        if let cached = cache[key] { return cached }
+
+        guard var components = URLComponents(
+            string: "https://api.deezer.com/search/artist"
+        ) else { return false }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: raw),
+            URLQueryItem(name: "limit", value: "5")
+        ]
+        guard let url = components.url else { return false }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let payload = try? JSONDecoder().decode(Response.self, from: data)
+        else { return false }
+
+        let known = payload.data.contains { Self.key($0.name) == key }
+        cache[key] = known
+        return known
+    }
+
+    private struct Response: Decodable {
+        let data: [Item]
+    }
+
+    private struct Item: Decodable {
+        let name: String
+    }
+}
+
 @MainActor
 final class CatalogSearchModel: ObservableObject {
     @Published private(set) var results = CatalogSearchResults()
+    @Published private(set) var verifiedArtists: Set<String> = []
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
@@ -14,6 +85,7 @@ final class CatalogSearchModel: ObservableObject {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else {
             results = CatalogSearchResults()
+            verifiedArtists = []
             isLoading = false
             errorMessage = nil
             return
@@ -29,6 +101,15 @@ final class CatalogSearchModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 self?.results = next
                 self?.isLoading = false
+
+                let names = next.collections
+                    .filter { $0.kind == .artist }
+                    .map(\.title)
+                if !names.isEmpty {
+                    let verified = await ArtistVerifier.shared.verifiedArtists(names)
+                    guard !Task.isCancelled else { return }
+                    self?.verifiedArtists = verified
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -52,7 +133,7 @@ struct SearchView: View {
     @StateObject private var model = CatalogSearchModel()
     @FocusState private var searchFocused: Bool
     @State private var query = ""
-    @AppStorage("motif.search.verifiedOnly") private var verifiedOnly = false
+    @AppStorage("motif.search.verifiedOnly.v2") private var verifiedOnly = true
     @State private var recentSearches: [String] =
         UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
 
@@ -70,12 +151,8 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     searchField
-
-                    if !trimmedQuery.isEmpty {
-                        verifiedFilter
-                    }
 
                     if trimmedQuery.isEmpty {
                         recentSection
@@ -133,6 +210,18 @@ struct SearchView: View {
                 .onSubmit {
                     remember(trimmedQuery)
                 }
+
+            Button {
+                verifiedOnly.toggle()
+            } label: {
+                Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(verifiedOnly ? .primary : .tertiary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Verified only")
+            .accessibilityValue(verifiedOnly ? "On" : "Off")
+            .accessibilityHint("Shows official music and established artists only")
 
             if !query.isEmpty {
                 Button {
@@ -222,10 +311,14 @@ struct SearchView: View {
     private var results: some View {
         let saved = libraryMatches
         let artists = model.results.collections.filter {
-            $0.kind == .artist && (!verifiedOnly || $0.isVerifiedArtist)
+            $0.kind == .artist && (!verifiedOnly || isVerifiedArtist($0))
         }
-        let albums = model.results.collections.filter { $0.kind == .album }
-        let playlists = model.results.collections.filter { $0.kind == .playlist }
+        let albums = model.results.collections.filter {
+            $0.kind == .album && (!verifiedOnly || $0.isVerified)
+        }
+        let playlists = model.results.collections.filter {
+            $0.kind == .playlist && (!verifiedOnly || $0.isVerified)
+        }
         let catalogTracks = model.results.tracks.filter {
             !verifiedOnly || $0.verified
         }
@@ -280,7 +373,7 @@ struct SearchView: View {
             }
 
             if !artists.isEmpty {
-                collectionSection(title: "Artists", collections: artists)
+                artistSection(artists)
             }
             if !albums.isEmpty {
                 collectionSection(title: "Albums", collections: albums)
@@ -295,28 +388,41 @@ struct SearchView: View {
         }
     }
 
-    private var verifiedFilter: some View {
-        Button {
-            verifiedOnly.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
-                Text("Verified only")
+    private func isVerifiedArtist(_ artist: CatalogCollection) -> Bool {
+        if artist.isVerifiedArtist { return true }
+        // SoundCloud's own badge is authoritative. YouTube needs the external
+        // directory check because its search rows carry no badge.
+        guard artist.source == .youtube else { return false }
+        return model.verifiedArtists.contains(ArtistVerifier.key(artist.title))
+    }
+
+    private func artistSection(_ artists: [CatalogCollection]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Artists") {
+                Text("\(artists.count)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(
-                Capsule().fill(
-                    verifiedOnly ? Color.primary.opacity(0.9) : Color.primary.opacity(0.06)
-                )
-            )
-            .foregroundStyle(verifiedOnly ? Color(uiColor: .systemBackground) : .secondary)
+
+            CarouselScroll {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(artists) { artist in
+                        NavigationLink {
+                            CatalogCollectionView(
+                                collection: artist,
+                                showNowPlaying: $showNowPlaying
+                            )
+                        } label: {
+                            CatalogCollectionCard(collection: artist, size: 112)
+                        }
+                        .buttonStyle(MotifPressStyle(scale: 0.97))
+                        .carouselItemTransition()
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.bottom, 2)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Verified only")
-        .accessibilityValue(verifiedOnly ? "On" : "Off")
-        .accessibilityHint("Shows official music and established artists only")
     }
 
     private func collectionSection(

@@ -24,9 +24,17 @@ final class CatalogFeaturedModel: ObservableObject {
     func reload() async {
         isLoading = true
         LaunchTrace.mark("featured load started")
+        let previous = highlights
         let next = await CatalogClient.shared.featured()
-        highlights = next
-        didFail = next.artists.isEmpty && next.albums.isEmpty && next.tracks.isEmpty
+        let empty = next.artists.isEmpty && next.albums.isEmpty && next.tracks.isEmpty
+        // A failed refresh keeps the shelves already on screen instead of
+        // replacing them with an error message.
+        if empty && !previous.artists.isEmpty {
+            didFail = false
+        } else {
+            highlights = next
+            didFail = empty
+        }
         isLoading = false
         LaunchTrace.mark("featured loaded \(next.artists.count) artists, \(next.tracks.count) tracks")
     }
@@ -79,10 +87,19 @@ struct CatalogView: View {
                     jumpBackIn
 
                     if featured.didFail {
-                        Text("The catalog is unavailable right now. Pull to refresh.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Nothing to show yet.")
+                                .font(.system(size: 18, weight: .semibold))
+                            Text("The catalog did not answer. Check your connection and try again.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Try Again") {
+                                Task { await featured.reload() }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 20)

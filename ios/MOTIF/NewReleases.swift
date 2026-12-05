@@ -9,6 +9,98 @@ struct NewRelease: Identifiable, Hashable {
     let artworkURL: URL?
 }
 
+/// Personalized shelves for the New to You tab: the artist pages behind the
+/// listener's most-played library artists, with their albums and songs.
+struct NewToYouContent {
+    var artists: [CatalogCollection] = []
+    var albums: [CatalogCollection] = []
+    var songs: [CatalogTrack] = []
+
+    var isEmpty: Bool {
+        artists.isEmpty && albums.isEmpty && songs.isEmpty
+    }
+}
+
+actor NewToYouStore {
+    static let shared = NewToYouStore()
+
+    private var cached = NewToYouContent()
+    private var cachedSeeds = ""
+    private var fetchedAt: Date?
+
+    func content(
+        for seeds: [String],
+        forceRefresh: Bool = false
+    ) async -> NewToYouContent {
+        let key = seeds.joined(separator: "|")
+        if !forceRefresh,
+           key == cachedSeeds,
+           let fetchedAt,
+           Date().timeIntervalSince(fetchedAt) < 900,
+           !cached.isEmpty {
+            return cached
+        }
+
+        var result = NewToYouContent()
+        if seeds.isEmpty {
+            result = await featured()
+        } else {
+            for seed in seeds.prefix(3) {
+                guard let found = try? await CatalogClient.shared.search(seed, type: .artist),
+                      let artist = found.collections.first(where: { $0.kind == .artist })
+                else { continue }
+
+                if !artist.isVerifiedArtist {
+                    guard artist.source == .youtube else { continue }
+                    let verified = await ArtistVerifier.shared
+                        .verifiedArtists([artist.title])
+                    guard verified.contains(ArtistVerifier.key(artist.title)) else {
+                        continue
+                    }
+                }
+                if !result.artists.contains(where: { $0.id == artist.id }) {
+                    result.artists.append(artist)
+                }
+                guard let details = try? await CatalogClient.shared.artist(for: artist) else {
+                    continue
+                }
+                for album in details.albums + details.singles
+                where !result.albums.contains(where: { $0.id == album.id }) {
+                    result.albums.append(album)
+                }
+                for track in details.tracks
+                where !result.songs.contains(where: { $0.id == track.id }) {
+                    result.songs.append(track)
+                }
+            }
+            if result.isEmpty {
+                result = await featured()
+            }
+        }
+
+        result.albums = Array(
+            result.albums
+                .sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+                .prefix(10)
+        )
+        result.songs = Array(result.songs.prefix(12))
+
+        cached = result
+        cachedSeeds = key
+        fetchedAt = Date()
+        return result
+    }
+
+    private func featured() async -> NewToYouContent {
+        let highlights = await CatalogClient.shared.featured(limit: 6)
+        return NewToYouContent(
+            artists: highlights.artists,
+            albums: highlights.albums,
+            songs: highlights.tracks
+        )
+    }
+}
+
 actor NewReleasesStore {
     static let shared = NewReleasesStore()
 

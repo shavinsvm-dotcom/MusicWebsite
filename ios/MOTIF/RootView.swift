@@ -265,7 +265,7 @@ struct RootView: View {
                     forYouTab
                 }
 
-                Tab("New", systemImage: "sparkles.rectangle.stack", value: AppTab.newReleases) {
+                Tab("New to You", systemImage: "sparkles.rectangle.stack", value: AppTab.newReleases) {
                     newReleasesTab
                 }
 
@@ -295,7 +295,7 @@ struct RootView: View {
                     .tag(AppTab.forYou)
 
                 newReleasesTab
-                    .tabItem { Label("New", systemImage: "sparkles.rectangle.stack") }
+                    .tabItem { Label("New to You", systemImage: "sparkles.rectangle.stack") }
                     .tag(AppTab.newReleases)
 
                 podcastsTab

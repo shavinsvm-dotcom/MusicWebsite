@@ -64,7 +64,9 @@ actor YouTubeCatalog {
 
     init() {
         let configuration = URLSessionConfiguration.default
-        configuration.allowsCellularAccess = false
+        // Catalog and streaming work on cellular; downloads are the only
+        // Wi-Fi-only transfers.
+        configuration.allowsCellularAccess = true
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 40
         configuration.httpAdditionalHeaders = [
@@ -312,7 +314,8 @@ actor YouTubeCatalog {
                 title: title,
                 subtitle: "Artist",
                 artworkURL: cover,
-                trackCount: nil
+                trackCount: nil,
+                verified: hasVerifiedBadge(card)
             ))
         }
         if type == "MUSIC_PAGE_TYPE_ALBUM", let browseID = browse?["browseId"] as? String {
@@ -362,13 +365,19 @@ actor YouTubeCatalog {
                 pageURL: watchPageURL(videoID),
                 year: yearFromRuns(subtitleRuns),
                 plays: playsFromRuns(subtitleRuns),
-                explicit: hasExplicitBadge(card)
+                explicit: hasExplicitBadge(card),
+                verified: hasVerifiedBadge(card)
+                    || isOfficialVideoType(videoType(in: card))
             ))
         }
         return nil
     }
 
-    private func mapTrack(_ raw: Any, fallbackArtists: [String]) -> CatalogTrack? {
+    private func mapTrack(
+        _ raw: Any,
+        fallbackArtists: [String],
+        verifiedByDefault: Bool = false
+    ) -> CatalogTrack? {
         let outer = record(raw) ?? [:]
         let renderer = record(outer["musicResponsiveListItemRenderer"]) ?? outer
         let columns = array(renderer["flexColumns"]).compactMap(record)
@@ -391,6 +400,7 @@ actor YouTubeCatalog {
             ? (fallbackArtists.isEmpty ? plainArtistNames(metadataRuns) : fallbackArtists)
             : linked
         let album = albumFromRuns(metadataRuns) ?? albumHeuristic(metadataRuns)
+        let officialVideoType = videoType(in: renderer)
 
         return CatalogTrack(
             id: "yt:\(videoID)",
@@ -408,9 +418,12 @@ actor YouTubeCatalog {
             year: yearFromRuns(metadataRuns),
             plays: playsFromRuns(metadataRuns),
             explicit: hasExplicitBadge(renderer),
-            audioVariant: (renderer["musicVideoType"] as? String) == "MUSIC_VIDEO_TYPE_OMV"
+            audioVariant: officialVideoType == "MUSIC_VIDEO_TYPE_OMV"
                 ? "music-video"
-                : nil
+                : nil,
+            verified: verifiedByDefault
+                || isOfficialVideoType(officialVideoType)
+                || hasVerifiedBadge(renderer)
         )
     }
 
@@ -467,7 +480,8 @@ actor YouTubeCatalog {
             subtitle: subtitle,
             artworkURL: coverURL(renderer["thumbnail"]),
             trackCount: trackCount(in: countText),
-            year: kind == .album ? yearFromRuns(metadataRuns) : nil
+            year: kind == .album ? yearFromRuns(metadataRuns) : nil,
+            verified: kind == .artist ? hasVerifiedBadge(renderer) : nil
         )
     }
 
@@ -537,7 +551,8 @@ actor YouTubeCatalog {
                 title: title,
                 subtitle: subtitle.isEmpty ? "Artist" : subtitle,
                 artworkURL: artwork,
-                trackCount: nil
+                trackCount: nil,
+                verified: hasVerifiedBadge(item)
             )
         case "MUSIC_PAGE_TYPE_ALBUM":
             return CatalogCollection(
@@ -664,7 +679,8 @@ actor YouTubeCatalog {
             guard record["musicResponsiveListItemRenderer"] != nil else { return false }
             guard let track = mapTrack(
                 record,
-                fallbackArtists: fallbackArtist.map { [$0] } ?? []
+                fallbackArtists: fallbackArtist.map { [$0] } ?? [],
+                verifiedByDefault: true
             ) else { return false }
             guard seen.insert(track.id).inserted else { return false }
             var value = track
@@ -754,7 +770,8 @@ actor YouTubeCatalog {
             title: name,
             subtitle: monthlyListeners ?? collection.subtitle,
             artworkURL: cover,
-            trackCount: tracks.count
+            trackCount: tracks.count,
+            verified: hasVerifiedBadge(header ?? [:])
         )
         return CatalogArtistDetails(
             collection: page,
@@ -1057,7 +1074,8 @@ actor YouTubeCatalog {
             pageURL: watchPageURL(videoID),
             year: yearFromRuns(bylineRuns),
             plays: playsFromRuns(bylineRuns),
-            explicit: hasExplicitBadge(renderer)
+            explicit: hasExplicitBadge(renderer),
+            verified: true
         )
     }
 
@@ -1310,6 +1328,48 @@ actor YouTubeCatalog {
         return nil
     }
 
+    /// YouTube Music attaches these types to official album tracks and label
+    /// music videos. User-generated uploads do not have them.
+    private func isOfficialVideoType(_ type: String?) -> Bool {
+        type == "MUSIC_VIDEO_TYPE_ATV" || type == "MUSIC_VIDEO_TYPE_OMV"
+    }
+
+    /// The type sits under the play button's watch endpoint, not at the row's
+    /// top level, so walk the renderer instead of reading one key.
+    private func videoType(in value: Any) -> String? {
+        var found: String?
+        walk(value) { node in
+            if let type = node["musicVideoType"] as? String {
+                found = type
+                return true
+            }
+            return false
+        }
+        return found
+    }
+
+    /// A verified artist row carries a check badge. Accept the badge shapes
+    /// YouTube has used so an impostor page without one is never marked real.
+    private func hasVerifiedBadge(_ value: Any, depth: Int = 0) -> Bool {
+        guard depth < 24 else { return false }
+        if let array = value as? [Any] {
+            return array.contains { hasVerifiedBadge($0, depth: depth + 1) }
+        }
+        guard let node = record(value) else { return false }
+        if let badge = record(node["musicInlineBadgeRenderer"]),
+           let icon = record(badge["icon"]),
+           let type = icon["iconType"] as? String,
+           type.contains("VERIFIED") || type == "CHECK_CIRCLE_THICK" {
+            return true
+        }
+        if let badge = record(node["metadataBadgeRenderer"]),
+           let style = badge["style"] as? String,
+           style.contains("VERIFIED") {
+            return true
+        }
+        return node.values.contains { hasVerifiedBadge($0, depth: depth + 1) }
+    }
+
     private func hasExplicitBadge(_ value: Any, depth: Int = 0) -> Bool {
         guard depth < 24 else { return false }
         if let array = value as? [Any] {
@@ -1530,7 +1590,7 @@ actor InnerTubeSession {
     private static func fetch() async -> String {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 8
-        configuration.allowsCellularAccess = false
+        configuration.allowsCellularAccess = true
         let session = URLSession(configuration: configuration)
 
         if let url = URL(string: "https://www.youtube.com/sw.js_data"),

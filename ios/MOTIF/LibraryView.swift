@@ -76,13 +76,8 @@ struct LibraryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if hasContent {
-                        Picker("Library section", selection: sectionBinding) {
-                            ForEach(LibrarySection.allCases) { option in
-                                Text(option.title).tag(option)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityLabel("Library section")
+                        librarySummary
+                        sectionChips
                     }
 
                     activityRow
@@ -210,6 +205,54 @@ struct LibraryView: View {
         }
     }
 
+    private var librarySummary: some View {
+        HStack(spacing: 6) {
+            Text("\(library.tracks.count) songs")
+            Text("·").foregroundStyle(.tertiary)
+            Text("\(albums.count) albums")
+            Text("·").foregroundStyle(.tertiary)
+            Text("\(artists.count) artists")
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var sectionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(LibrarySection.allCases) { option in
+                    Button {
+                        sectionBinding.wrappedValue = option
+                    } label: {
+                        Text(option.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 14)
+                            .frame(height: 33)
+                            .background(
+                                Capsule().fill(
+                                    section == option
+                                        ? Color.primary.opacity(0.9)
+                                        : Color.primary.opacity(0.05)
+                                )
+                            )
+                            .foregroundStyle(
+                                section == option
+                                    ? Color(uiColor: .systemBackground)
+                                    : .secondary
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.title)
+                    .accessibilityAddTraits(section == option ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .accessibilityLabel("Library section")
+    }
+
     @ViewBuilder
     private var activityRow: some View {
         if isWorking, let message = activityMessage {
@@ -272,48 +315,50 @@ struct LibraryView: View {
     private var songs: some View {
         let rows = sortedTracks
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                GlassActionButton(
-                    title: "Play",
-                    prominent: true,
-                    accessibilityLabel: "Play all songs"
-                ) {
-                    play(rows)
-                }
+            if !rows.isEmpty {
+                HStack(spacing: 10) {
+                    GlassActionButton(
+                        title: "Play",
+                        prominent: true,
+                        accessibilityLabel: "Play all songs"
+                    ) {
+                        play(rows)
+                    }
 
-                GlassActionButton(
-                    title: "Shuffle",
-                    systemImage: "shuffle",
-                    accessibilityLabel: "Shuffle all songs"
-                ) {
-                    play(rows, shuffled: true)
-                }
+                    GlassActionButton(
+                        title: "Shuffle",
+                        systemImage: "shuffle",
+                        accessibilityLabel: "Shuffle all songs"
+                    ) {
+                        play(rows, shuffled: true)
+                    }
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
 
-                Menu {
-                    ForEach(SongSort.allCases) { option in
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                sortRaw = option.rawValue
-                            }
-                        } label: {
-                            if sort == option {
-                                Label(option.title, systemImage: "checkmark")
-                            } else {
-                                Text(option.title)
+                    Menu {
+                        ForEach(SongSort.allCases) { option in
+                            Button {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    sortRaw = option.rawValue
+                                }
+                            } label: {
+                                if sort == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
                             }
                         }
+                    } label: {
+                        GlassPillMenuLabel(
+                            title: sort.title,
+                            systemImage: "arrow.up.arrow.down"
+                        )
                     }
-                } label: {
-                    GlassPillMenuLabel(
-                        title: sort.title,
-                        systemImage: "arrow.up.arrow.down"
-                    )
+                    .accessibilityLabel("Sort songs, \(sort.title)")
                 }
-                .accessibilityLabel("Sort songs, \(sort.title)")
+                .padding(.bottom, 2)
             }
-            .padding(.bottom, 2)
 
             if rows.isEmpty {
                 emptyScope("Songs will appear here once you import or add music.")

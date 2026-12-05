@@ -97,17 +97,57 @@ actor CatalogClient {
 
         // A single seed keeps For You populated when the home page is not
         // available, without going back to a search fan-out.
-        guard let fallback = try? await youtube.search("Daft Punk") else {
-            return CatalogHighlights()
+        if let fallback = try? await youtube.search("Daft Punk") {
+            var result = CatalogHighlights()
+            result.artists = Array(fallback.collections
+                .filter { $0.kind == .artist }
+                .prefix(limit))
+            result.albums = Array(fallback.collections
+                .filter { $0.kind == .album }
+                .prefix(limit))
+            result.tracks = Array(fallback.tracks.prefix(limit * 2))
+            if !(result.artists.isEmpty && result.albums.isEmpty && result.tracks.isEmpty) {
+                return result
+            }
         }
+
+        // YouTube can answer with an empty page on some networks. SoundCloud's
+        // public API is independent, so For You still has shelves to show.
+        return await soundCloudFeatured(limit: limit)
+    }
+
+    private func soundCloudFeatured(limit: Int) async -> CatalogHighlights {
         var result = CatalogHighlights()
-        result.artists = Array(fallback.collections
-            .filter { $0.kind == .artist }
-            .prefix(limit))
-        result.albums = Array(fallback.collections
-            .filter { $0.kind == .album }
-            .prefix(limit))
-        result.tracks = Array(fallback.tracks.prefix(limit * 2))
+        var seenTracks = Set<String>()
+        var seenCollections = Set<String>()
+        let seeds = ["Daft Punk", "Frank Ocean", "Tame Impala", "SZA"]
+
+        for seed in seeds {
+            if let hits = try? await soundcloud.searchHits(seed, limit: 8) {
+                for hit in hits
+                where (hit.track.verified || hit.publisherArtist != nil)
+                && seenTracks.insert(hit.track.id).inserted {
+                    result.tracks.append(hit.track)
+                }
+            }
+            if let artists = try? await soundcloud.searchArtists(seed) {
+                for artist in artists.prefix(2)
+                where artist.isVerifiedArtist && seenCollections.insert(artist.id).inserted {
+                    result.artists.append(artist)
+                }
+            }
+            if let playlists = try? await soundcloud.searchPlaylists(seed) {
+                for album in playlists where album.kind == .album
+                && seenCollections.insert(album.id).inserted {
+                    result.albums.append(album)
+                }
+            }
+            if result.tracks.count >= limit * 2 { break }
+        }
+
+        result.tracks = Array(result.tracks.prefix(limit * 2))
+        result.artists = Array(result.artists.prefix(limit))
+        result.albums = Array(result.albums.prefix(limit))
         return result
     }
 

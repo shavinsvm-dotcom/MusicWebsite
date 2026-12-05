@@ -289,51 +289,98 @@ struct LibraryAlbumGroup: Identifiable {
 }
 
 enum LibraryAlbumBuilder {
+    private struct Bucket {
+        var title: String
+        var artists: [String: Int] = [:]
+        var year: Int?
+        var artworkURL: URL?
+        var tracks: [Track] = []
+    }
+
     static func albums(from tracks: [Track]) -> [LibraryAlbumGroup] {
+        var buckets: [String: Bucket] = [:]
         var order: [String] = []
-        var titles: [String: String] = [:]
-        var artists: [String: String] = [:]
-        var years: [String: Int] = [:]
-        var artwork: [String: URL] = [:]
-        var grouped: [String: [Track]] = [:]
 
         for track in tracks {
             let title = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { continue }
             let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = "\(title.lowercased())|\(artist.lowercased())"
+            let key = albumKey(title: title, artist: artist)
 
-            if grouped[key] == nil {
-                order.append(key)
-                titles[key] = title
-                artists[key] = artist
+            var bucket = buckets[key] ?? Bucket(title: title)
+            if buckets[key] == nil { order.append(key) }
+            bucket.tracks.append(track)
+            if !artist.isEmpty {
+                bucket.artists[artist, default: 0] += 1
             }
-            if years[key] == nil, let year = track.releaseYear {
-                years[key] = year
+            if bucket.year == nil, let year = track.releaseYear {
+                bucket.year = year
             }
-            if artwork[key] == nil, let url = track.artworkURL {
-                artwork[key] = url
+            if bucket.artworkURL == nil, let url = track.artworkURL {
+                bucket.artworkURL = url
             }
-            grouped[key, default: []].append(track)
+            buckets[key] = bucket
         }
 
-        return order
-            .map { key in
-                LibraryAlbumGroup(
-                    id: key,
-                    title: titles[key] ?? "Album",
-                    artist: artists[key] ?? "",
-                    year: years[key],
-                    artworkURL: artwork[key],
-                    tracks: grouped[key] ?? []
-                )
+        return order.compactMap { key in
+            guard let bucket = buckets[key] else { return nil }
+            return LibraryAlbumGroup(
+                id: key,
+                title: bucket.title,
+                artist: bucket.artists.max { $0.value < $1.value }?.key ?? "",
+                year: bucket.year,
+                artworkURL: bucket.artworkURL,
+                tracks: bucket.tracks
+            )
+        }
+        .sorted {
+            if $0.year != $1.year {
+                return ($0.year ?? 0) > ($1.year ?? 0)
             }
-            .sorted {
-                if $0.year != $1.year {
-                    return ($0.year ?? 0) > ($1.year ?? 0)
-                }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+    }
+
+    /// One saved release should stay one album even when individual tracks
+    /// credit featured artists. Key on the normalized album title and the
+    /// primary artist, not each row's full artist string.
+    private static func albumKey(title: String, artist: String) -> String {
+        let titleKey = normalized(title)
+        let artistKey = normalized(primaryArtist(artist))
+        return "\(titleKey)|\(artistKey)"
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value
+            .folding(
+                options: [.diacriticInsensitive, .caseInsensitive],
+                locale: .current
+            )
+            .replacingOccurrences(of: "&", with: "and")
+            .replacingOccurrences(
+                of: #"[^a-z0-9]+"#,
+                with: "",
+                options: .regularExpression
+            )
+    }
+
+    private static func primaryArtist(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        var result = trimmed
+        for separator in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " with ", " & ", ","] {
+            guard let range = result.range(of: separator, options: .caseInsensitive) else {
+                continue
             }
+            let candidate = String(result[..<range.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty {
+                result = candidate
+            }
+            break
+        }
+        return result
     }
 }
 

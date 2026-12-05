@@ -57,7 +57,7 @@ actor YouTubeProvider {
 
     init() {
         let configuration = URLSessionConfiguration.default
-        configuration.allowsCellularAccess = false
+        configuration.allowsCellularAccess = true
         configuration.timeoutIntervalForRequest = 25
         configuration.timeoutIntervalForResource = 45
         configuration.httpAdditionalHeaders = [

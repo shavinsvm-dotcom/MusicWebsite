@@ -27,7 +27,7 @@ actor SoundCloudProvider {
 
     init() {
         let configuration = URLSessionConfiguration.default
-        configuration.allowsCellularAccess = false
+        configuration.allowsCellularAccess = true
         configuration.timeoutIntervalForRequest = 25
         configuration.timeoutIntervalForResource = 45
         configuration.httpAdditionalHeaders = [
@@ -196,7 +196,8 @@ actor SoundCloudProvider {
                 artworkURL: catalogArtwork(body["artwork_url"] as? String)
                     ?? collection.artworkURL,
                 trackCount: number(body["track_count"]) ?? tracks.count,
-                year: year(from: body)
+                year: year(from: body),
+                verified: (body["user"] as? [String: Any])?["verified"] as? Bool
             )
             return CatalogCollectionDetails(
                 collection: enriched,
@@ -248,7 +249,8 @@ actor SoundCloudProvider {
                     subtitle: value.subtitle,
                     artworkURL: value.artworkURL,
                     trackCount: value.trackCount,
-                    year: value.year
+                    year: value.year,
+                    verified: value.verified
                 )
             }
 
@@ -260,7 +262,8 @@ actor SoundCloudProvider {
             title: name,
             subtitle: followers.map { "\($0) followers" } ?? "SoundCloud artist",
             artworkURL: cover,
-            trackCount: tracks.count
+            trackCount: tracks.count,
+            verified: (profile["verified"] as? Bool) ?? false
         )
         return CatalogArtistDetails(
             collection: page,
@@ -390,7 +393,8 @@ actor SoundCloudProvider {
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty
         else { return nil }
-        let owner = (raw["user"] as? [String: Any])?["username"] as? String
+        let user = raw["user"] as? [String: Any]
+        let owner = user?["username"] as? String
         let count = number(raw["track_count"])
         let isAlbum = (raw["is_album"] as? Bool) ?? false
         return CatalogCollection(
@@ -402,7 +406,8 @@ actor SoundCloudProvider {
             subtitle: owner ?? (isAlbum ? "Album" : "SoundCloud playlist"),
             artworkURL: catalogArtwork(raw["artwork_url"] as? String),
             trackCount: count,
-            year: year(from: raw)
+            year: year(from: raw),
+            verified: (user?["verified"] as? Bool) ?? false
         )
     }
 
@@ -421,7 +426,8 @@ actor SoundCloudProvider {
             title: name,
             subtitle: followers.map { "\($0) followers" } ?? "SoundCloud artist",
             artworkURL: catalogArtwork(raw["avatar_url"] as? String),
-            trackCount: nil
+            trackCount: nil,
+            verified: (raw["verified"] as? Bool) ?? false
         )
     }
 
