@@ -5,6 +5,7 @@ struct MOTIFApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        LaunchTrace.start()
         MotifHaptics.prepare()
     }
 

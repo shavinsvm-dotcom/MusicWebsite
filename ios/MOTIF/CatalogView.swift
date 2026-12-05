@@ -23,10 +23,12 @@ final class CatalogFeaturedModel: ObservableObject {
 
     func reload() async {
         isLoading = true
+        LaunchTrace.mark("featured load started")
         let next = await CatalogClient.shared.featured()
         highlights = next
         didFail = next.artists.isEmpty && next.albums.isEmpty && next.tracks.isEmpty
         isLoading = false
+        LaunchTrace.mark("featured loaded \(next.artists.count) artists, \(next.tracks.count) tracks")
     }
 }
 
@@ -137,6 +139,7 @@ struct CatalogView: View {
                 }
             }
             .task {
+                LaunchTrace.mark("for you appeared")
                 await featured.loadIfNeeded()
                 prefetchPopularSongs()
             }
@@ -164,7 +167,9 @@ struct CatalogView: View {
         Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard !Task.isCancelled else { return }
+            LaunchTrace.mark("prefetch started")
             await TigrisCache.shared.prefetch(tracks)
+            LaunchTrace.mark("prefetch finished")
         }
     }
 

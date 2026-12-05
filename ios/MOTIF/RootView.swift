@@ -19,6 +19,7 @@ struct RootView: View {
     @State private var lyricsPreview: Track?
     @State private var showRootSettings = false
     @State private var pendingWidgetURL: URL?
+    @State private var previousLaunchStage = LaunchTrace.priorStage()
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @Namespace private var playerTransition
 
@@ -39,7 +40,22 @@ struct RootView: View {
             .tint(.primary)
             .preferredColorScheme(AppAppearance.resolved(appearanceRaw))
             .task {
+                LaunchTrace.mark("root appeared")
                 await library.repairProviderCovers()
+                LaunchTrace.mark("covers repaired")
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                LaunchTrace.finish()
+            }
+            .alert(
+                "Last launch stopped",
+                isPresented: Binding(
+                    get: { previousLaunchStage != nil },
+                    set: { if !$0 { previousLaunchStage = nil } }
+                )
+            ) {
+                Button("OK") { previousLaunchStage = nil }
+            } message: {
+                Text(previousLaunchStage ?? "")
             }
             .environmentObject(library)
             .environmentObject(player)
