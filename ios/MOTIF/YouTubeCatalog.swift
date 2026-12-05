@@ -137,7 +137,7 @@ actor YouTubeCatalog {
                 }
                 let cardArtist = cardFallbackArtist(card)
                 for child in array(card["contents"]) {
-                    if let item = parseRow(child, fallbackArtist: cardArtist) {
+                    if let item = parseRow(child, fallbackArtist: cardArtist, requiresOfficial: true) {
                         appendCollection(item.collection)
                         appendTrack(item.track)
                     }
@@ -147,7 +147,7 @@ actor YouTubeCatalog {
 
             if let shelf = record(section["musicShelfRenderer"]) {
                 for child in array(shelf["contents"]) {
-                    if let item = parseRow(child) {
+                    if let item = parseRow(child, requiresOfficial: true) {
                         appendCollection(item.collection)
                         appendTrack(item.track)
                     }
@@ -156,7 +156,7 @@ actor YouTubeCatalog {
 
             if let itemSection = record(section["itemSectionRenderer"]) {
                 for child in array(itemSection["contents"]) {
-                    if let item = parseRow(child) {
+                    if let item = parseRow(child, requiresOfficial: true) {
                         appendCollection(item.collection)
                         appendTrack(item.track)
                     }
@@ -169,7 +169,7 @@ actor YouTubeCatalog {
         if result.isEmpty {
             walk(response) { record in
                 guard record["musicResponsiveListItemRenderer"] != nil else { return }
-                if let item = parseRow(record) {
+                if let item = parseRow(record, requiresOfficial: true) {
                     appendCollection(item.collection)
                     appendTrack(item.track)
                 }
@@ -269,7 +269,11 @@ actor YouTubeCatalog {
         return nil
     }
 
-    private func parseRow(_ raw: Any, fallbackArtist: String? = nil) -> ParsedItem? {
+    private func parseRow(
+        _ raw: Any,
+        fallbackArtist: String? = nil,
+        requiresOfficial: Bool = false
+    ) -> ParsedItem? {
         let outer = record(raw) ?? [:]
         let renderer = record(outer["musicResponsiveListItemRenderer"]) ?? outer
         let columns = array(renderer["flexColumns"]).compactMap(record)
@@ -324,6 +328,12 @@ actor YouTubeCatalog {
             return nil
         }
 
+        // A verified song row carries the album it belongs to, while an
+        // unofficial upload only names the artist.
+        if requiresOfficial, !hasAlbumLink(columns) {
+            return nil
+        }
+
         guard let videoID = watchID(renderer) else { return nil }
         return ParsedItem(track: track(
             id: videoID,
@@ -332,6 +342,14 @@ actor YouTubeCatalog {
             fallbackArtist: fallbackArtist,
             artworkURL: thumbnail ?? videoArtwork(videoID)
         ))
+    }
+
+    private func hasAlbumLink(_ columns: [[String: Any]]) -> Bool {
+        columns.dropFirst().contains { column in
+            let text = record(column["musicResponsiveListItemFlexColumnRenderer"])?["text"]
+            guard let browse = browseEndpoint(text) else { return false }
+            return pageType(browse) == "MUSIC_PAGE_TYPE_ALBUM"
+        }
     }
 
     private func track(

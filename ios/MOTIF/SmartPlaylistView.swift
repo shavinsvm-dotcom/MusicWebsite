@@ -588,9 +588,24 @@ struct SmartPlaylistView: View {
 
         generationTask = Task {
             do {
+                // The library alone can be thin. Offer the catalog's popular
+                // YouTube and SoundCloud songs too, so a smart playlist can
+                // draw on them without the user saving each one first.
+                var candidates = tracks
+                if candidates.count < 200 {
+                    let highlights = await CatalogClient.shared.featured()
+                    let known = Set(candidates.compactMap(\.providerTrackID))
+                    candidates += highlights.tracks
+                        .map(\.track)
+                        .filter { track in
+                            guard let id = track.providerTrackID else { return false }
+                            return !known.contains(id)
+                        }
+                }
+
                 let generated = try await SmartPlaylistService.generate(
                     prompt: prompt,
-                    library: tracks,
+                    library: candidates,
                     playCounts: playCounts,
                     favoriteIDs: favoriteIDs,
                     recentIDs: recentIDs
