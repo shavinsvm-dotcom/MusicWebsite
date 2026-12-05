@@ -1,4 +1,2 @@
+# Local-only backup of the Tigris storage configuration.
 .tigris-backup/
-/freebuff-sites-build/
-
-.tigris-secrets/

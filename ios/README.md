@@ -6,6 +6,13 @@ The Xcode project, target, scheme, bundle identifier, app group, URL scheme and
 widget kinds remain MOTIF/motif internally so existing installs and shared data
 keep working. Lilt is the display name.
 
+## Cloud API
+
+Cloud sync, cloud playback, audio identification and smart playlists use the
+small Cloudflare Worker in [`../api`](../api/). It signs requests to
+Tigris object storage and exposes only JSON endpoints. The browser music app
+that used to live in this repository has been removed; the API serves no pages.
+
 ## What it does
 
 - Imports audio files from the iPhone’s Files app.
