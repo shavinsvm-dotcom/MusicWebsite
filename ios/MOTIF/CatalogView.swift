@@ -53,11 +53,9 @@ struct CatalogView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
-    var onSearch: ((String) -> Void)? = nil
 
     @StateObject private var featured = CatalogFeaturedModel()
     @State private var startedPrefetch = false
-    @State private var newReleases: [NewRelease] = []
 
     private var columns: [GridItem] {
         [
@@ -70,7 +68,6 @@ struct CatalogView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    releaseSection
                     trendingSongs
                     topAlbums
                     artistSection
@@ -91,7 +88,6 @@ struct CatalogView: View {
             .background(AppBackground())
             .refreshable {
                 await featured.reload()
-                newReleases = await NewReleasesStore.shared.releases()
                 prefetchPopularSongs()
             }
             .navigationTitle("For You")
@@ -100,9 +96,6 @@ struct CatalogView: View {
             .task {
                 await featured.loadIfNeeded()
                 prefetchPopularSongs()
-            }
-            .task {
-                newReleases = await NewReleasesStore.shared.releases()
             }
         }
     }
@@ -119,27 +112,6 @@ struct CatalogView: View {
         }
     }
 
-
-    @ViewBuilder
-    private var releaseSection: some View {
-        if !newReleases.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "New releases")
-                CarouselScroll(itemWidth: 146) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(newReleases) { release in
-                            NewReleaseCard(release: release) {
-                                onSearch?("\(release.artist) \(release.title)")
-                            }
-                            .carouselItemTransition()
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.bottom, 2)
-                }
-            }
-        }
-    }
 
     @ViewBuilder
     private var trendingSongs: some View {
@@ -528,44 +500,6 @@ struct CatalogTrackRow: View {
     }
 }
 
-
-private struct NewReleaseCard: View {
-    let release: NewRelease
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                MotifCover(
-                    title: release.title,
-                    artist: release.artist,
-                    album: release.title,
-                    card: true,
-                    suppliedArtwork: release.artworkURL
-                )
-                .frame(width: 146, height: 146)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-                }
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
-
-                Text(release.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Text(release.artist)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(width: 146, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MotifPressStyle(scale: 0.97))
-        .accessibilityLabel("\(release.title), \(release.artist)")
-    }
-}
 
 private struct TrendingSongCard: View {
     let track: CatalogTrack

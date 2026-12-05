@@ -9,6 +9,7 @@ struct MiniPlayer: View {
     let transitionSourceID: String
     let transitionNamespace: Namespace.ID
     @State private var simplifySurface = false
+    @State private var artworkURL: URL?
 
     var body: some View {
         if let track = player.current {
@@ -20,7 +21,7 @@ struct MiniPlayer: View {
                     } label: {
                         HStack(spacing: 9) {
                             ArtworkView(
-                                url: track.artworkURL,
+                                url: artworkURL ?? track.artworkURL,
                                 seed: track.title + track.artist,
                                 thumbnail: true
                             )
@@ -106,6 +107,9 @@ struct MiniPlayer: View {
             }
             .background(miniPlayerSurface)
             .contentShape(Capsule())
+            .task(id: track.id) {
+                await resolveArtwork(track)
+            }
             .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 7)
             .modifier(
                 MiniPlayerTransitionSource(
@@ -126,6 +130,30 @@ struct MiniPlayer: View {
                 }
             }
         }
+    }
+
+    /// The mini player draws the catalog's own cover, since provider
+    /// thumbnails are blocked.
+    private func resolveArtwork(_ track: Track) async {
+        if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
+            artworkURL = url
+            return
+        }
+
+        if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        ) {
+            artworkURL = cached
+            return
+        }
+
+        artworkURL = await CatalogArtworkStore.shared.artwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        )
     }
 
     private var miniPlayerSurface: some View {
@@ -184,7 +212,7 @@ private struct PlayerBackdrop: View {
                         .scaledToFill()
                         .frame(width: screen.width, height: screen.height)
                         .clipped()
-                        .opacity(0.78)
+                        .opacity(0.6)
                         .transition(.opacity)
                 }
 

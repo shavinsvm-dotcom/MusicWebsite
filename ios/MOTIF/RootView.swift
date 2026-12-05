@@ -3,6 +3,7 @@ import UIKit
 
 enum AppTab: String, Hashable {
     case forYou
+    case newReleases
     case search
     case library
 }
@@ -244,6 +245,10 @@ struct RootView: View {
                     forYouTab
                 }
 
+                Tab("New", systemImage: "sparkles.rectangle.stack", value: AppTab.newReleases) {
+                    newReleasesTab
+                }
+
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
                     libraryTab
                 }
@@ -265,9 +270,9 @@ struct RootView: View {
                     .tabItem { Label("For You", systemImage: "sparkles") }
                     .tag(AppTab.forYou)
 
-                searchTab
-                    .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                    .tag(AppTab.search)
+                newReleasesTab
+                    .tabItem { Label("New", systemImage: "sparkles.rectangle.stack") }
+                    .tag(AppTab.newReleases)
 
                 libraryTab
                     .tabItem { Label("Library", systemImage: "square.stack") }
@@ -299,19 +304,26 @@ struct RootView: View {
     }
 
     private var forYouTab: some View {
-        CatalogView(
-            showNowPlaying: playerPresented,
-            onSearch: { query in
-                pendingSearch = query
-                selectedTab = .search
-            }
-        )
+        CatalogView(showNowPlaying: playerPresented)
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
                 transitionSourceID: "now-playing-\(AppTab.forYou.rawValue)",
                 transitionNamespace: playerTransition
             ))
+    }
+
+    private var newReleasesTab: some View {
+        NewReleasesView { query in
+            pendingSearch = query
+            selectedTab = .search
+        }
+        .modifier(MiniPlayerInset(
+            showNowPlaying: playerPresented,
+            currentID: player.current?.id,
+            transitionSourceID: "now-playing-\(AppTab.newReleases.rawValue)",
+            transitionNamespace: playerTransition
+        ))
     }
 
     private var searchTab: some View {

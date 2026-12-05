@@ -60,7 +60,7 @@ struct CarouselScroll<Content: View>: View {
                     content
                         .scrollTargetLayout()
                 }
-                .contentMargins(.horizontal, sideInset, for: .scrollContent)
+                .safeAreaPadding(.horizontal, sideInset)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollClipDisabled()
             } else {

@@ -1262,7 +1262,7 @@ final class PlaybackBackdropCache {
 
         // A smooth colour wash fills the whole screen behind everything.
         let wash = placed
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 38])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 20])
             .cropped(to: canvas)
 
         // The band below the cover is the cover's lower edge smeared into a
@@ -1274,7 +1274,7 @@ final class PlaybackBackdropCache {
         // The cover itself stays lightly frosted so it reads as artwork rather
         // than a featureless smear.
         let detail = placed
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 7])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 4])
             .cropped(to: canvas)
 
         // Fade the detailed cover into the wash toward the top and bottom.
