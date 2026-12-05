@@ -38,6 +38,9 @@ struct RootView: View {
             }
             .tint(.primary)
             .preferredColorScheme(AppAppearance.resolved(appearanceRaw))
+            .task {
+                await library.repairProviderCovers()
+            }
             .environmentObject(library)
             .environmentObject(player)
             .environmentObject(player.progress)

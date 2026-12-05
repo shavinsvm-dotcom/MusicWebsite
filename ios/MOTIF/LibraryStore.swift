@@ -797,6 +797,41 @@ final class LibraryStore: ObservableObject {
         _ = await enrich(track, forceIdentification: true)
     }
 
+    /// Saved provider rows keep the thumbnail of the page they came from,
+    /// which the artwork pipeline refuses to draw. Replace it with MOTIF's own
+    /// cover so library rows, the mini player and the lock screen all have art.
+    func repairProviderCovers() async {
+        let pending = tracks.filter { track in
+            guard track.isProvider else { return false }
+            guard let artworkURL = track.artworkURL else { return true }
+            return ArtworkImageCache.isProviderThumbnail(artworkURL)
+        }
+        guard !pending.isEmpty else { return }
+
+        for track in pending {
+            let resolved: URL?
+            if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            ) {
+                resolved = cached
+            } else {
+                resolved = await CatalogArtworkStore.shared.artwork(
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album
+                )
+            }
+
+            guard let resolved,
+                  let index = tracks.firstIndex(where: { $0.id == track.id })
+            else { continue }
+            tracks[index].artworkURL = resolved
+            save()
+        }
+    }
+
     /// Fill every empty cover. Local untagged files are identified first;
     /// well-tagged files go straight to the iTunes lookup. Cloud rows also get
     /// their cover written back to Tigris so every device sees it.
@@ -996,7 +1031,10 @@ final class LibraryStore: ObservableObject {
             changed = true
         }
 
-        if changed { save() }
+        if changed {
+            save()
+            Task { await repairProviderCovers() }
+        }
     }
 
     @discardableResult

@@ -145,6 +145,7 @@ final class PlayerManager: ObservableObject {
     /// True once the AVPlayer holds the current song's resolved item, so a
     /// pause/resume does not resolve and restart it from zero.
     private var hasLoadedCurrentItem = false
+    private var artworkResolutionID: UUID?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
@@ -1288,6 +1289,34 @@ final class PlayerManager: ObservableObject {
         }
     }
 
+    /// The lock screen used to show the YouTube or SoundCloud thumbnail.
+    /// Swap in the catalog's own cover once it resolves.
+    private func resolveNowPlayingArtwork(for track: Track) async {
+        guard current?.id == track.id else { return }
+
+        let resolved: URL?
+        if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        ) {
+            resolved = cached
+        } else {
+            resolved = await CatalogArtworkStore.shared.artwork(
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            )
+        }
+
+        guard let resolved, current?.id == track.id else {
+            if artworkResolutionID == track.id { artworkResolutionID = nil }
+            return
+        }
+        current?.artworkURL = resolved
+        updateNowPlaying()
+    }
+
     private func updateNowPlaying() {
         guard let track = current else {
             nowPlayingArtwork = nil
@@ -1305,6 +1334,14 @@ final class PlayerManager: ObservableObject {
         }
 
         defer { updatePlaybackSurfaces(for: track) }
+
+        if track.isProvider,
+           track.artworkURL == nil
+               || ArtworkImageCache.isProviderThumbnail(track.artworkURL!),
+           artworkResolutionID != track.id {
+            artworkResolutionID = track.id
+            Task { await resolveNowPlayingArtwork(for: track) }
+        }
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
