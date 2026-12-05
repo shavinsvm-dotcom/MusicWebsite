@@ -1,2 +1,4 @@
+# Placeholder only: it keeps the API-only asset directory valid for the deploy
+# validator. It is not a website and contains no site files.
 User-agent: *
 Disallow: /

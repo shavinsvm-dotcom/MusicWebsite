@@ -1,4 +1,7 @@
 {
+  // The API serves only /api/tigris/* JSON. The Sites manifest points its
+  // assets directory at ./public; that directory holds no site files, so a
+  // deploy removes the old website instead of shipping a new one.
   "name": "motif-api",
   "main": "./worker.js",
   "compatibility_date": "2026-10-01"
