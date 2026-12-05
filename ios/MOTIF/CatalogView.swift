@@ -40,6 +40,27 @@ final class CatalogSearchModel: ObservableObject {
     }
 }
 
+/// The artist pages shown before a search. They come from the catalog itself,
+/// so the landing page only ever lists real artist channels.
+@MainActor
+final class CatalogFeaturedModel: ObservableObject {
+    @Published private(set) var artists: [CatalogCollection] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var didFail = false
+
+    private var hasLoaded = false
+
+    func loadIfNeeded() async {
+        guard !hasLoaded else { return }
+        hasLoaded = true
+        isLoading = true
+        let next = await CatalogClient.shared.featuredArtists()
+        artists = next
+        didFail = next.isEmpty
+        isLoading = false
+    }
+}
+
 @MainActor
 final class CatalogCollectionModel: ObservableObject {
     @Published private(set) var details: CatalogCollectionDetails?
@@ -60,37 +81,43 @@ final class CatalogCollectionModel: ObservableObject {
 }
 
 struct CatalogView: View {
+    @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
 
     @StateObject private var model = CatalogSearchModel()
+    @StateObject private var featured = CatalogFeaturedModel()
     @State private var query = ""
     @State private var recentSearches: [String] =
         UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
 
-    private let suggestions = [
-        "Daft Punk", "Frank Ocean", "lo-fi", "jazz",
-        "afrobeats", "classical", "2000s", "workout"
-    ]
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var columns: [GridItem] {
+        [
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14)
+        ]
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        browse
+                LazyVStack(alignment: .leading, spacing: 28) {
+                    if trimmedQuery.isEmpty {
+                        landing
                     } else if model.isLoading {
                         CatalogLoadingView()
                     } else if let error = model.errorMessage {
                         catalogError(error)
-                    } else if model.results.isEmpty {
-                        emptyResults
                     } else {
                         results
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
+                .padding(.top, 6)
                 .padding(.bottom, 120)
             }
             .scrollIndicators(.hidden)
@@ -101,122 +128,191 @@ struct CatalogView: View {
             .nativeScrollHeader()
             .searchable(
                 text: $query,
-                prompt: "Songs, artists, albums, playlists"
+                prompt: "Artists, songs, albums, playlists"
             )
             .minimizedSearch()
             .onSubmit(of: .search) {
-                remember(query)
+                remember(trimmedQuery)
             }
             .onChange(of: query) { value in
                 model.search(value)
             }
+            .task {
+                await featured.loadIfNeeded()
+            }
         }
     }
 
-    private var browse: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("Find something to play")
-                    .font(.system(size: 22, weight: .semibold))
-                    .tracking(-0.4)
+    // MARK: - Landing
 
-                Text("The full YouTube Music and SoundCloud catalog. Play a song without adding it to your library, or save it for later.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var landing: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            if !recentSearches.isEmpty {
+                recentSection
             }
 
-            if !recentSearches.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Recent") {
-                        GlassActionButton(
-                            title: "Clear",
-                            systemImage: "xmark",
-                            accessibilityLabel: "Clear catalog searches"
-                        ) {
-                            recentSearches = []
-                            UserDefaults.standard.removeObject(
-                                forKey: "motif.catalog.recentSearches"
-                            )
-                        }
-                    }
+            if !library.artistGroups.isEmpty {
+                yourArtists
+            }
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(recentSearches, id: \.self) { term in
-                                Button {
-                                    query = term
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "clock.arrow.circlepath")
-                                            .font(.system(size: 10, weight: .semibold))
-                                        Text(term)
-                                            .lineLimit(1)
-                                    }
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .nativeGlass(Capsule(), interactive: true)
-                                }
-                                .buttonStyle(MotifPressStyle(scale: 0.95))
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
+            artistSection
+
+            Text("Play anything without saving it. Saved songs live in your Library.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Recent") {
+                GlassActionButton(
+                    title: "Clear",
+                    systemImage: "xmark",
+                    accessibilityLabel: "Clear recent searches"
+                ) {
+                    recentSearches = []
+                    UserDefaults.standard.removeObject(
+                        forKey: "motif.catalog.recentSearches"
+                    )
                 }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Start somewhere")
-
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10)
-                    ],
-                    spacing: 10
-                ) {
-                    ForEach(suggestions, id: \.self) { suggestion in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(recentSearches, id: \.self) { term in
                         Button {
-                            query = suggestion
+                            query = term
                         } label: {
-                            HStack(spacing: 10) {
-                                Text(suggestion)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
-                            .frame(height: 48)
-                            .nativeGlass(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous),
-                                interactive: true
+                            Text(term)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .nativeGlass(Capsule(), interactive: true)
+                        }
+                        .buttonStyle(MotifPressStyle(scale: 0.95))
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private var yourArtists: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: "Your artists")
+
+            CarouselScroll {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(library.artistGroups.prefix(12)) { artist in
+                        NavigationLink {
+                            LibraryArtistDetailView(
+                                artistName: artist.name,
+                                showNowPlaying: $showNowPlaying
                             )
+                        } label: {
+                            LibraryArtistCard(artist: artist)
+                        }
+                        .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
+                        .carouselItemTransition()
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var artistSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle(title: "Artists")
+
+            if featured.isLoading && featured.artists.isEmpty {
+                artistSkeleton
+            } else if featured.artists.isEmpty {
+                Text(featured.didFail
+                     ? "The catalog is unavailable right now. Pull to retry, or search by name."
+                     : "Search for an artist to start.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                    ForEach(featured.artists) { artist in
+                        NavigationLink {
+                            CatalogCollectionView(
+                                collection: artist,
+                                showNowPlaying: $showNowPlaying
+                            )
+                        } label: {
+                            CatalogCollectionCard(collection: artist, size: nil)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                     }
                 }
             }
-
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text("Streaming only plays this track. Save or download it from the ••• menu to keep it.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 2)
         }
     }
 
+    private var artistSkeleton: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+            ForEach(0..<6, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 9) {
+                    Color.primary.opacity(0.06)
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(Circle())
+
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 92, height: 8)
+
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .frame(width: 54, height: 7)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Results
+
+    private var libraryMatches: [Track] {
+        let tokens = LibrarySearch.tokens(in: trimmedQuery)
+        guard !tokens.isEmpty else { return [] }
+        return library.tracks
+            .filter {
+                LibrarySearch.matches(
+                    tokens,
+                    in: [$0.title, $0.artist, $0.album]
+                )
+            }
+            .prefix(8)
+            .map { $0 }
+    }
+
     private var results: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        let saved = libraryMatches
+        let artists = model.results.collections.filter { $0.kind == .artist }
+        let albums = model.results.collections.filter { $0.kind == .album }
+        let playlists = model.results.collections.filter { $0.kind == .playlist }
+
+        return VStack(alignment: .leading, spacing: 26) {
+            if !saved.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "Your library") {
+                        Text("\(saved.count)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    rows(saved)
+                }
+            }
+
             if !model.results.tracks.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: "Songs") {
@@ -225,25 +321,9 @@ struct CatalogView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.results.tracks) { track in
-                            CatalogTrackRow(
-                                track: track,
-                                queue: model.results.tracks,
-                                player: player,
-                                showNowPlaying: $showNowPlaying
-                            )
-                            if track.id != model.results.tracks.last?.id {
-                                Divider().opacity(0.35)
-                            }
-                        }
-                    }
+                    rows(model.results.tracks)
                 }
             }
-
-            let artists = model.results.collections.filter { $0.kind == .artist }
-            let albums = model.results.collections.filter { $0.kind == .album }
-            let playlists = model.results.collections.filter { $0.kind == .playlist }
 
             if !artists.isEmpty {
                 collectionSection(title: "Artists", collections: artists)
@@ -254,6 +334,44 @@ struct CatalogView: View {
             if !playlists.isEmpty {
                 collectionSection(title: "Playlists", collections: playlists)
             }
+
+            if saved.isEmpty && model.results.isEmpty {
+                emptyResults
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rows(_ tracks: [Track]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(tracks) { track in
+                TrackRow(
+                    track: track,
+                    queue: tracks,
+                    player: player,
+                    showNowPlaying: $showNowPlaying
+                )
+                if track.id != tracks.last?.id {
+                    Divider().opacity(0.35)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rows(_ tracks: [CatalogTrack]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(tracks) { track in
+                CatalogTrackRow(
+                    track: track,
+                    queue: tracks,
+                    player: player,
+                    showNowPlaying: $showNowPlaying
+                )
+                if track.id != tracks.last?.id {
+                    Divider().opacity(0.35)
+                }
+            }
         }
     }
 
@@ -261,21 +379,14 @@ struct CatalogView: View {
         title: String,
         collections: [CatalogCollection]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: title) {
                 Text("\(collections.count)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
 
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 14),
-                    GridItem(.flexible(), spacing: 14)
-                ],
-                alignment: .leading,
-                spacing: 18
-            ) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
                 ForEach(collections) { collection in
                     NavigationLink {
                         CatalogCollectionView(
@@ -293,13 +404,13 @@ struct CatalogView: View {
 
     private var emptyResults: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Nothing found for “\(query)”.")
+            Text("Nothing found for “\(trimmedQuery)”.")
                 .font(.subheadline.weight(.semibold))
             Text("Try a different spelling, artist, album or playlist.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 
     private func catalogError(_ message: String) -> some View {
@@ -315,7 +426,7 @@ struct CatalogView: View {
             .buttonStyle(.bordered)
             .padding(.top, 2)
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 
     private func remember(_ term: String) {
@@ -340,7 +451,7 @@ private struct CatalogLoadingView: View {
                 HStack(spacing: 12) {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Color.primary.opacity(0.07))
-                        .frame(width: 52, height: 52)
+                        .frame(width: 50, height: 50)
 
                     VStack(alignment: .leading, spacing: 7) {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -353,7 +464,7 @@ private struct CatalogLoadingView: View {
 
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
             }
         }
         .accessibilityHidden(true)
@@ -367,7 +478,10 @@ struct CatalogTrackRow: View {
     @Binding var showNowPlaying: Bool
 
     @EnvironmentObject private var library: LibraryStore
-    @State private var saveMessage: String?
+
+    private var isSaved: Bool {
+        library.containsProviderTrack(track.providerTrackID)
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -380,13 +494,13 @@ struct CatalogTrackRow: View {
                         seed: track.title + track.artist,
                         thumbnail: true
                     )
-                    .frame(width: 52, height: 52)
+                    .frame(width: 50, height: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                     Image(systemName: "play.fill")
                         .font(.system(size: 7, weight: .bold))
                         .foregroundStyle(.primary)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 17, height: 17)
                         .rowControl(Circle(), dark: true)
                         .padding(3)
                 }
@@ -395,25 +509,32 @@ struct CatalogTrackRow: View {
             .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.9))
             .accessibilityLabel("Play \(track.title)")
 
-            VStack(alignment: .leading, spacing: 3) {
-                Button {
-                    play()
-                } label: {
+            Button {
+                play()
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(MotifPressStyle(scale: 0.99, opacity: 0.9))
 
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(MotifPressStyle(scale: 0.99, opacity: 0.9))
 
             Spacer(minLength: 4)
+
+            if isSaved {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("Saved")
+            }
 
             if !track.durationText.isEmpty {
                 Text(track.durationText)
@@ -421,52 +542,52 @@ struct CatalogTrackRow: View {
                     .foregroundStyle(.tertiary)
             }
 
-            if let saveMessage {
-                Text(saveMessage)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
-                Menu {
-                    Button {
-                        play()
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                    }
-
-                    Button {
-                        player.playNext(track.track)
-                    } label: {
-                        Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    }
-
-                    Button {
-                        player.addToQueue(track.track)
-                    } label: {
-                        Label("Add to Queue", systemImage: "text.badge.plus")
-                    }
-
-                    Button {
-                        saveAndDownload()
-                    } label: {
-                        Label("Save and download", systemImage: "arrow.down.circle")
-                    }
-
-                    Button {
-                        save()
-                    } label: {
-                        Label("Save to library", systemImage: "plus")
-                    }
+            Menu {
+                Button {
+                    play()
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 34)
-                        .contentShape(Rectangle())
+                    Label("Play", systemImage: "play.fill")
                 }
-                .buttonStyle(MotifPressStyle(scale: 0.88))
+
+                Button {
+                    player.playNext(track.track)
+                } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+
+                Button {
+                    player.addToQueue(track.track)
+                } label: {
+                    Label("Add to Queue", systemImage: "text.badge.plus")
+                }
+
+                Divider()
+
+                Button {
+                    saveAndDownload()
+                } label: {
+                    Label("Save and download", systemImage: "arrow.down.circle")
+                }
+
+                Button {
+                    _ = library.addProviderTrack(track.providerTrack)
+                } label: {
+                    Label(
+                        isSaved ? "In library" : "Save to library",
+                        systemImage: isSaved ? "checkmark" : "plus"
+                    )
+                }
+                .disabled(isSaved)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 34)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(MotifPressStyle(scale: 0.88))
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 
     private var detail: String {
@@ -488,19 +609,10 @@ struct CatalogTrackRow: View {
         )
     }
 
-    private func save() {
-        if library.addProviderTrack(track.providerTrack) {
-            saveMessage = "Saved"
-        } else {
-            saveMessage = "In library"
-        }
-    }
-
     private func saveAndDownload() {
         let added = library.addProviderTrack(track.providerTrack)
         if added || library.containsProviderTrack(track.providerTrackID) {
             library.enqueueDownload(track.track)
-            saveMessage = "Downloading"
         }
     }
 }
@@ -567,6 +679,10 @@ struct CatalogCollectionView: View {
     @EnvironmentObject private var player: PlayerManager
     @StateObject private var model = CatalogCollectionModel()
 
+    private var cornerRadius: CGFloat {
+        collection.isArtist ? 110 : 20
+    }
+
     var body: some View {
         ZStack {
             DetailBackdrop(artworkURL: collection.artworkURL)
@@ -583,14 +699,14 @@ struct CatalogCollectionView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 20)
-                            .padding(.top, 8)
+                            .padding(.top, 4)
                     } else if let details = model.details {
                         if details.tracks.isEmpty {
                             Text("No songs were returned for this page.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 20)
-                                .padding(.top, 8)
+                                .padding(.top, 4)
                         } else {
                             LazyVStack(spacing: 0) {
                                 ForEach(details.tracks) { track in
@@ -607,12 +723,6 @@ struct CatalogCollectionView: View {
                             }
                             .padding(.horizontal, 20)
                         }
-                    } else {
-                        Text("No tracks were returned for this page.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 8)
                     }
 
                     Spacer(minLength: 120)
@@ -631,7 +741,7 @@ struct CatalogCollectionView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 13) {
+        VStack(spacing: 12) {
             ArtworkView(
                 url: collection.artworkURL,
                 seed: collection.title + collection.subtitle,
@@ -639,17 +749,11 @@ struct CatalogCollectionView: View {
             )
             .frame(width: 220, height: 220)
             .clipShape(
-                RoundedRectangle(
-                    cornerRadius: collection.isArtist ? 110 : 20,
-                    style: .continuous
-                )
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .overlay {
-                RoundedRectangle(
-                    cornerRadius: collection.isArtist ? 110 : 20,
-                    style: .continuous
-                )
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
             }
             .shadow(color: .black.opacity(0.24), radius: 24, y: 12)
 
@@ -657,7 +761,7 @@ struct CatalogCollectionView: View {
                 .font(.system(size: 9, weight: .bold))
                 .tracking(1.6)
                 .foregroundStyle(.tertiary)
-                .padding(.top, 3)
+                .padding(.top, 4)
 
             Text(collection.title)
                 .font(.system(size: 28, weight: .bold))
@@ -675,9 +779,10 @@ struct CatalogCollectionView: View {
                 .padding(.horizontal, 20)
 
             if let details = model.details, !details.tracks.isEmpty {
-                GlassActionButton(
+                LiltPrimaryButton(
                     title: "Play",
-                    prominent: true,
+                    systemImage: "play.fill",
+                    expands: false,
                     accessibilityLabel: "Play \(collection.title)"
                 ) {
                     guard let first = details.tracks.first else { return }
@@ -687,12 +792,12 @@ struct CatalogCollectionView: View {
                     )
                     showNowPlaying = true
                 }
-                .padding(.top, 5)
+                .padding(.top, 6)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
-        .padding(.bottom, 24)
+        .padding(.bottom, 22)
     }
 
     private var headerSubtitle: String {

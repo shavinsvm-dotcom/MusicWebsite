@@ -68,6 +68,43 @@ actor CatalogClient {
         return results
     }
 
+    /// Artist pages for the Browse landing. Every seed is a real artist name
+    /// and only artist pages are kept, so the landing page shows verified
+    /// artist channels instead of a random pile of uploads.
+    func featuredArtists(limit: Int = 12) async -> [CatalogCollection] {
+        let seeds = [
+            "Daft Punk", "Frank Ocean", "SZA", "Kendrick Lamar",
+            "Tame Impala", "Radiohead", "The Weeknd", "Billie Eilish",
+            "Bad Bunny", "Ariana Grande", "Fleetwood Mac", "Tyler, The Creator"
+        ]
+        let catalog = youtube
+        var found: [Int: CatalogCollection] = [:]
+
+        await withTaskGroup(of: (index: Int, artist: CatalogCollection?).self) { group in
+            for (index, seed) in seeds.enumerated() {
+                group.addTask {
+                    guard let results = try? await catalog.search(seed) else {
+                        return (index, nil)
+                    }
+                    let artist = results.collections.first {
+                        $0.kind == .artist
+                            && $0.artworkURL != nil
+                            && !$0.title.isEmpty
+                    }
+                    return (index, artist)
+                }
+            }
+
+            for await result in group {
+                if let artist = result.artist {
+                    found[result.index] = artist
+                }
+            }
+        }
+
+        return Array(seeds.indices.compactMap { found[$0] }.prefix(limit))
+    }
+
     func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
         switch collection.source {
         case .youtube:

@@ -2,11 +2,9 @@ import SwiftUI
 import UIKit
 
 enum AppTab: String, Hashable {
-    case home
     case catalog
     case library
     case playlists
-    case search
 }
 
 struct RootView: View {
@@ -14,7 +12,7 @@ struct RootView: View {
     @StateObject private var player = PlayerManager()
     @StateObject private var routeMonitor = AudioRouteMonitor()
     @State private var showNowPlaying = false
-    @State private var selectedTab: AppTab = .home
+    @State private var selectedTab: AppTab = .catalog
     @State private var attemptedLyricsIDs: Set<UUID> = []
     @State private var lyricsPreview: Track?
     @State private var showRootSettings = false
@@ -242,10 +240,6 @@ struct RootView: View {
     private var tabs: some View {
         if #available(iOS 18.0, *) {
             TabView(selection: $selectedTab) {
-                Tab("Home", systemImage: "house", value: AppTab.home) {
-                    homeTab
-                }
-
                 Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.catalog) {
                     catalogTab
                 }
@@ -257,22 +251,9 @@ struct RootView: View {
                 Tab("Playlists", systemImage: "music.note.list", value: AppTab.playlists) {
                     playlistsTab
                 }
-
-                Tab(
-                    "Search",
-                    systemImage: "magnifyingglass",
-                    value: AppTab.search,
-                    role: .search
-                ) {
-                    searchTab
-                }
             }
         } else {
             TabView(selection: $selectedTab) {
-                homeTab
-                    .tabItem { Label("Home", systemImage: "house") }
-                    .tag(AppTab.home)
-
                 catalogTab
                     .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
                     .tag(AppTab.catalog)
@@ -284,10 +265,6 @@ struct RootView: View {
                 playlistsTab
                     .tabItem { Label("Playlists", systemImage: "music.note.list") }
                     .tag(AppTab.playlists)
-
-                searchTab
-                    .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                    .tag(AppTab.search)
             }
         }
     }
@@ -308,19 +285,6 @@ struct RootView: View {
         .overlay {
             AirPodsMomentOverlay(monitor: routeMonitor)
         }
-    }
-
-    private var homeTab: some View {
-        HomeView(
-            showNowPlaying: playerPresented,
-            onBrowseCatalog: { selectedTab = .catalog }
-        )
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.home.rawValue)",
-                transitionNamespace: playerTransition
-            ))
     }
 
     private var catalogTab: some View {
@@ -349,16 +313,6 @@ struct RootView: View {
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
                 transitionSourceID: "now-playing-\(AppTab.playlists.rawValue)",
-                transitionNamespace: playerTransition
-            ))
-    }
-
-    private var searchTab: some View {
-        SearchView(showNowPlaying: playerPresented)
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.search.rawValue)",
                 transitionNamespace: playerTransition
             ))
     }
