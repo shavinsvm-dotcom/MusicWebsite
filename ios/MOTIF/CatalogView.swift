@@ -53,6 +53,10 @@ final class CatalogFeaturedModel: ObservableObject {
     func loadIfNeeded() async {
         guard !hasLoaded else { return }
         hasLoaded = true
+        await reload()
+    }
+
+    func reload() async {
         isLoading = true
         let next = await CatalogClient.shared.featuredArtists()
         artists = next
@@ -123,6 +127,9 @@ struct CatalogView: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             .background(AppBackground())
+            .refreshable {
+                await featured.reload()
+            }
             .navigationTitle("Browse")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
@@ -234,7 +241,7 @@ struct CatalogView: View {
                 artistSkeleton
             } else if featured.artists.isEmpty {
                 Text(featured.didFail
-                     ? "The catalog is unavailable right now. Pull to retry, or search by name."
+                     ? "The catalog is unavailable right now. Pull to refresh, or search by name."
                      : "Search for an artist to start.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
