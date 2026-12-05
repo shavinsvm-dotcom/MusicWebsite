@@ -608,7 +608,14 @@ struct NowPlayingView: View {
                                     }
                                 } else {
                                     Button {
-                                        Task { await library.download(track) }
+                                        Task {
+                                            // The player can show a catalog
+                                            // row the library has not saved
+                                            // yet; save it so the download has
+                                            // a row to attach to.
+                                            library.add([track])
+                                            await library.download(track)
+                                        }
                                     } label: {
                                         Label("Download for offline", systemImage: "arrow.down.circle")
                                     }

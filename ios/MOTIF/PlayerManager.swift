@@ -142,6 +142,9 @@ final class PlayerManager: ObservableObject {
     private var player = AVPlayer()
     private var fadePlayer = AVPlayer()
     private var currentIndex = 0
+    /// True once the AVPlayer holds the current song's resolved item, so a
+    /// pause/resume does not resolve and restart it from zero.
+    private var hasLoadedCurrentItem = false
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
@@ -416,7 +419,9 @@ final class PlayerManager: ObservableObject {
         // A provider row still holds its page URL when it was paused during
         // stream resolution. Resolve it again rather than resuming whatever
         // item the AVPlayer happened to have loaded before.
-        if current.isProvider && !current.mediaURL.isFileURL {
+        if current.isProvider, !current.mediaURL.isFileURL, !hasLoadedCurrentItem {
+            // Paused while the stream was still resolving: there is nothing
+            // loaded to resume, so resolve once more.
             load(current)
             return
         }
@@ -546,6 +551,7 @@ final class PlayerManager: ObservableObject {
     private func load(_ track: Track) {
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
+        hasLoadedCurrentItem = false
 
         // Catalog and provider rows carry their page URL until the stream is
         // resolved. Resolve it here so a global search result can be played
@@ -561,6 +567,7 @@ final class PlayerManager: ObservableObject {
     private func resolveAndLoad(_ track: Track) {
         cancelCrossfade()
         player.pause()
+        hasLoadedCurrentItem = false
         playbackError = nil
         current = track
         shuffleBag.removeAll { $0 == track.id }
@@ -622,6 +629,7 @@ final class PlayerManager: ObservableObject {
 
         let item = makePlayerItem(for: track)
         player.replaceCurrentItem(with: item)
+        hasLoadedCurrentItem = true
         installEndObserver(for: item)
         observeItemStatus(item)
 
