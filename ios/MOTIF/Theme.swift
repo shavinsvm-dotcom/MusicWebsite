@@ -411,6 +411,7 @@ struct ArtworkView: View {
         thumbnail: Bool = false,
         card: Bool = false
     ) {
+        let url = ArtworkView.sanitized(url)
         self.url = url
         self.seed = seed
         self.onImageLoaded = onImageLoaded
@@ -578,6 +579,13 @@ struct ArtworkView: View {
 
         image = loaded
         onImageLoaded?(loaded)
+    }
+
+    /// MOTIF draws its own covers. Provider thumbnails (YouTube, SoundCloud)
+    /// are never rendered, even when an older saved row still points at one.
+    private static func sanitized(_ url: URL?) -> URL? {
+        guard let url else { return nil }
+        return ArtworkImageCache.isProviderThumbnail(url) ? nil : url
     }
 
     private var fallback: some View {
@@ -776,7 +784,20 @@ final class ArtworkImageCache {
         return image
     }
 
+    /// True for a thumbnail served by a streaming provider. MOTIF draws its
+    /// own cover artwork instead of showing these.
+    nonisolated static func isProviderThumbnail(_ url: URL) -> Bool {
+        guard !url.isFileURL else { return false }
+        let host = url.host?.lowercased() ?? ""
+        let providerHosts = [
+            "ytimg.com", "ggpht.com", "googleusercontent.com",
+            "sndcdn.com", "scdn.co"
+        ]
+        return providerHosts.contains(where: host.hasSuffix)
+    }
+
     private static func downsample(url: URL, maxPixelSize: Int) async -> UIImage? {
+        guard !isProviderThumbnail(url) else { return nil }
         let data: Data?
         if url.isFileURL {
             data = try? Data(contentsOf: url, options: .mappedIfSafe)

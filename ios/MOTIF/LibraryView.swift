@@ -129,13 +129,6 @@ struct LibraryView: View {
                         Divider()
 
                         Button {
-                            Task { await library.refreshCloud() }
-                        } label: {
-                            Label("Sync cloud library", systemImage: "arrow.clockwise")
-                        }
-                        .disabled(library.isRefreshingCloud)
-
-                        Button {
                             showDownloads = true
                         } label: {
                             Label("Download manager", systemImage: "arrow.down.circle")

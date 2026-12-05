@@ -132,6 +132,9 @@ struct CatalogSearchResults {
 struct CatalogHighlights {
     var artists: [CatalogCollection] = []
     var albums: [CatalogCollection] = []
+    /// Popular songs from the same searches. They seed the Tigris song cache
+    /// ahead of playback.
+    var tracks: [CatalogTrack] = []
 }
 
 struct CatalogCollectionDetails {

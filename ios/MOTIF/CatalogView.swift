@@ -1,47 +1,8 @@
 import SwiftUI
 
-@MainActor
-final class CatalogSearchModel: ObservableObject {
-    @Published private(set) var results = CatalogSearchResults()
-    @Published private(set) var isLoading = false
-    @Published private(set) var errorMessage: String?
-
-    private var searchTask: Task<Void, Never>?
-
-    func search(_ rawQuery: String) {
-        searchTask?.cancel()
-        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.count >= 2 else {
-            results = CatalogSearchResults()
-            isLoading = false
-            errorMessage = nil
-            return
-        }
-
-        isLoading = true
-        errorMessage = nil
-        searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled else { return }
-            do {
-                let next = try await CatalogClient.shared.search(query)
-                guard !Task.isCancelled else { return }
-                self?.results = next
-                self?.isLoading = false
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.results = CatalogSearchResults()
-                self?.errorMessage = error.localizedDescription
-                self?.isLoading = false
-            }
-        }
-    }
-}
-
-/// The artist pages shown before a search. They come from the catalog itself,
-/// so the landing page only ever lists real artist channels.
+/// The catalog content shown on For You: real artist pages, their albums, and
+/// the popular songs behind them. The landing page never fills with unrelated
+/// tracks, and search lives in its own tab.
 @MainActor
 final class CatalogFeaturedModel: ObservableObject {
     @Published private(set) var highlights = CatalogHighlights()
@@ -50,6 +11,7 @@ final class CatalogFeaturedModel: ObservableObject {
 
     var artists: [CatalogCollection] { highlights.artists }
     var albums: [CatalogCollection] { highlights.albums }
+    var tracks: [CatalogTrack] { highlights.tracks }
 
     private var hasLoaded = false
 
@@ -63,7 +25,7 @@ final class CatalogFeaturedModel: ObservableObject {
         isLoading = true
         let next = await CatalogClient.shared.featured()
         highlights = next
-        didFail = next.artists.isEmpty && next.albums.isEmpty
+        didFail = next.artists.isEmpty && next.albums.isEmpty && next.tracks.isEmpty
         isLoading = false
     }
 }
@@ -92,15 +54,8 @@ struct CatalogView: View {
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
 
-    @StateObject private var model = CatalogSearchModel()
     @StateObject private var featured = CatalogFeaturedModel()
-    @State private var query = ""
-    @State private var recentSearches: [String] =
-        UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
-
-    private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    @State private var startedPrefetch = false
 
     private var columns: [GridItem] {
         [
@@ -112,15 +67,18 @@ struct CatalogView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
-                    if trimmedQuery.isEmpty {
-                        landing
-                    } else if model.isLoading {
-                        CatalogLoadingView()
-                    } else if let error = model.errorMessage {
-                        catalogError(error)
-                    } else {
-                        results
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    topAlbums
+                    artistSection
+                    listeningNow
+                    jumpBackIn
+                    mostSaved
+
+                    if featured.didFail {
+                        Text("The catalog is unavailable right now. Pull to refresh.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -128,88 +86,30 @@ struct CatalogView: View {
                 .padding(.bottom, 120)
             }
             .scrollIndicators(.hidden)
-            .scrollDismissesKeyboard(.immediately)
             .background(AppBackground())
             .refreshable {
                 await featured.reload()
+                prefetchPopularSongs()
             }
-            .navigationTitle("Browse")
+            .navigationTitle("For You")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
-            .searchable(
-                text: $query,
-                prompt: "Artists, songs, albums, playlists"
-            )
-            .minimizedSearch()
-            .onSubmit(of: .search) {
-                remember(trimmedQuery)
-            }
-            .onChange(of: query) { value in
-                model.search(value)
-            }
             .task {
                 await featured.loadIfNeeded()
+                prefetchPopularSongs()
             }
         }
     }
 
-    // MARK: - Landing
-
-    private var landing: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            if !recentSearches.isEmpty {
-                recentSection
-            }
-
-            topAlbums
-            artistSection
-            listeningNow
-            jumpBackIn
-            mostSaved
-
-            if featured.didFail {
-                Text("The catalog is unavailable right now. Pull to refresh, or search by name.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Recent") {
-                GlassActionButton(
-                    title: "Clear",
-                    systemImage: "xmark",
-                    accessibilityLabel: "Clear recent searches"
-                ) {
-                    recentSearches = []
-                    UserDefaults.standard.removeObject(
-                        forKey: "motif.catalog.recentSearches"
-                    )
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(recentSearches, id: \.self) { term in
-                        Button {
-                            query = term
-                        } label: {
-                            Text(term)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .nativeGlass(Capsule(), interactive: true)
-                        }
-                        .buttonStyle(MotifPressStyle(scale: 0.95))
-                    }
-                }
-                .padding(.vertical, 2)
-            }
+    /// Popular songs are copied into Tigris before they are played, so
+    /// playback reads from storage instead of a fresh provider stream.
+    private func prefetchPopularSongs() {
+        guard !startedPrefetch else { return }
+        let tracks = featured.tracks
+        guard !tracks.isEmpty else { return }
+        startedPrefetch = true
+        Task {
+            await TigrisCache.shared.prefetch(tracks)
         }
     }
 
@@ -349,7 +249,7 @@ struct CatalogView: View {
                             showNowPlaying: $showNowPlaying
                         )
                     } label: {
-                        LibraryAlbumCard(album: album)
+                        ForYouAlbumCard(album: album)
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
                     .carouselItemTransition()
@@ -409,174 +309,44 @@ struct CatalogView: View {
         .scrollDisabled(true)
         .accessibilityHidden(true)
     }
+}
 
-    // MARK: - Results
+/// A saved album on For You. Its cover comes from MOTIF's own artwork so a
+/// saved provider row never shows a YouTube or SoundCloud thumbnail.
+private struct ForYouAlbumCard: View {
+    let album: LibraryAlbumGroup
 
-    private var libraryMatches: [Track] {
-        let tokens = LibrarySearch.tokens(in: trimmedQuery)
-        guard !tokens.isEmpty else { return [] }
-        return library.tracks
-            .filter {
-                LibrarySearch.matches(
-                    tokens,
-                    in: [$0.title, $0.artist, $0.album]
-                )
-            }
-            .prefix(8)
-            .map { $0 }
-    }
-
-    private var results: some View {
-        let saved = libraryMatches
-        let artists = model.results.collections.filter { $0.kind == .artist }
-        let albums = model.results.collections.filter { $0.kind == .album }
-        let playlists = model.results.collections.filter { $0.kind == .playlist }
-
-        return VStack(alignment: .leading, spacing: 26) {
-            if !saved.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Your library") {
-                        Text("\(saved.count)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    rows(saved)
-                }
-            }
-
-            if !model.results.tracks.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Songs") {
-                        Text("\(model.results.tracks.count)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    rows(model.results.tracks)
-                }
-            }
-
-            if !artists.isEmpty {
-                collectionSection(title: "Artists", collections: artists)
-            }
-            if !albums.isEmpty {
-                collectionSection(title: "Albums", collections: albums)
-            }
-            if !playlists.isEmpty {
-                collectionSection(title: "Playlists", collections: playlists)
-            }
-
-            if saved.isEmpty && model.results.isEmpty {
-                emptyResults
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func rows(_ tracks: [Track]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(tracks) { track in
-                TrackRow(
-                    track: track,
-                    queue: tracks,
-                    player: player,
-                    showNowPlaying: $showNowPlaying
-                )
-                if track.id != tracks.last?.id {
-                    Divider().opacity(0.35)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func rows(_ tracks: [CatalogTrack]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(tracks) { track in
-                CatalogTrackRow(
-                    track: track,
-                    queue: tracks,
-                    player: player,
-                    showNowPlaying: $showNowPlaying
-                )
-                if track.id != tracks.last?.id {
-                    Divider().opacity(0.35)
-                }
-            }
-        }
-    }
-
-    private func collectionSection(
-        title: String,
-        collections: [CatalogCollection]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: title) {
-                Text("\(collections.count)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                ForEach(collections) { collection in
-                    NavigationLink {
-                        CatalogCollectionView(
-                            collection: collection,
-                            showNowPlaying: $showNowPlaying
-                        )
-                    } label: {
-                        CatalogCollectionCard(collection: collection, size: nil)
-                    }
-                    .buttonStyle(MotifPressStyle(scale: 0.97))
-                }
-            }
-        }
-    }
-
-    private var emptyResults: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Nothing found for “\(trimmedQuery)”.")
-                .font(.subheadline.weight(.semibold))
-            Text("Try a different spelling, artist, album or playlist.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.top, 4)
-    }
-
-    private func catalogError(_ message: String) -> some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("The catalog is unavailable.")
-                .font(.subheadline.weight(.semibold))
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Button("Try again") {
-                model.search(query)
+            MotifCover(
+                title: album.title,
+                artist: album.artist,
+                card: true
+            )
+            .frame(width: 132, height: 132)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
             }
-            .buttonStyle(.bordered)
-            .padding(.top, 2)
-        }
-        .padding(.top, 4)
-    }
+            .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
 
-    private func remember(_ term: String) {
-        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return }
-        var next = recentSearches.filter {
-            $0.caseInsensitiveCompare(trimmed) != .orderedSame
+            Text(album.title)
+                .font(.system(size: 14, weight: .semibold))
+                .tracking(-0.15)
+                .lineLimit(1)
+
+            Text(album.artist.isEmpty ? "\(album.tracks.count) songs" : album.artist)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        next.insert(trimmed, at: 0)
-        recentSearches = Array(next.prefix(8))
-        UserDefaults.standard.set(
-            recentSearches,
-            forKey: "motif.catalog.recentSearches"
-        )
+        .frame(width: 132, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
-private struct CatalogLoadingView: View {
+struct CatalogLoadingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(0..<6, id: \.self) { index in
@@ -621,9 +391,10 @@ struct CatalogTrackRow: View {
                 play()
             } label: {
                 ZStack(alignment: .bottomTrailing) {
-                    ArtworkView(
-                        url: track.artworkURL,
-                        seed: track.title + track.artist,
+                    MotifCover(
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
                         thumbnail: true
                     )
                     .frame(width: 50, height: 50)
@@ -753,18 +524,22 @@ struct CatalogCollectionCard: View {
     let collection: CatalogCollection
     var size: CGFloat? = 146
 
+    private var cornerRadius: CGFloat {
+        collection.isArtist ? 80 : 16
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             artwork
                 .clipShape(
                     RoundedRectangle(
-                        cornerRadius: collection.isArtist ? 80 : 16,
+                        cornerRadius: cornerRadius,
                         style: .continuous
                     )
                 )
                 .overlay {
                     RoundedRectangle(
-                        cornerRadius: collection.isArtist ? 80 : 16,
+                        cornerRadius: cornerRadius,
                         style: .continuous
                     )
                     .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
@@ -789,9 +564,10 @@ struct CatalogCollectionCard: View {
 
     @ViewBuilder
     private var artwork: some View {
-        let view = ArtworkView(
-            url: collection.artworkURL,
-            seed: collection.title + collection.subtitle,
+        let view = MotifCover(
+            title: collection.title,
+            artist: collection.subtitle,
+            album: collection.isArtist ? "" : collection.title,
             card: true
         )
         if let size {
@@ -874,10 +650,12 @@ struct CatalogCollectionView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            ArtworkView(
-                url: collection.artworkURL,
-                seed: collection.title + collection.subtitle,
-                card: true
+            MotifCover(
+                title: collection.title,
+                artist: collection.subtitle,
+                album: collection.isArtist ? "" : collection.title,
+                card: true,
+                resolveMotion: true
             )
             .frame(width: 220, height: 220)
             .clipShape(

@@ -80,14 +80,20 @@ actor CatalogClient {
         let catalog = youtube
         var artists: [Int: CatalogCollection] = [:]
         var albums: [Int: [CatalogCollection]] = [:]
+        var tracks: [Int: [CatalogTrack]] = [:]
 
         await withTaskGroup(
-            of: (index: Int, artist: CatalogCollection?, albums: [CatalogCollection]).self
+            of: (
+                index: Int,
+                artist: CatalogCollection?,
+                albums: [CatalogCollection],
+                tracks: [CatalogTrack]
+            ).self
         ) { group in
             for (index, seed) in seeds.enumerated() {
                 group.addTask {
                     guard let results = try? await catalog.search(seed) else {
-                        return (index, nil, [])
+                        return (index, nil, [], [])
                     }
                     let artist = results.collections.first {
                         $0.kind == .artist
@@ -99,7 +105,7 @@ actor CatalogClient {
                             && $0.artworkURL != nil
                             && !$0.title.isEmpty
                     }
-                    return (index, artist, albums)
+                    return (index, artist, albums, Array(results.tracks.prefix(2)))
                 }
             }
 
@@ -109,6 +115,9 @@ actor CatalogClient {
                 }
                 if !result.albums.isEmpty {
                     albums[result.index] = result.albums
+                }
+                if !result.tracks.isEmpty {
+                    tracks[result.index] = result.tracks
                 }
             }
         }
@@ -121,6 +130,12 @@ actor CatalogClient {
             .flatMap { albums[$0] ?? [] }
             .filter { seen.insert($0.id).inserted }
         highlights.albums = Array(mergedAlbums.prefix(limit))
+
+        var seenTracks = Set<String>()
+        let mergedTracks = seeds.indices
+            .flatMap { tracks[$0] ?? [] }
+            .filter { seenTracks.insert($0.id).inserted }
+        highlights.tracks = Array(mergedTracks.prefix(limit * 2))
         return highlights
     }
 

@@ -572,6 +572,17 @@ final class PlayerManager: ObservableObject {
         streamResolutionTask = Task { [weak self] in
             guard let self else { return }
             do {
+                // A song already copied into Tigris plays from storage, so no
+                // SoundCloud or YouTube stream has to be resolved again.
+                if let stored = await TigrisCache.shared.storedURL(for: track) {
+                    try Task.checkCancellation()
+                    guard self.current?.id == track.id else { return }
+                    var resolved = track
+                    resolved.mediaURL = stored
+                    self.loadResolved(resolved)
+                    return
+                }
+
                 let stream = try await ProviderResolver.shared.stream(for: track)
                 try Task.checkCancellation()
                 guard self.current?.id == track.id else { return }
@@ -579,6 +590,9 @@ final class PlayerManager: ObservableObject {
                 var resolved = track
                 resolved.mediaURL = stream.url
                 self.loadResolved(resolved)
+                Task {
+                    await TigrisCache.shared.store(track, stream: stream)
+                }
             } catch is CancellationError {
                 return
             } catch {

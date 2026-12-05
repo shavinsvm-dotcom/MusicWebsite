@@ -745,7 +745,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private nonisolated static func downloadProviderFile(from url: URL) async throws -> URL {
+    nonisolated static func downloadProviderFile(from url: URL) async throws -> URL {
         let configuration = URLSessionConfiguration.default
         configuration.allowsCellularAccess = false
         configuration.waitsForConnectivity = false
@@ -770,7 +770,7 @@ final class LibraryStore: ObservableObject {
         return destination
     }
 
-    private nonisolated static func downloadProviderFile(
+    nonisolated static func downloadProviderFile(
         from url: URL,
         contentLength: Int64
     ) async throws -> URL {
@@ -1637,9 +1637,15 @@ final class LibraryStore: ObservableObject {
             var track = stored
 
             // The iTunes preview catalog is gone. Drop any preview rows that
-            // were saved by older builds while leaving local and cloud tracks
-            // untouched.
+            // were saved by older builds while leaving local tracks untouched.
             if track.source == .preview {
+                migrated = true
+                return nil
+            }
+
+            // The Tigris cloud library is retired: Tigris now stores songs for
+            // playback instead of a second copy of the library.
+            if track.source == .cloud {
                 migrated = true
                 return nil
             }

@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 enum AppTab: String, Hashable {
-    case catalog
+    case forYou
+    case search
     case library
     case playlists
 }
@@ -12,7 +13,7 @@ struct RootView: View {
     @StateObject private var player = PlayerManager()
     @StateObject private var routeMonitor = AudioRouteMonitor()
     @State private var showNowPlaying = false
-    @State private var selectedTab: AppTab = .catalog
+    @State private var selectedTab: AppTab = .forYou
     @State private var attemptedLyricsIDs: Set<UUID> = []
     @State private var lyricsPreview: Track?
     @State private var showRootSettings = false
@@ -126,7 +127,6 @@ struct RootView: View {
                     return
                 }
                 await library.refreshLocalMetadata()
-                await library.refreshCloud()
             }
             .task(id: player.current?.id) {
                 guard let track = player.current else { return }
@@ -240,8 +240,12 @@ struct RootView: View {
     private var tabs: some View {
         if #available(iOS 18.0, *) {
             TabView(selection: $selectedTab) {
-                Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.catalog) {
-                    catalogTab
+                Tab("For You", systemImage: "sparkles", value: AppTab.forYou) {
+                    forYouTab
+                }
+
+                Tab("Search", systemImage: "magnifyingglass", value: AppTab.search) {
+                    searchTab
                 }
 
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
@@ -254,9 +258,13 @@ struct RootView: View {
             }
         } else {
             TabView(selection: $selectedTab) {
-                catalogTab
-                    .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
-                    .tag(AppTab.catalog)
+                forYouTab
+                    .tabItem { Label("For You", systemImage: "sparkles") }
+                    .tag(AppTab.forYou)
+
+                searchTab
+                    .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                    .tag(AppTab.search)
 
                 libraryTab
                     .tabItem { Label("Library", systemImage: "square.stack") }
@@ -287,12 +295,22 @@ struct RootView: View {
         }
     }
 
-    private var catalogTab: some View {
+    private var forYouTab: some View {
         CatalogView(showNowPlaying: playerPresented)
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.catalog.rawValue)",
+                transitionSourceID: "now-playing-\(AppTab.forYou.rawValue)",
+                transitionNamespace: playerTransition
+            ))
+    }
+
+    private var searchTab: some View {
+        SearchView(showNowPlaying: playerPresented)
+            .modifier(MiniPlayerInset(
+                showNowPlaying: playerPresented,
+                currentID: player.current?.id,
+                transitionSourceID: "now-playing-\(AppTab.search.rawValue)",
                 transitionNamespace: playerTransition
             ))
     }
