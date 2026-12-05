@@ -321,7 +321,9 @@ private struct ForYouAlbumCard: View {
             MotifCover(
                 title: album.title,
                 artist: album.artist,
-                card: true
+                album: album.title,
+                card: true,
+                resolveMotion: true
             )
             .frame(width: 132, height: 132)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -567,8 +569,9 @@ struct CatalogCollectionCard: View {
         let view = MotifCover(
             title: collection.title,
             artist: collection.subtitle,
-            album: collection.isArtist ? "" : collection.title,
-            card: true
+            album: collection.isArtist ? collection.title : collection.title,
+            card: true,
+            resolveMotion: true
         )
         if let size {
             view.frame(width: size, height: size)
@@ -593,7 +596,7 @@ struct CatalogCollectionView: View {
 
     var body: some View {
         ZStack {
-            DetailBackdrop(artworkURL: collection.artworkURL)
+            DetailBackdrop(artworkURL: nil)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

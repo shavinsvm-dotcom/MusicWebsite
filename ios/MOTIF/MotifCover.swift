@@ -10,8 +10,8 @@ struct MotifCover: View {
     var thumbnail = false
     var card = false
     var highResolution = false
-    /// Resolving motion artwork is a network lookup, so only the one or two
-    /// covers on a page that deserve it ask for it.
+    /// Resolving motion artwork is a network lookup, so rows skip it and only
+    /// covers that are actually on screen ask for the animated artwork.
     var resolveMotion = false
 
     @ObservedObject private var motion = MotionArtworkStore.shared
@@ -51,11 +51,13 @@ struct MotifCover: View {
         .clipped()
         .task(id: seed) {
             guard !thumbnail else { return }
+
             if let cached = motion.playbackURL(for: motionTrack) {
                 motionURL = cached
                 return
             }
             guard resolveMotion else { return }
+
             await motion.prepareForPlayback(motionTrack)
             motionURL = motion.playbackURL(for: motionTrack)
         }

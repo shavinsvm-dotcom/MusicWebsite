@@ -589,16 +589,33 @@ struct ArtworkView: View {
     }
 
     private var fallback: some View {
-        Text(String(seed.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
-            .font(.system(size: 28, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.88))
+        ZStack {
+            RadialGradient(
+                colors: [.white.opacity(0.22), .clear],
+                center: .topLeading,
+                startRadius: 2,
+                endRadius: 180
+            )
+
+            Text(String(seed.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.94))
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        }
     }
 
+    /// MOTIF's own cover art: a two-tone cover drawn from the row's title, so
+    /// a song without stored artwork still looks like an intentional cover
+    /// instead of an empty square.
     private var palette: [Color] {
-        let lift = 0.10 + stableHue * 0.10
+        let hue = stableHue
         return [
-            Color(white: 0.18 + lift),
-            Color(white: 0.10 + lift * 0.45)
+            Color(hue: hue, saturation: 0.46, brightness: 0.46),
+            Color(
+                hue: (hue + 0.09).truncatingRemainder(dividingBy: 1),
+                saturation: 0.58,
+                brightness: 0.20
+            )
         ]
     }
 

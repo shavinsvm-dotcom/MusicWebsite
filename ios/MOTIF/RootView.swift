@@ -250,6 +250,17 @@ struct RootView: View {
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
                     libraryTab
                 }
+
+                // A search-role tab renders as its own glass circle at the
+                // trailing edge of the bar instead of a full-width tab.
+                Tab(
+                    "Search",
+                    systemImage: "magnifyingglass",
+                    value: AppTab.search,
+                    role: .search
+                ) {
+                    searchTab
+                }
             }
         } else {
             TabView(selection: $selectedTab) {
@@ -264,6 +275,10 @@ struct RootView: View {
                 libraryTab
                     .tabItem { Label("Library", systemImage: "square.stack") }
                     .tag(AppTab.library)
+
+                searchTab
+                    .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                    .tag(AppTab.search)
             }
         }
     }
