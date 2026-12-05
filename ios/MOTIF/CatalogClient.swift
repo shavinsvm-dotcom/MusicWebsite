@@ -84,52 +84,61 @@ actor CatalogClient {
     /// is an artist name and only artist and album pages are kept, so the page
     /// shows real releases instead of random uploads.
     func featured(limit: Int = 12) async -> CatalogHighlights {
+        // Eight seeds, three at a time. Each seed runs the mixed, song and
+        // video searches, so firing all twelve at once held dozens of large
+        // InnerTube responses in memory while the app was still launching.
         let seeds = [
             "Daft Punk", "Frank Ocean", "SZA", "Kendrick Lamar",
-            "Tame Impala", "Radiohead", "The Weeknd", "Billie Eilish",
-            "Bad Bunny", "Ariana Grande", "Fleetwood Mac", "Tyler, The Creator"
+            "Tame Impala", "Radiohead", "The Weeknd", "Billie Eilish"
         ]
         let catalog = youtube
         var artists: [Int: CatalogCollection] = [:]
         var albums: [Int: [CatalogCollection]] = [:]
         var tracks: [Int: [CatalogTrack]] = [:]
 
-        await withTaskGroup(
-            of: (
-                index: Int,
-                artist: CatalogCollection?,
-                albums: [CatalogCollection],
-                tracks: [CatalogTrack]
-            ).self
-        ) { group in
-            for (index, seed) in seeds.enumerated() {
-                group.addTask {
-                    guard let results = try? await catalog.search(seed) else {
-                        return (index, nil, [], [])
-                    }
-                    let artist = results.collections.first {
-                        $0.kind == .artist
-                            && $0.artworkURL != nil
-                            && !$0.title.isEmpty
-                    }
-                    let albums = results.collections.filter {
-                        $0.kind == .album
-                            && $0.artworkURL != nil
-                            && !$0.title.isEmpty
-                    }
-                    return (index, artist, albums, Array(results.tracks.prefix(2)))
-                }
+        for start in stride(from: 0, to: seeds.count, by: 3) {
+            let end = min(start + 3, seeds.count)
+            let chunk = Array(seeds[start..<end].enumerated()).map {
+                (index: $0.offset + start, seed: $0.element)
             }
 
-            for await result in group {
-                if let artist = result.artist {
-                    artists[result.index] = artist
+            await withTaskGroup(
+                of: (
+                    index: Int,
+                    artist: CatalogCollection?,
+                    albums: [CatalogCollection],
+                    tracks: [CatalogTrack]
+                ).self
+            ) { group in
+                for item in chunk {
+                    group.addTask {
+                        guard let results = try? await catalog.search(item.seed) else {
+                            return (item.index, nil, [], [])
+                        }
+                        let artist = results.collections.first {
+                            $0.kind == .artist
+                                && $0.artworkURL != nil
+                                && !$0.title.isEmpty
+                        }
+                        let albums = results.collections.filter {
+                            $0.kind == .album
+                                && $0.artworkURL != nil
+                                && !$0.title.isEmpty
+                        }
+                        return (item.index, artist, albums, Array(results.tracks.prefix(2)))
+                    }
                 }
-                if !result.albums.isEmpty {
-                    albums[result.index] = result.albums
-                }
-                if !result.tracks.isEmpty {
-                    tracks[result.index] = result.tracks
+
+                for await result in group {
+                    if let artist = result.artist {
+                        artists[result.index] = artist
+                    }
+                    if !result.albums.isEmpty {
+                        albums[result.index] = result.albums
+                    }
+                    if !result.tracks.isEmpty {
+                        tracks[result.index] = result.tracks
+                    }
                 }
             }
         }

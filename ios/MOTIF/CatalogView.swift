@@ -153,13 +153,17 @@ struct CatalogView: View {
     }
 
     /// Popular songs are copied into Tigris before they are played, so
-    /// playback reads from storage instead of a fresh provider stream.
+    /// playback reads from storage instead of a fresh provider stream. Keep
+    /// this off the launch burst and limit it: downloading the whole shelf
+    /// while the catalog was still parsing is what made first open fragile.
     private func prefetchPopularSongs() {
         guard !startedPrefetch else { return }
-        let tracks = featured.tracks
+        let tracks = Array(featured.tracks.prefix(2))
         guard !tracks.isEmpty else { return }
         startedPrefetch = true
         Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
             await TigrisCache.shared.prefetch(tracks)
         }
     }
