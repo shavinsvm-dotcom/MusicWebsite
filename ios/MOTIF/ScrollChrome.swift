@@ -60,12 +60,10 @@ private struct CarouselItemTransition: ViewModifier {
                 // cards leaving the shelf shrink, dim, soften and tip slightly
                 // away. Keeping the rotation under 8° stops it feeling like a
                 // custom cover-flow carousel.
-                let progress = phase.isIdentity ? 0 : min(abs(phase.value), 1)
-
                 view
-                    .scaleEffect(1 - progress * 0.08)
-                    .opacity(1 - progress * 0.35)
-                    .blur(radius: progress * 3)
+                    .scaleEffect(1 - min(abs(phase.value), 1) * 0.08)
+                    .opacity(1 - min(abs(phase.value), 1) * 0.35)
+                    .blur(radius: min(abs(phase.value), 1) * 3)
                     .rotation3DEffect(
                         .degrees(Double(phase.value) * 6),
                         axis: (x: 0, y: 1, z: 0),
