@@ -61,19 +61,26 @@ struct PodcastsView: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private let suggestions = ["News", "Comedy", "Music", "Technology", "Science"]
+    private let topics: [(String, String)] = [
+        ("News", "newspaper"),
+        ("Comedy", "theatermasks"),
+        ("Music", "music.note"),
+        ("Technology", "cpu"),
+        ("Science", "atom"),
+        ("Business", "briefcase")
+    ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: 24) {
                     searchField
 
                     if trimmedQuery.isEmpty {
                         if !podcastLibrary.followed.isEmpty {
                             followingSection
                         }
-                        emptyState
+                        browseSection
                     } else if model.isLoading {
                         loading
                     } else if let error = model.errorMessage {
@@ -85,7 +92,7 @@ struct PodcastsView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 6)
+                .padding(.top, 8)
                 .padding(.bottom, 60)
             }
             .scrollIndicators(.hidden)
@@ -113,10 +120,11 @@ struct PodcastsView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(.secondary)
 
             TextField("Shows, hosts, topics", text: $query)
+                .font(.system(size: 16))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -127,30 +135,29 @@ struct PodcastsView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                        .font(.system(size: 15))
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear podcast search")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .nativeGlass(Capsule())
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
     }
 
     // MARK: - Sections
 
     private var followingSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Following") {
-                Text("\(podcastLibrary.followed.count)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
+            SectionTitle(title: "Following")
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
+            CarouselScroll {
+                LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(podcastLibrary.followed) { podcast in
                         NavigationLink {
                             PodcastDetailView(
@@ -158,22 +165,70 @@ struct PodcastsView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            PodcastCard(podcast: podcast)
+                            PodcastCard(podcast: podcast, size: 104)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
+                        .carouselItemTransition()
                     }
                 }
                 .padding(.horizontal, 2)
-                .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var browseSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Browse")
+
+            VStack(spacing: 0) {
+                ForEach(topics.indices, id: \.self) { index in
+                    let topic = topics[index]
+                    Button {
+                        query = topic.0
+                        searchFocused = false
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: topic.1)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(Color.primary.opacity(0.06))
+                                )
+
+                            Text(topic.0)
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(.primary)
+
+                            Spacer(minLength: 8)
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if index != topics.count - 1 {
+                        Divider()
+                            .opacity(0.3)
+                            .padding(.leading, 42)
+                    }
+                }
             }
         }
     }
 
     private var resultsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Shows") {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SectionTitle(title: "Shows")
+                Spacer(minLength: 0)
                 Text("\(model.results.count)")
-                    .font(.caption.weight(.medium))
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
@@ -194,7 +249,7 @@ struct PodcastsView: View {
                     }
 
                     if podcast.id != model.results.last?.id {
-                        Divider().opacity(0.35)
+                        Divider().opacity(0.3)
                     }
                 }
             }
@@ -207,7 +262,7 @@ struct PodcastsView: View {
             podcastLibrary.toggle(podcast)
         } label: {
             Image(systemName: following ? "checkmark.circle.fill" : "plus.circle")
-                .font(.system(size: 19, weight: .regular))
+                .font(.system(size: 20, weight: .regular))
                 .foregroundStyle(following ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
@@ -216,51 +271,15 @@ struct PodcastsView: View {
         .accessibilityLabel(following ? "Unfollow \(podcast.title)" : "Follow \(podcast.title)")
     }
 
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Stories worth a commute.")
-                .font(.system(size: 24, weight: .semibold))
-                .tracking(-0.5)
-
-            Text("Search the public podcast directory, then play any episode through the same player as your music.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(suggestions, id: \.self) { topic in
-                        Button {
-                            query = topic
-                            searchFocused = false
-                        } label: {
-                            Text(topic)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .nativeGlass(Capsule(), interactive: true)
-                        }
-                        .buttonStyle(MotifPressStyle(scale: 0.95))
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private var noResults: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("No shows found for “\(trimmedQuery)”.")
                 .font(.subheadline.weight(.semibold))
             Text("Try the host's name or a broader topic.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 
     private var loading: some View {
@@ -268,26 +287,28 @@ struct PodcastsView: View {
             ProgressView()
                 .controlSize(.small)
             Text("Looking for shows…")
-                .font(.footnote)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .padding(.top, 6)
+        .padding(.top, 4)
     }
 
     private func errorState(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Podcasts are unavailable.")
                 .font(.subheadline.weight(.semibold))
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Button("Try again") {
+            Button("Try Again") {
                 model.search(query)
             }
+            .font(.subheadline.weight(.semibold))
             .buttonStyle(.bordered)
+            .controlSize(.small)
             .padding(.top, 2)
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 }
 
@@ -298,11 +319,11 @@ private struct PodcastRowContent: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PodcastArtwork(podcast: podcast, size: 58, cornerRadius: 12)
+            PodcastArtwork(podcast: podcast, size: 52, cornerRadius: 8)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(podcast.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -313,29 +334,29 @@ private struct PodcastRowContent: View {
                     .lineLimit(1)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
     }
 }
 
 private struct PodcastCard: View {
     let podcast: Podcast
+    var size: CGFloat = 104
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PodcastArtwork(podcast: podcast, size: 132, cornerRadius: 16)
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
+        VStack(alignment: .leading, spacing: 7) {
+            PodcastArtwork(podcast: podcast, size: size, cornerRadius: 10)
 
             Text(podcast.title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .lineLimit(1)
-                .frame(width: 132, alignment: .leading)
+                .frame(width: size, alignment: .leading)
 
             Text(podcast.author)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 132, alignment: .leading)
+                .frame(width: size, alignment: .leading)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -437,24 +458,19 @@ struct PodcastDetailView: View {
                 highResolution: true,
                 card: true
             )
-            .frame(width: 190, height: 190)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-            }
-            .shadow(color: .black.opacity(0.24), radius: 24, y: 12)
+            .frame(width: 160, height: 160)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Text(podcast.title)
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.6)
+                .font(.system(size: 24, weight: .bold))
+                .tracking(-0.5)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 20)
 
             Text(podcast.author)
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)

@@ -5,6 +5,7 @@ import SwiftUI
 /// to Deezer's fresh releases so the tab is never blank.
 struct NewReleasesView: View {
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
 
     @State private var content = NewToYouContent()
@@ -13,32 +14,29 @@ struct NewReleasesView: View {
 
     private var columns: [GridItem] {
         [
-            GridItem(.flexible(), spacing: 14),
-            GridItem(.flexible(), spacing: 14)
+            GridItem(.flexible(), spacing: 16),
+            GridItem(.flexible(), spacing: 16)
         ]
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: 24) {
                     if isLoading && content.isEmpty && releases.isEmpty {
-                        CatalogLoadingView()
-                            .padding(.horizontal, 20)
-                            .padding(.top, 8)
+                        loadingState
                     } else if !content.isEmpty {
-                        intro
                         if !content.artists.isEmpty { artistSection }
                         if !content.albums.isEmpty { albumSection }
                         if !content.songs.isEmpty { songSection }
                     } else if !releases.isEmpty {
-                        intro
                         freshReleases
                     } else {
                         emptyState
                     }
                 }
-                .padding(.top, 6)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
                 .padding(.bottom, 120)
             }
             .scrollIndicators(.hidden)
@@ -49,30 +47,28 @@ struct NewReleasesView: View {
             .navigationTitle("New to You")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
-            .onAppear {
-                // The tab can sit off screen for days; fetch again each time
-                // it is opened so "new" is actually new.
-                Task { await load(force: true) }
+            .task {
+                // The store keeps a 15-minute cache, so opening the tab again
+                // is instant. Pull to refresh asks for a fresh batch.
+                await load(force: false)
             }
         }
     }
 
-    private var intro: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("From your artists")
-                .font(.system(size: 22, weight: .semibold))
-                .tracking(-0.4)
-            Text("New albums and songs from the artists you already play.")
+    private var loadingState: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Looking for new music…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: 220)
     }
 
     private var artistSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "Artists you play")
+            SectionTitle(title: "Artists You Play")
             CarouselScroll {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(content.artists) { artist in
@@ -82,20 +78,20 @@ struct NewReleasesView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            CatalogCollectionCard(collection: artist, size: 112)
+                            CatalogCollectionCard(collection: artist, size: 100)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 2)
             }
         }
     }
 
     private var albumSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "New albums for you")
+            SectionTitle(title: "New Albums")
             CarouselScroll {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(content.albums) { album in
@@ -105,21 +101,21 @@ struct NewReleasesView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            CatalogCollectionCard(collection: album, size: 146)
+                            CatalogCollectionCard(collection: album, size: 148)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 2)
             }
         }
     }
 
     private var songSection: some View {
-        let songs = Array(content.songs.prefix(12))
-        return VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "Songs for you")
+        let songs = Array(content.songs.prefix(8))
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "New Songs")
             LazyVStack(spacing: 0) {
                 ForEach(songs) { track in
                     CatalogTrackRow(
@@ -129,20 +125,17 @@ struct NewReleasesView: View {
                         showNowPlaying: $showNowPlaying
                     )
                     if track.id != songs.last?.id {
-                        Divider().opacity(0.35)
+                        Divider().opacity(0.3)
                     }
                 }
             }
-            .padding(.horizontal, 20)
         }
     }
 
-    @EnvironmentObject private var player: PlayerManager
-
     private var freshReleases: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "Fresh releases")
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+            SectionTitle(title: "New Releases")
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                 ForEach(releases) { release in
                     NavigationLink {
                         NewReleaseDetailView(
@@ -156,29 +149,37 @@ struct NewReleasesView: View {
                     .accessibilityLabel("\(release.title), \(release.artist)")
                 }
             }
-            .padding(.horizontal, 20)
         }
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
             Image(systemName: "sparkles")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(.secondary)
-            Text("Nothing new yet.")
-                .font(.system(size: 22, weight: .semibold))
-                .tracking(-0.4)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(.tertiary)
+
+            Text("Nothing new yet")
+                .font(.system(size: 20, weight: .semibold))
+
             Text(
                 library.tracks.isEmpty
-                    ? "Save a few artists and their new music will wait for you here."
-                    : "The catalog did not answer. Pull to refresh."
+                    ? "Save a few artists and their new music will show up here."
+                    : "The catalog did not answer. Try again in a moment."
             )
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+
+            Button("Refresh") {
+                Task { await load(force: true) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.top, 2)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 36)
     }
 
     private func load(force: Bool) async {
@@ -218,7 +219,7 @@ struct NewReleasesView: View {
                 }
                 return $0.score > $1.score
             }
-            .prefix(4)
+            .prefix(3)
             .map { $0.name }
     }
 }
@@ -227,7 +228,7 @@ private struct NewReleaseTile: View {
     let release: NewRelease
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -239,18 +240,13 @@ private struct NewReleaseTile: View {
                         suppliedArtwork: release.artworkURL
                     )
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-                }
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             Text(release.title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .lineLimit(1)
             Text(release.artist)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }

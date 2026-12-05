@@ -1563,6 +1563,7 @@ actor InnerTubeSession {
 
     private var cached: String?
     private var fetchedAt: Date?
+    private var failedAt: Date?
     private var pending: Task<String, Never>?
 
     func visitorData() async -> String {
@@ -1571,13 +1572,23 @@ actor InnerTubeSession {
         }
         if let pending { return await pending.value }
 
+        // Do not make every catalog request wait on a visitor fetch that this
+        // network refuses. Remember the failure briefly and continue without
+        // the header; YouTube accepts anonymous page requests without it.
+        if let failedAt, Date().timeIntervalSince(failedAt) < 300 {
+            return cached ?? ""
+        }
+
         let task = Task { await InnerTubeSession.fetch() }
         pending = task
         let value = await task.value
         pending = nil
-        if !value.isEmpty {
+        if value.isEmpty {
+            failedAt = Date()
+        } else {
             cached = value
             fetchedAt = Date()
+            failedAt = nil
         }
         return value.isEmpty ? (cached ?? "") : value
     }
@@ -1585,22 +1596,29 @@ actor InnerTubeSession {
     func reset() {
         cached = nil
         fetchedAt = nil
+        failedAt = nil
     }
 
     private static func fetch() async -> String {
         let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForRequest = 3
+        configuration.timeoutIntervalForResource = 5
         configuration.allowsCellularAccess = true
         let session = URLSession(configuration: configuration)
 
-        if let url = URL(string: "https://www.youtube.com/sw.js_data"),
-           let (data, _) = try? await session.data(from: url),
+        // Both pages carry a visitor id on some builds. Racing them keeps the
+        // first catalog request from paying two timeouts in a row.
+        let scriptURL = URL(string: "https://www.youtube.com/sw.js_data")
+        let homeURL = URL(string: "https://www.youtube.com/")
+        async let script = fetchData(session: session, url: scriptURL)
+        async let home = fetchData(session: session, url: homeURL)
+
+        if let (data, _) = await script,
            let text = String(data: data, encoding: .utf8),
            let token = parseVisitorData(text) {
             return token
         }
-        if let url = URL(string: "https://www.youtube.com/"),
-           let (data, _) = try? await session.data(from: url),
+        if let (data, _) = await home,
            let html = String(data: data, encoding: .utf8) {
             if let range = html.range(of: #"Cg[s-v][A-Za-z0-9_-]{20,}"#, options: .regularExpression) {
                 return String(html[range])
@@ -1612,6 +1630,14 @@ actor InnerTubeSession {
             }
         }
         return ""
+    }
+
+    private static func fetchData(
+        session: URLSession,
+        url: URL?
+    ) async -> (Data, URLResponse)? {
+        guard let url else { return nil }
+        return try? await session.data(from: url)
     }
 
     private static func parseVisitorData(_ text: String) -> String? {

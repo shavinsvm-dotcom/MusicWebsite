@@ -84,36 +84,63 @@ actor CatalogClient {
     /// is an artist name and only artist and album pages are kept, so the page
     /// shows real releases instead of random uploads.
     func featured(limit: Int = 12) async -> CatalogHighlights {
-        // One home browse returns a full page. The old implementation searched
-        // twelve artists, then eight in chunks of three, and each search fanned
-        // out into mixed, song and video requests; that burst is what killed
-        // first open.
-        if let highlights = try? await youtube.home(limit: limit),
-           !(highlights.tracks.isEmpty
-             && highlights.albums.isEmpty
-             && highlights.artists.isEmpty) {
-            return highlights
+        // YouTube and SoundCloud are independent, so start both at once. A
+        // bounded home request means a slow or empty YouTube page can never
+        // hold the whole feed hostage while SoundCloud already has shelves.
+        let soundCloud = Task { await self.soundCloudFeatured(limit: limit) }
+        defer { soundCloud.cancel() }
+
+        var result = await timed(seconds: 9) {
+            try await self.youtube.home(limit: limit)
+        } ?? CatalogHighlights()
+
+        // Only wait for SoundCloud when YouTube left a shelf empty. A complete
+        // YouTube page should not sit behind a slower fallback provider.
+        if result.tracks.isEmpty || result.albums.isEmpty || result.artists.isEmpty {
+            let cloud = await timed(seconds: 7) {
+                await soundCloud.value
+            } ?? CatalogHighlights()
+            if result.tracks.isEmpty { result.tracks = cloud.tracks }
+            if result.albums.isEmpty { result.albums = cloud.albums }
+            if result.artists.isEmpty { result.artists = cloud.artists }
         }
 
-        // A single seed keeps For You populated when the home page is not
-        // available, without going back to a search fan-out.
-        if let fallback = try? await youtube.search("Daft Punk") {
-            var result = CatalogHighlights()
-            result.artists = Array(fallback.collections
-                .filter { $0.kind == .artist }
-                .prefix(limit))
-            result.albums = Array(fallback.collections
-                .filter { $0.kind == .album }
-                .prefix(limit))
-            result.tracks = Array(fallback.tracks.prefix(limit * 2))
-            if !(result.artists.isEmpty && result.albums.isEmpty && result.tracks.isEmpty) {
-                return result
+        if result.tracks.isEmpty && result.albums.isEmpty && result.artists.isEmpty {
+            // One search is enough to recover a home page that comes back
+            // empty. It runs only after the bounded home call has failed.
+            if let fallback = await timed(seconds: 7, {
+                try await self.youtube.search("Daft Punk")
+            }) {
+                result.artists = Array(fallback.collections
+                    .filter { $0.kind == .artist }
+                    .prefix(limit))
+                result.albums = Array(fallback.collections
+                    .filter { $0.kind == .album }
+                    .prefix(limit))
+                result.tracks = Array(fallback.tracks.prefix(limit * 2))
             }
         }
 
-        // YouTube can answer with an empty page on some networks. SoundCloud's
-        // public API is independent, so For You still has shelves to show.
-        return await soundCloudFeatured(limit: limit)
+        result.tracks = Array(result.tracks.prefix(limit * 2))
+        result.artists = Array(result.artists.prefix(limit))
+        result.albums = Array(result.albums.prefix(limit))
+        return result
+    }
+
+    /// A network call that cannot keep the feed waiting forever. URLSession
+    /// observes Task cancellation, so a timed-out request stops instead of
+    /// running in the background.
+    private func timed<T: Sendable>(
+        seconds: Double,
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async -> T? {
+        let work = Task { try await operation() }
+        let timeout = Task {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            work.cancel()
+        }
+        defer { timeout.cancel() }
+        return try? await work.value
     }
 
     private func soundCloudFeatured(limit: Int) async -> CatalogHighlights {

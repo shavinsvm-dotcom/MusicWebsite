@@ -8,6 +8,7 @@ final class CatalogFeaturedModel: ObservableObject {
     @Published private(set) var highlights = CatalogHighlights()
     @Published private(set) var isLoading = false
     @Published private(set) var didFail = false
+    @Published private(set) var errorMessage: String?
 
     var artists: [CatalogCollection] { highlights.artists }
     var albums: [CatalogCollection] { highlights.albums }
@@ -17,12 +18,22 @@ final class CatalogFeaturedModel: ObservableObject {
 
     func loadIfNeeded() async {
         guard !hasLoaded else { return }
-        hasLoaded = true
+        await reload()
+    }
+
+    /// Called when the tab comes back after an empty first load. The old model
+    /// marked itself loaded before the request finished, so a launch that beat
+    /// Wi-Fi left For You permanently blank until the app was restarted.
+    func retryIfNeeded() async {
+        guard didFail, !isLoading else { return }
         await reload()
     }
 
     func reload() async {
+        guard !isLoading else { return }
         isLoading = true
+        didFail = false
+        errorMessage = nil
         LaunchTrace.mark("featured load started")
         let previous = highlights
         let next = await CatalogClient.shared.featured()
@@ -34,6 +45,11 @@ final class CatalogFeaturedModel: ObservableObject {
         } else {
             highlights = next
             didFail = empty
+            if empty {
+                errorMessage = "The catalog did not answer. Check your connection and try again."
+            } else {
+                hasLoaded = true
+            }
         }
         isLoading = false
         LaunchTrace.mark("featured loaded \(next.artists.count) artists, \(next.tracks.count) tracks")
@@ -70,36 +86,21 @@ struct CatalogView: View {
     @State private var showProfile = false
     @State private var showShazam = false
 
-    private var columns: [GridItem] {
-        [
-            GridItem(.flexible(), spacing: 14),
-            GridItem(.flexible(), spacing: 14)
-        ]
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    trendingSongs
-                    topAlbums
-                    artistSection
-                    jumpBackIn
-
-                    if featured.didFail {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Nothing to show yet.")
-                                .font(.system(size: 18, weight: .semibold))
-                            Text("The catalog did not answer. Check your connection and try again.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Try Again") {
-                                Task { await featured.reload() }
-                            }
-                            .buttonStyle(.bordered)
+                    if featured.isLoading && featured.tracks.isEmpty
+                        && featured.albums.isEmpty && featured.artists.isEmpty {
+                        loadingState
+                    } else {
+                        if featured.didFail {
+                            errorBanner
                         }
-                        .padding(.top, 4)
+                        trendingSongs
+                        topAlbums
+                        artistSection
+                        jumpBackIn
                     }
                 }
                 .padding(.horizontal, 20)
@@ -121,15 +122,12 @@ struct CatalogView: View {
                         showProfile = true
                     } label: {
                         ZStack {
-                            Circle().fill(.ultraThinMaterial)
+                            Circle().fill(Color.primary.opacity(0.08))
                             Text(profile.account?.initial ?? "L")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.primary)
                         }
                         .frame(width: 30, height: 30)
-                        .overlay {
-                            Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
-                        }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Profile")
@@ -152,6 +150,10 @@ struct CatalogView: View {
                 await featured.loadIfNeeded()
                 prefetchPopularSongs()
             }
+            .onAppear {
+                guard featured.didFail, !featured.isLoading else { return }
+                Task { await featured.retryIfNeeded() }
+            }
             .sheet(isPresented: $showProfile) {
                 ProfileView()
             }
@@ -159,6 +161,45 @@ struct CatalogView: View {
                 ShazamView(showNowPlaying: $showNowPlaying)
             }
         }
+    }
+
+    private var loadingState: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Loading For You…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 240)
+    }
+
+    private var errorBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(.secondary)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("For You could not load")
+                    .font(.subheadline.weight(.semibold))
+                Text(featured.errorMessage ?? "The catalog did not answer.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 4)
+
+            Button("Try Again") {
+                Task { await featured.reload() }
+            }
+            .font(.footnote.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 2)
     }
 
     /// Popular songs are copied into Tigris before they are played, so
@@ -184,7 +225,7 @@ struct CatalogView: View {
     private var trendingSongs: some View {
         if !featured.tracks.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Trending songs")
+                SectionTitle(title: "Top Songs")
                 CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(featured.tracks.prefix(10)) { track in
@@ -206,12 +247,12 @@ struct CatalogView: View {
     private var topAlbums: some View {
         if featured.isLoading && featured.albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Top albums")
+                SectionTitle(title: "Top Albums")
                 albumSkeletonRow
             }
         } else if !featured.albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Top albums")
+                SectionTitle(title: "Top Albums")
                 catalogCarousel(featured.albums)
             }
         }
@@ -255,7 +296,7 @@ struct CatalogView: View {
         )
         if !albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Jump back in")
+                SectionTitle(title: "Jump Back In")
                 libraryCarousel(albums)
             }
         }
@@ -369,12 +410,8 @@ private struct ForYouAlbumCard: View {
                 resolveMotion: true
             )
             .frame(width: 132, height: 132)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
-            }
-            .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
             Text(album.title)
                 .font(.system(size: 14, weight: .semibold))
@@ -382,7 +419,7 @@ private struct ForYouAlbumCard: View {
                 .lineLimit(1)
 
             Text(album.artist.isEmpty ? "\(album.tracks.count) songs" : album.artist)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -436,24 +473,15 @@ struct CatalogTrackRow: View {
             Button {
                 play()
             } label: {
-                ZStack(alignment: .bottomTrailing) {
-                    MotifCover(
-                        title: track.title,
-                        artist: track.artist,
-                        album: track.album,
-                        thumbnail: true,
-                        suppliedArtwork: artworkURL
-                    )
-                    .frame(width: 50, height: 50)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 17, height: 17)
-                        .rowControl(Circle(), dark: true)
-                        .padding(3)
-                }
+                MotifCover(
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    thumbnail: true,
+                    suppliedArtwork: artworkURL
+                )
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.9))
@@ -537,7 +565,7 @@ struct CatalogTrackRow: View {
             }
             .buttonStyle(MotifPressStyle(scale: 0.88))
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
     }
 
     private var detail: String {
@@ -582,18 +610,14 @@ private struct TrendingSongCard: View {
                     card: true
                 )
                 .frame(width: 132, height: 132)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-                }
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
                 Text(track.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
                 Text(track.artist)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -610,11 +634,11 @@ struct CatalogCollectionCard: View {
     var size: CGFloat? = 146
 
     private var cornerRadius: CGFloat {
-        collection.isArtist ? 80 : 16
+        collection.isArtist ? 80 : 10
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             artwork
                 .clipShape(
                     RoundedRectangle(
@@ -622,22 +646,15 @@ struct CatalogCollectionCard: View {
                         style: .continuous
                     )
                 )
-                .overlay {
-                    RoundedRectangle(
-                        cornerRadius: cornerRadius,
-                        style: .continuous
-                    )
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-                }
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
             Text(collection.title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .lineLimit(1)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
 
             Text(collection.subtitle)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
