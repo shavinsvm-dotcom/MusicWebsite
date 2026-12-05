@@ -364,7 +364,8 @@ actor SoundCloudProvider {
         let durationMS = number(raw["full_duration"]) ?? number(raw["duration"]) ?? 0
         let pageURL = (raw["permalink_url"] as? String)
             .flatMap(URL.init(string:))
-            ?? URL(string: "https://soundcloud.com/\(user?["permalink"] as? String ?? "")/\(raw["permalink"] as? String ?? "\(id)")")!
+            ?? URL(string: "https://soundcloud.com/\(user?["permalink"] as? String ?? "")/\(raw["permalink"] as? String ?? "\(id)")")
+            ?? URL(string: "https://soundcloud.com")!
 
         return CatalogTrack(
             id: "sc:\(id)",

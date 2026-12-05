@@ -185,6 +185,9 @@ struct LibraryView: View {
                     .environmentObject(player)
                     .environmentObject(library)
             }
+            .task {
+                await library.repairAlbumNames()
+            }
             .alert(
                 "Couldn’t add music",
                 isPresented: Binding(

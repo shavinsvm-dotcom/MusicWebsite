@@ -359,7 +359,7 @@ actor YouTubeCatalog {
                 album: album ?? "",
                 duration: durationFromRuns(subtitleRuns),
                 artworkURL: cover,
-                pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!,
+                pageURL: watchPageURL(videoID),
                 year: yearFromRuns(subtitleRuns),
                 plays: playsFromRuns(subtitleRuns),
                 explicit: hasExplicitBadge(card)
@@ -404,7 +404,7 @@ actor YouTubeCatalog {
                 : durationFromRuns(fixed),
             artworkURL: coverURL(renderer["thumbnail"])
                 ?? URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"),
-            pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!,
+            pageURL: watchPageURL(videoID),
             year: yearFromRuns(metadataRuns),
             plays: playsFromRuns(metadataRuns),
             explicit: hasExplicitBadge(renderer),
@@ -821,7 +821,7 @@ actor YouTubeCatalog {
                 album: "",
                 duration: lockupDuration(lockup),
                 artworkURL: URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"),
-                pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!
+                pageURL: watchPageURL(videoID)
             ))
             return false
         }
@@ -959,7 +959,7 @@ actor YouTubeCatalog {
             album: albumFromRuns(bylineRuns) ?? "",
             duration: duration(from: durationText) ?? 0,
             artworkURL: coverURL(renderer["thumbnail"]),
-            pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!,
+            pageURL: watchPageURL(videoID),
             year: yearFromRuns(bylineRuns),
             plays: playsFromRuns(bylineRuns),
             explicit: hasExplicitBadge(renderer)
@@ -1154,6 +1154,11 @@ actor YouTubeCatalog {
             guard let text = run["text"] as? String else { return nil }
             return duration(from: text)
         }.first ?? 0
+    }
+
+    private func watchPageURL(_ videoID: String) -> URL {
+        URL(string: "https://www.youtube.com/watch?v=\(videoID)")
+            ?? URL(string: "https://www.youtube.com")!
     }
 
     private func duration(from value: String) -> Double? {
