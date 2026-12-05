@@ -53,9 +53,11 @@ struct CatalogView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
+    var onSearch: ((String) -> Void)? = nil
 
     @StateObject private var featured = CatalogFeaturedModel()
     @State private var startedPrefetch = false
+    @State private var newReleases: [NewRelease] = []
 
     private var columns: [GridItem] {
         [
@@ -67,12 +69,12 @@ struct CatalogView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    releaseSection
+                    trendingSongs
                     topAlbums
                     artistSection
-                    listeningNow
                     jumpBackIn
-                    mostSaved
 
                     if featured.didFail {
                         Text("The catalog is unavailable right now. Pull to refresh.")
@@ -89,6 +91,7 @@ struct CatalogView: View {
             .background(AppBackground())
             .refreshable {
                 await featured.reload()
+                newReleases = await NewReleasesStore.shared.releases()
                 prefetchPopularSongs()
             }
             .navigationTitle("For You")
@@ -97,6 +100,9 @@ struct CatalogView: View {
             .task {
                 await featured.loadIfNeeded()
                 prefetchPopularSongs()
+            }
+            .task {
+                newReleases = await NewReleasesStore.shared.releases()
             }
         }
     }
@@ -110,6 +116,50 @@ struct CatalogView: View {
         startedPrefetch = true
         Task {
             await TigrisCache.shared.prefetch(tracks)
+        }
+    }
+
+
+    @ViewBuilder
+    private var releaseSection: some View {
+        if !newReleases.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "New releases")
+                CarouselScroll(itemWidth: 146) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(newReleases) { release in
+                            NewReleaseCard(release: release) {
+                                onSearch?("\(release.artist) \(release.title)")
+                            }
+                            .carouselItemTransition()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var trendingSongs: some View {
+        if !featured.tracks.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Trending songs")
+                CarouselScroll(itemWidth: 132) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(featured.tracks.prefix(10)) { track in
+                            TrendingSongCard(track: track) {
+                                player.play(track.track, queue: featured.tracks.map(\.track))
+                                showNowPlaying = true
+                            }
+                            .carouselItemTransition()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
+            }
         }
     }
 
@@ -138,7 +188,7 @@ struct CatalogView: View {
         } else if !featured.artists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Artists")
-                CarouselScroll {
+                CarouselScroll(itemWidth: 112) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(featured.artists) { artist in
                             NavigationLink {
@@ -160,39 +210,6 @@ struct CatalogView: View {
     }
 
     @ViewBuilder
-    private var listeningNow: some View {
-        let recent = Array(library.recentTracks.prefix(5))
-        if !recent.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionHeader(title: "Listening right now") {
-                    GlassActionButton(
-                        title: "Play",
-                        accessibilityLabel: "Play recently played songs"
-                    ) {
-                        guard let first = recent.first else { return }
-                        player.play(first, queue: recent)
-                        showNowPlaying = true
-                    }
-                }
-
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, track in
-                        TrackRow(
-                            track: track,
-                            queue: recent,
-                            player: player,
-                            showNowPlaying: $showNowPlaying
-                        )
-                        if index < recent.count - 1 {
-                            Divider().opacity(0.35)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
     private var jumpBackIn: some View {
         let albums = Array(
             LibraryAlbumBuilder.albums(from: library.recentTracks).prefix(10)
@@ -205,21 +222,8 @@ struct CatalogView: View {
         }
     }
 
-    @ViewBuilder
-    private var mostSaved: some View {
-        let albums = Array(
-            LibraryAlbumBuilder.albums(from: library.favorites).prefix(10)
-        )
-        if !albums.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Most saved")
-                libraryCarousel(albums)
-            }
-        }
-    }
-
     private func catalogCarousel(_ albums: [CatalogCollection]) -> some View {
-        CarouselScroll {
+        CarouselScroll(itemWidth: 146) {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(albums) { album in
                     NavigationLink {
@@ -240,7 +244,7 @@ struct CatalogView: View {
     }
 
     private func libraryCarousel(_ albums: [LibraryAlbumGroup]) -> some View {
-        CarouselScroll {
+        CarouselScroll(itemWidth: 132) {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(albums) { album in
                     NavigationLink {
@@ -380,6 +384,7 @@ struct CatalogTrackRow: View {
     let queue: [CatalogTrack]
     let player: PlayerManager
     @Binding var showNowPlaying: Bool
+    var artworkURL: URL? = nil
 
     @EnvironmentObject private var library: LibraryStore
 
@@ -397,7 +402,8 @@ struct CatalogTrackRow: View {
                         title: track.title,
                         artist: track.artist,
                         album: track.album,
-                        thumbnail: true
+                        thumbnail: true,
+                        suppliedArtwork: artworkURL
                     )
                     .frame(width: 50, height: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -522,6 +528,82 @@ struct CatalogTrackRow: View {
     }
 }
 
+
+private struct NewReleaseCard: View {
+    let release: NewRelease
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                MotifCover(
+                    title: release.title,
+                    artist: release.artist,
+                    album: release.title,
+                    card: true,
+                    suppliedArtwork: release.artworkURL
+                )
+                .frame(width: 146, height: 146)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+                }
+                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
+
+                Text(release.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(release.artist)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 146, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MotifPressStyle(scale: 0.97))
+        .accessibilityLabel("\(release.title), \(release.artist)")
+    }
+}
+
+private struct TrendingSongCard: View {
+    let track: CatalogTrack
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                MotifCover(
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    card: true
+                )
+                .frame(width: 132, height: 132)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+                }
+                .shadow(color: .black.opacity(0.15), radius: 10, y: 6)
+
+                Text(track.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(track.artist)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 132, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MotifPressStyle(scale: 0.97))
+        .accessibilityLabel("Play \(track.title) by \(track.artist)")
+    }
+}
+
 struct CatalogCollectionCard: View {
     let collection: CatalogCollection
     var size: CGFloat? = 146
@@ -571,6 +653,7 @@ struct CatalogCollectionCard: View {
             artist: collection.subtitle,
             album: collection.isArtist ? collection.title : collection.title,
             card: true,
+            artistPhoto: collection.isArtist,
             resolveMotion: true
         )
         if let size {
@@ -589,6 +672,7 @@ struct CatalogCollectionView: View {
 
     @EnvironmentObject private var player: PlayerManager
     @StateObject private var model = CatalogCollectionModel()
+    @State private var artworkURL: URL?
 
     private var cornerRadius: CGFloat {
         collection.isArtist ? 110 : 20
@@ -625,7 +709,8 @@ struct CatalogCollectionView: View {
                                         track: track,
                                         queue: details.tracks,
                                         player: player,
-                                        showNowPlaying: $showNowPlaying
+                                        showNowPlaying: $showNowPlaying,
+                                        artworkURL: artworkURL
                                     )
                                     if track.id != details.tracks.last?.id {
                                         Divider().opacity(0.35)
@@ -647,6 +732,18 @@ struct CatalogCollectionView: View {
         .nativeScrollHeader()
         .toolbar(.visible, for: .navigationBar)
         .task {
+            artworkURL = await CatalogArtworkStore.shared.cachedArtwork(
+                title: collection.title,
+                artist: collection.subtitle,
+                album: collection.title
+            )
+            if artworkURL == nil {
+                artworkURL = await CatalogArtworkStore.shared.artwork(
+                    title: collection.title,
+                    artist: collection.subtitle,
+                    album: collection.title
+                )
+            }
             await model.load(collection)
         }
     }
@@ -658,6 +755,8 @@ struct CatalogCollectionView: View {
                 artist: collection.subtitle,
                 album: collection.isArtist ? "" : collection.title,
                 card: true,
+                artistPhoto: collection.isArtist,
+                suppliedArtwork: artworkURL,
                 resolveMotion: true
             )
             .frame(width: 220, height: 220)

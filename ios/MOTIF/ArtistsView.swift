@@ -185,7 +185,7 @@ struct LibraryArtistDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "Albums")
 
-            CarouselScroll {
+            CarouselScroll(itemWidth: 132) {
                 LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(albums) { album in
                         NavigationLink {

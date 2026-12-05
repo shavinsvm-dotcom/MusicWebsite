@@ -317,6 +317,13 @@ actor YouTubeCatalog {
             }
         }
 
+        // User-generated uploads are covers, re-uploads and lyric videos;
+        // only the label's own track rows are offered.
+        if let videoType = renderer["musicVideoType"] as? String,
+           videoType == "MUSIC_VIDEO_TYPE_UGC" {
+            return nil
+        }
+
         guard let videoID = watchID(renderer) else { return nil }
         return ParsedItem(track: track(
             id: videoID,

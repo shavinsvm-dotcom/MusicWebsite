@@ -134,7 +134,9 @@ actor SoundCloudProvider {
                 URLQueryItem(name: "limit", value: "10")
             ]
         )
-        return (body["collection"] as? [[String: Any]] ?? []).compactMap { raw in
+        return (body["collection"] as? [[String: Any]] ?? [])
+            .filter { ($0["verified"] as? Bool) == true }
+            .compactMap { raw in
             guard let id = number(raw["id"]),
                   let name = (raw["username"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !name.isEmpty
@@ -277,7 +279,12 @@ actor SoundCloudProvider {
     private func isPlayableSearchResult(_ raw: [String: Any]) -> Bool {
         if let streamable = raw["streamable"] as? Bool, !streamable { return false }
         let policy = (raw["policy"] as? String)?.uppercased()
-        return policy != "BLOCK" && policy != "SNIP"
+        guard policy != "BLOCK", policy != "SNIP" else { return false }
+
+        // Only verified accounts are offered, so a search shows the
+        // rights-holder's upload instead of an unofficial re-upload.
+        let user = raw["user"] as? [String: Any]
+        return (user?["verified"] as? Bool) ?? false
     }
 
     private func catalogTrack(_ raw: [String: Any]) -> CatalogTrack? {

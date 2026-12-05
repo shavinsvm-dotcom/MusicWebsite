@@ -20,7 +20,17 @@ final class ProviderResolver {
     func stream(for track: Track) async throws -> ProviderStream {
         switch track.source {
         case .soundcloud:
-            return try await soundCloud.stream(for: track)
+            do {
+                return try await soundCloud.stream(for: track)
+            } catch {
+                // A search row can point at a track the API then refuses
+                // (private, removed, region-locked). Find the same recording
+                // elsewhere instead of stopping with "unsupported URL".
+                if let fallback = await soundCloudFallback(for: track) {
+                    return fallback
+                }
+                throw error
+            }
         case .youtube:
             do {
                 return try await youtube.stream(for: track)
@@ -29,13 +39,17 @@ final class ProviderResolver {
                 // you're not a bot" without offering a stream. SoundCloud
                 // often carries the same recording, so use it as a playback
                 // fallback instead of leaving the row unplayable.
-                if isBotCheck(error),
-                   let fallback = await soundCloudFallback(for: track) {
+                if let fallback = await soundCloudFallback(for: track) {
                     return fallback
                 }
                 throw error
             }
         case .local, .preview, .cloud:
+            // Rows written by older builds carry no provider id. Match the
+            // recording in the catalog rather than refusing to play it.
+            if let fallback = await soundCloudFallback(for: track) {
+                return fallback
+            }
             throw ProviderError.unsupportedURL
         }
     }

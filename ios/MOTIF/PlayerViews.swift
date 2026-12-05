@@ -258,6 +258,9 @@ struct NowPlayingView: View {
     @State private var showEqualizer = false
     @State private var lyricsTrack: Track?
     @State private var lyricsFinderTrack: Track?
+    /// The URL the backdrop blurs. Provider thumbnails are blocked, so the
+    /// catalog's resolved artwork stands in for them.
+    @State private var artworkSource: URL?
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 58
     @ScaledMetric(relativeTo: .body) private var artistSize: CGFloat = 14
     @ScaledMetric(relativeTo: .caption) private var metaSize: CGFloat = 11
@@ -328,8 +331,33 @@ struct NowPlayingView: View {
 
     private func backdrop(_ track: Track) -> some View {
         PlayerBackdrop(
-            artworkURL: track.artworkURL,
+            artworkURL: artworkSource,
             cachedImage: backdropImage
+        )
+        .task(id: track.id) {
+            await resolveArtworkSource(track)
+        }
+    }
+
+    private func resolveArtworkSource(_ track: Track) async {
+        if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
+            artworkSource = url
+            return
+        }
+
+        if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        ) {
+            artworkSource = cached
+            return
+        }
+
+        artworkSource = await CatalogArtworkStore.shared.artwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
         )
     }
 
@@ -347,7 +375,7 @@ struct NowPlayingView: View {
             ZStack(alignment: .top) {
                 ZStack {
                     ArtworkView(
-                        url: track.artworkURL,
+                        url: artworkSource ?? track.artworkURL,
                         seed: track.title + track.artist,
                         highResolution: true
                     )

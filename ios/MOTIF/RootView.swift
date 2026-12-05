@@ -13,6 +13,7 @@ struct RootView: View {
     @StateObject private var routeMonitor = AudioRouteMonitor()
     @State private var showNowPlaying = false
     @State private var selectedTab: AppTab = .forYou
+    @State private var pendingSearch: String?
     @State private var attemptedLyricsIDs: Set<UUID> = []
     @State private var lyricsPreview: Track?
     @State private var showRootSettings = false
@@ -243,10 +244,6 @@ struct RootView: View {
                     forYouTab
                 }
 
-                Tab("Search", systemImage: "magnifyingglass", value: AppTab.search) {
-                    searchTab
-                }
-
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
                     libraryTab
                 }
@@ -302,7 +299,13 @@ struct RootView: View {
     }
 
     private var forYouTab: some View {
-        CatalogView(showNowPlaying: playerPresented)
+        CatalogView(
+            showNowPlaying: playerPresented,
+            onSearch: { query in
+                pendingSearch = query
+                selectedTab = .search
+            }
+        )
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
@@ -312,7 +315,10 @@ struct RootView: View {
     }
 
     private var searchTab: some View {
-        SearchView(showNowPlaying: playerPresented)
+        SearchView(
+            showNowPlaying: playerPresented,
+            pendingQuery: $pendingSearch
+        )
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,

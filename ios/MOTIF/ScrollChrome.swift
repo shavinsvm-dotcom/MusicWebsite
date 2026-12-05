@@ -1,4 +1,23 @@
 import SwiftUI
+import UIKit
+
+/// Shelves sit inside the page's 20 pt margin, so a card can work out where
+/// the middle of the visible shelf is without measuring its parent.
+enum MotifShelf {
+    static let pageMargin: CGFloat = 20
+
+    static var contentWidth: CGFloat {
+        max(screenWidth - pageMargin * 2, 0)
+    }
+
+    private static var screenWidth: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }?
+            .bounds.width ?? 390
+    }
+}
 
 /// The coordinate space every shelf shares, so a card can tell how close to
 /// the middle of the screen it sits.
@@ -20,9 +39,18 @@ extension EnvironmentValues {
 /// comes to rest half-clipped at the screen edge.
 struct CarouselScroll<Content: View>: View {
     private let content: Content
+    private let itemWidth: CGFloat?
 
-    init(@ViewBuilder content: () -> Content) {
+    /// `itemWidth` is the width of one card. Supplying it centres the card in
+    /// focus instead of leaving it snapped to the leading edge of the shelf.
+    init(itemWidth: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.itemWidth = itemWidth
         self.content = content()
+    }
+
+    private var sideInset: CGFloat {
+        guard let itemWidth else { return 0 }
+        return max((MotifShelf.contentWidth - itemWidth) / 2, 0)
     }
 
     var body: some View {
@@ -32,6 +60,7 @@ struct CarouselScroll<Content: View>: View {
                     content
                         .scrollTargetLayout()
                 }
+                .contentMargins(.horizontal, sideInset, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollClipDisabled()
             } else {

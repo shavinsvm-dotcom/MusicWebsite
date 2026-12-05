@@ -47,6 +47,73 @@ actor CatalogArtworkStore {
     }
 }
 
+/// Real artist photos for the catalog's artist shelves. Deezer's public
+/// artist search needs no key, so an artist card shows a photo instead of an
+/// album cover or a monogram.
+actor ArtistPhotoStore {
+    static let shared = ArtistPhotoStore()
+
+    private static let cacheKey = "motif.catalog.artistPhotos"
+
+    private var resolved: [String: String]
+    private var inFlight: Set<String> = []
+
+    init() {
+        resolved = (UserDefaults.standard.dictionary(forKey: Self.cacheKey) as? [String: String]) ?? [:]
+    }
+
+    func cachedPhoto(name: String) -> URL? {
+        resolved[name.lowercased()].flatMap(URL.init(string:))
+    }
+
+    func photo(name: String) async -> URL? {
+        let key = name.lowercased()
+        if let value = resolved[key] { return URL(string: value) }
+        guard !inFlight.contains(key) else { return nil }
+        inFlight.insert(key)
+        defer { inFlight.remove(key) }
+
+        guard var components = URLComponents(
+            string: "https://api.deezer.com/search/artist"
+        ) else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: name),
+            URLQueryItem(name: "limit", value: "1")
+        ]
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let payload = try? JSONDecoder().decode(DeezerResponse.self, from: data),
+              let first = payload.data.first,
+              let picture = first.pictureBig ?? first.pictureMedium,
+              !picture.isEmpty
+        else { return nil }
+
+        resolved[key] = picture
+        UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
+        return URL(string: picture)
+    }
+
+    private struct DeezerResponse: Decodable {
+        let data: [Artist]
+    }
+
+    private struct Artist: Decodable {
+        let pictureBig: String?
+        let pictureMedium: String?
+
+        enum CodingKeys: String, CodingKey {
+            case pictureBig = "picture_big"
+            case pictureMedium = "picture_medium"
+        }
+    }
+}
+
 /// MOTIF's own cover art. A row never draws a YouTube or SoundCloud
 /// thumbnail: it asks the artwork pipeline for a real cover, keeps the
 /// generated two-tone cover as the last resort, and only plays the animated
@@ -58,6 +125,11 @@ struct MotifCover: View {
     var thumbnail = false
     var card = false
     var highResolution = false
+    /// An artist card looks for a real artist photo before album artwork.
+    var artistPhoto = false
+    /// A cover the caller already resolved, so a page of rows shares one
+    /// lookup instead of asking for the same album repeatedly.
+    var suppliedArtwork: URL?
     /// Resolving motion artwork is a network lookup, so rows skip it and only
     /// a card that is actually in focus asks for the animated artwork.
     var resolveMotion = false
@@ -110,7 +182,7 @@ struct MotifCover: View {
                 }
             }
         }
-        .task(id: seed) {
+        .task(id: "\(seed)|\(suppliedArtwork?.absoluteString ?? "")") {
             await loadArtwork()
         }
         .task(id: motionIsActive) {
@@ -126,7 +198,25 @@ struct MotifCover: View {
     }
 
     private func loadArtwork() async {
-        guard !thumbnail, artworkURL == nil else { return }
+        guard artworkURL == nil else { return }
+
+        if let suppliedArtwork {
+            artworkURL = suppliedArtwork
+            return
+        }
+
+        guard !thumbnail || artistPhoto else { return }
+
+        if artistPhoto {
+            if let cached = await ArtistPhotoStore.shared.cachedPhoto(name: title) {
+                artworkURL = cached
+                return
+            }
+            if let photo = await ArtistPhotoStore.shared.photo(name: title) {
+                artworkURL = photo
+                return
+            }
+        }
 
         if let cached = await CatalogArtworkStore.shared.cachedArtwork(
             title: title,
@@ -159,18 +249,11 @@ struct MotifCover: View {
     }
 
     private func updateFocus(_ frame: CGRect) {
-        let focused = abs(frame.midX - windowWidth / 2) <= max(frame.width * 0.62, 64)
+        let focused = abs(frame.midX - MotifShelf.contentWidth / 2)
+            <= max(frame.width * 0.62, 64)
         guard focused != isFocused else { return }
         withAnimation(.easeOut(duration: 0.22)) {
             isFocused = focused
         }
-    }
-
-    private var windowWidth: CGFloat {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }?
-            .bounds.width ?? 390
     }
 }

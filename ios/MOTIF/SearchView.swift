@@ -46,6 +46,7 @@ struct SearchView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
+    @Binding var pendingQuery: String?
 
     @StateObject private var model = CatalogSearchModel()
     @FocusState private var searchFocused: Bool
@@ -94,7 +95,22 @@ struct SearchView: View {
             .onChange(of: query) { value in
                 model.search(value)
             }
+            .onChange(of: pendingQuery) { _ in
+                applyPendingSearch()
+            }
+            .onAppear {
+                applyPendingSearch()
+            }
         }
+    }
+
+    /// "New releases" hands its album to the search tab, which opens with the
+    /// query already typed.
+    private func applyPendingSearch() {
+        guard let pending = pendingQuery, !pending.isEmpty else { return }
+        pendingQuery = nil
+        query = pending
+        model.search(pending)
     }
 
     private var searchField: some View {
