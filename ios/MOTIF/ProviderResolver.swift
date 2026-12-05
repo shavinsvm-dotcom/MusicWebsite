@@ -26,7 +26,7 @@ final class ProviderResolver {
                 // A search row can point at a track the API then refuses
                 // (private, removed, region-locked). Find the same recording
                 // elsewhere instead of stopping with "unsupported URL".
-                if let fallback = await soundCloudFallback(for: track) {
+                if let fallback = await catalogFallback(for: track) {
                     return fallback
                 }
                 throw error
@@ -39,7 +39,7 @@ final class ProviderResolver {
                 // you're not a bot" without offering a stream. SoundCloud
                 // often carries the same recording, so use it as a playback
                 // fallback instead of leaving the row unplayable.
-                if let fallback = await soundCloudFallback(for: track) {
+                if let fallback = await catalogFallback(for: track) {
                     return fallback
                 }
                 throw error
@@ -47,7 +47,7 @@ final class ProviderResolver {
         case .local, .preview, .cloud:
             // Rows written by older builds carry no provider id. Match the
             // recording in the catalog rather than refusing to play it.
-            if let fallback = await soundCloudFallback(for: track) {
+            if let fallback = await catalogFallback(for: track) {
                 return fallback
             }
             throw ProviderError.unsupportedURL
@@ -61,6 +61,43 @@ final class ProviderResolver {
             || message.contains("login required")
             || message.contains("browser session")
             || message.contains("protected stream")
+    }
+
+    /// Last resort for a row whose own stream cannot be resolved: match the
+    /// recording on the other catalog and play that.
+    private func catalogFallback(for track: Track) async -> ProviderStream? {
+        if let soundCloud = await soundCloudFallback(for: track) {
+            return soundCloud
+        }
+
+        let query = [track.title, track.artist]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !query.isEmpty,
+              let found = try? await CatalogClient.shared.search(query)
+        else { return nil }
+
+        let targetTitle = coreTitle(track.title)
+        for candidate in found.tracks.prefix(6) {
+            guard candidate.providerTrackID != track.providerTrackID,
+                  coreTitle(candidate.title) == targetTitle
+            else { continue }
+
+            switch candidate.source {
+            case .youtube:
+                if let stream = try? await youtube.stream(for: candidate.track) {
+                    return stream
+                }
+            case .soundcloud:
+                if let stream = try? await soundCloud.stream(for: candidate.track) {
+                    return stream
+                }
+            case .local, .preview, .cloud:
+                continue
+            }
+        }
+        return nil
     }
 
     private func soundCloudFallback(for track: Track) async -> ProviderStream? {

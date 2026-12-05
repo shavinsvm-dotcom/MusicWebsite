@@ -29,6 +29,15 @@ actor CatalogArtworkStore {
         defer { inFlight.remove(key) }
 
         let trimmedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Deezer answers remixes, live takes and SoundCloud uploads that the
+        // iTunes album lookup misses, and it has no per-IP request cap.
+        if let deezer = await Self.deezerArtwork(title: title, artist: artist) {
+            resolved[key] = deezer.absoluteString
+            UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
+            return deezer
+        }
+
         guard let match = await ArtworkFinder.find(
             title: title,
             artist: artist,
@@ -38,6 +47,52 @@ actor CatalogArtworkStore {
         resolved[key] = match.artworkURL.absoluteString
         UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
         return match.artworkURL
+    }
+
+    private static func deezerArtwork(title: String, artist: String) async -> URL? {
+        let query = [artist, title]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !query.isEmpty,
+              var components = URLComponents(string: "https://api.deezer.com/search")
+        else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "limit", value: "1")
+        ]
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let payload = try? JSONDecoder().decode(DeezerTrackSearch.self, from: data),
+              let first = payload.data.first,
+              let cover = first.album.coverBig ?? first.album.coverMedium,
+              !cover.isEmpty
+        else { return nil }
+        return URL(string: cover)
+    }
+
+    private struct DeezerTrackSearch: Decodable {
+        let data: [Track]
+
+        struct Track: Decodable {
+            let album: Album
+        }
+
+        struct Album: Decodable {
+            let coverBig: String?
+            let coverMedium: String?
+
+            enum CodingKeys: String, CodingKey {
+                case coverBig = "cover_big"
+                case coverMedium = "cover_medium"
+            }
+        }
     }
 
     private static func key(title: String, artist: String, album: String) -> String {
@@ -205,7 +260,7 @@ struct MotifCover: View {
             return
         }
 
-        guard !thumbnail || artistPhoto else { return }
+
 
         if artistPhoto {
             if let cached = await ArtistPhotoStore.shared.cachedPhoto(name: title) {
