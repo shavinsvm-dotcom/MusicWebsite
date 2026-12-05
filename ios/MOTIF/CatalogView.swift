@@ -118,7 +118,7 @@ struct CatalogView: View {
         if !featured.tracks.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Trending songs")
-                CarouselScroll(itemWidth: 132) {
+                CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(featured.tracks.prefix(10)) { track in
                             TrendingSongCard(track: track) {
@@ -160,7 +160,7 @@ struct CatalogView: View {
         } else if !featured.artists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Artists")
-                CarouselScroll(itemWidth: 112) {
+                CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(featured.artists) { artist in
                             NavigationLink {
@@ -195,7 +195,7 @@ struct CatalogView: View {
     }
 
     private func catalogCarousel(_ albums: [CatalogCollection]) -> some View {
-        CarouselScroll(itemWidth: 146) {
+        CarouselScroll {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(albums) { album in
                     NavigationLink {
@@ -216,7 +216,7 @@ struct CatalogView: View {
     }
 
     private func libraryCarousel(_ albums: [LibraryAlbumGroup]) -> some View {
-        CarouselScroll(itemWidth: 132) {
+        CarouselScroll {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(albums) { album in
                     NavigationLink {

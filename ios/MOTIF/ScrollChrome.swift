@@ -39,18 +39,9 @@ extension EnvironmentValues {
 /// comes to rest half-clipped at the screen edge.
 struct CarouselScroll<Content: View>: View {
     private let content: Content
-    private let itemWidth: CGFloat?
 
-    /// `itemWidth` is the width of one card. Supplying it centres the card in
-    /// focus instead of leaving it snapped to the leading edge of the shelf.
-    init(itemWidth: CGFloat? = nil, @ViewBuilder content: () -> Content) {
-        self.itemWidth = itemWidth
+    init(@ViewBuilder content: () -> Content) {
         self.content = content()
-    }
-
-    private var sideInset: CGFloat {
-        guard let itemWidth else { return 0 }
-        return max((MotifShelf.contentWidth - itemWidth) / 2, 0)
     }
 
     var body: some View {
@@ -60,7 +51,6 @@ struct CarouselScroll<Content: View>: View {
                     content
                         .scrollTargetLayout()
                 }
-                .safeAreaPadding(.horizontal, sideInset)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollClipDisabled()
             } else {

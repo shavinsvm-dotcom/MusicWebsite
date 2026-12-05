@@ -314,10 +314,7 @@ struct RootView: View {
     }
 
     private var newReleasesTab: some View {
-        NewReleasesView { query in
-            pendingSearch = query
-            selectedTab = .search
-        }
+        NewReleasesView(showNowPlaying: playerPresented)
         .modifier(MiniPlayerInset(
             showNowPlaying: playerPresented,
             currentID: player.current?.id,
