@@ -78,7 +78,7 @@ struct NewReleasesView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            CatalogCollectionCard(collection: artist, size: 100)
+                            CatalogCollectionCard(collection: artist, size: MotifShelf.threeUpWidth)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()
@@ -101,7 +101,7 @@ struct NewReleasesView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            CatalogCollectionCard(collection: album, size: 148)
+                            CatalogCollectionCard(collection: album, size: MotifShelf.threeUpWidth)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()

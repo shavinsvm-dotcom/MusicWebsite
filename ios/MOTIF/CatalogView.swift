@@ -277,7 +277,7 @@ struct CatalogView: View {
                                     showNowPlaying: $showNowPlaying
                                 )
                             } label: {
-                                CatalogCollectionCard(collection: artist, size: 112)
+                                CatalogCollectionCard(collection: artist, size: MotifShelf.threeUpWidth)
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
@@ -312,7 +312,7 @@ struct CatalogView: View {
                             showNowPlaying: $showNowPlaying
                         )
                     } label: {
-                        CatalogCollectionCard(collection: album, size: 146)
+                        CatalogCollectionCard(collection: album, size: MotifShelf.threeUpWidth)
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.97))
                     .carouselItemTransition()
@@ -351,11 +351,11 @@ struct CatalogView: View {
                     VStack(alignment: .leading, spacing: 9) {
                         Circle()
                             .fill(Color.primary.opacity(0.06))
-                            .frame(width: 112, height: 112)
+                            .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
 
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(Color.primary.opacity(0.08))
-                            .frame(width: 84, height: 8)
+                            .frame(width: 80, height: 8)
 
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(Color.primary.opacity(0.05))
@@ -376,11 +376,11 @@ struct CatalogView: View {
                     VStack(alignment: .leading, spacing: 9) {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(Color.primary.opacity(0.06))
-                            .frame(width: 146, height: 146)
+                            .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
 
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(Color.primary.opacity(0.08))
-                            .frame(width: 104, height: 8)
+                            .frame(width: 80, height: 8)
 
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(Color.primary.opacity(0.05))
@@ -409,7 +409,7 @@ private struct ForYouAlbumCard: View {
                 card: true,
                 resolveMotion: true
             )
-            .frame(width: 132, height: 132)
+            .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
@@ -423,7 +423,7 @@ private struct ForYouAlbumCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: 132, alignment: .leading)
+        .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -609,7 +609,7 @@ private struct TrendingSongCard: View {
                     album: track.album,
                     card: true
                 )
-                .frame(width: 132, height: 132)
+                .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
@@ -621,7 +621,7 @@ private struct TrendingSongCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .frame(width: 132, alignment: .leading)
+            .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(MotifPressStyle(scale: 0.97))

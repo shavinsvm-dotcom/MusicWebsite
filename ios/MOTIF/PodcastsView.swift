@@ -165,7 +165,7 @@ struct PodcastsView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            PodcastCard(podcast: podcast, size: 104)
+                            PodcastCard(podcast: podcast, size: MotifShelf.threeUpWidth)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()

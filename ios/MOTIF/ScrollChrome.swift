@@ -10,6 +10,15 @@ enum MotifShelf {
         max(screenWidth - pageMargin * 2, 0)
     }
 
+    /// Three full cards fit the page at rest, so the middle card is always a
+    /// complete center item instead of a two-and-a-bit card shelf.
+    static var threeUpWidth: CGFloat {
+        let spacing: CGFloat = 14
+        let shelfPadding: CGFloat = 4
+        let available = max(contentWidth - shelfPadding - spacing * 2, 0)
+        return max(88, floor(available / 3))
+    }
+
     private static var screenWidth: CGFloat {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
@@ -61,18 +70,6 @@ struct CarouselScroll<Content: View>: View {
         }
         .coordinateSpace(name: motifShelfSpace)
         .environment(\.isInCarouselShelf, true)
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.035),
-                    .init(color: .black, location: 0.965),
-                    .init(color: .clear, location: 1)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-        )
         .padding(.vertical, 6)
     }
 }

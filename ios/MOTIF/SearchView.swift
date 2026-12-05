@@ -413,7 +413,7 @@ struct SearchView: View {
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            CatalogCollectionCard(collection: artist, size: 112)
+                            CatalogCollectionCard(collection: artist, size: MotifShelf.threeUpWidth)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()

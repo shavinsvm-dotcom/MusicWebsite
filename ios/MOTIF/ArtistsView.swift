@@ -186,7 +186,7 @@ struct LibraryArtistDetailView: View {
             SectionTitle(title: "Albums")
 
             CarouselScroll {
-                LazyHStack(alignment: .top, spacing: 16) {
+                LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(albums) { album in
                         NavigationLink {
                             LibraryAlbumDetailView(
@@ -390,13 +390,9 @@ struct LibraryAlbumCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ArtworkView(url: album.artworkURL, seed: album.title + album.artist, card: true)
-                .frame(width: 132, height: 132)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
-                }
-                .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
+                .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
             Text(album.title)
                 .font(.system(size: 14, weight: .semibold))
@@ -404,11 +400,11 @@ struct LibraryAlbumCard: View {
                 .lineLimit(1)
 
             Text(albumSubtitle)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: 132, alignment: .leading)
+        .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
     }
 
