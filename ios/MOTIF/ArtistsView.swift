@@ -16,15 +16,17 @@ struct LibraryArtistCard: View {
                 .shadow(color: .black.opacity(0.20), radius: 14, y: 7)
 
             Text(artist.name)
-                .font(.system(size: 14, weight: .semibold))
-                .tracking(-0.15)
+                .font(.system(size: 13, weight: .semibold))
+                .tracking(-0.1)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
             Text(artist.count == 1 ? "1 song" : "\(artist.count) songs")
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .frame(width: 112, alignment: .leading)
         .contentShape(Rectangle())

@@ -415,14 +415,16 @@ private struct ForYouAlbumCard: View {
             .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
             Text(album.title)
-                .font(.system(size: 14, weight: .semibold))
-                .tracking(-0.15)
+                .font(.system(size: 13, weight: .semibold))
+                .tracking(-0.1)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
             Text(album.artist.isEmpty ? "\(album.tracks.count) songs" : album.artist)
-                .font(.system(size: 12, weight: .regular))
+                .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
