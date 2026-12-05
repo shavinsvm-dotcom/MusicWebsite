@@ -55,7 +55,11 @@ const SMART_PLAYLIST_TOOL = {
 };
 const DEFAULT_ENDPOINT = 'https://t3.storage.dev';
 const DEFAULT_BUCKET = 'musicapp';
-const SHAZAM_ENDPOINT = 'https://shazam.p.rapidapi.com/songs/v2/detect';
+const SHAZAM_ENDPOINTS = [
+  'https://shazam.p.rapidapi.com/songs/v3/detect',
+  'https://shazam.p.rapidapi.com/songs/v2/detect',
+  'https://shazam.p.rapidapi.com/songs/detect',
+];
 const SHAZAM_HOST = 'shazam.p.rapidapi.com';
 const encoder = new TextEncoder();
 
@@ -255,42 +259,77 @@ async function handleIdentify(request, env) {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
+  const timer = setTimeout(() => controller.abort(), 25_000);
   try {
-    const upstream = await fetch(SHAZAM_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'content-type': 'text/plain',
-        'x-rapidapi-host': SHAZAM_HOST,
-        'x-rapidapi-key': env.RAPIDAPI_KEY,
-      },
-      body: base64FromBytes(bytes),
-      signal: controller.signal,
-    });
+    const debug = new URL(request.url).searchParams.get('debug') === '1';
+    const encoded = base64FromBytes(bytes);
+    const attempts = [];
+    let track = null;
+    let matchedBy = '';
+    let sawSuccess = false;
+    let lastStatus = 0;
+    let quotaExhausted = false;
 
-    const raw = await upstream.text();
-    let data = null;
-    try {
-      data = raw ? JSON.parse(raw) : null;
-    } catch {
-      return json({ error: 'Shazam returned an unreadable response.' }, 502);
-    }
-
-    if (!upstream.ok) {
-      const status = upstream.status === 429 ? 429 : 502;
-      return json(
-        {
-          error:
-            upstream.status === 429
-              ? 'Shazam recognition quota is exhausted.'
-              : `Shazam recognition failed (${upstream.status}).`,
+    for (const endpoint of SHAZAM_ENDPOINTS) {
+      const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'text/plain',
+          'x-rapidapi-host': SHAZAM_HOST,
+          'x-rapidapi-key': env.RAPIDAPI_KEY,
         },
-        status,
-      );
+        body: encoded,
+        signal: controller.signal,
+      });
+
+      lastStatus = upstream.status;
+      const raw = await upstream.text();
+      let data = null;
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {
+        data = null;
+      }
+
+      const found =
+        data?.track ||
+        (Array.isArray(data?.matches)
+          ? data.matches.map((entry) => entry?.track).find(Boolean)
+          : null) ||
+        null;
+
+      attempts.push({
+        endpoint: endpoint.split('/songs/')[1] || endpoint,
+        status: upstream.status,
+        matched: Boolean(found),
+        ...(debug && !found ? { body: raw.slice(0, 500) } : {}),
+      });
+
+      if (upstream.ok) sawSuccess = true;
+      if (upstream.status === 429) quotaExhausted = true;
+      if (found) {
+        track = found;
+        matchedBy = endpoint;
+        break;
+      }
+      if (upstream.status === 401 || upstream.status === 403) break;
     }
 
-    const track = data?.track || null;
-    if (!track) return json({ ok: true, match: null });
+    if (!track) {
+      if (quotaExhausted) {
+        return json({ error: 'Shazam recognition quota is exhausted.' }, 429);
+      }
+      if (!sawSuccess) {
+        return json(
+          {
+            error: `Shazam recognition failed (${lastStatus}).`,
+            ...(debug ? { attempts } : {}),
+          },
+          502,
+        );
+      }
+      return json({ ok: true, match: null, ...(debug ? { attempts } : {}) });
+    }
 
     const released = shazamMetadata(track, 'Released');
     const yearMatch = released.match(/(?:19|20)\d{2}/);
@@ -300,10 +339,13 @@ async function handleIdentify(request, env) {
         title: String(track.title || ''),
         artist: String(track.subtitle || ''),
         album: shazamMetadata(track, 'Album'),
-        coverURL: String(track.share?.image || ''),
+        coverURL: String(
+          track.share?.image || track.images?.coverart || track.images?.background || '',
+        ),
         shazamURL: String(track.url || track.share?.href || ''),
         year: yearMatch ? Number(yearMatch[0]) : null,
       },
+      ...(debug ? { matchedBy, attempts } : {}),
     });
   } catch (error) {
     const timedOut = error?.name === 'AbortError';
