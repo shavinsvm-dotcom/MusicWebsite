@@ -41,6 +41,8 @@ struct SettingsView: View {
     @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
     @AppStorage("motif.podcast.background") private var podcastBackgroundRaw =
         PodcastPlayerBackground.gradient.rawValue
+    @AppStorage("motif.app.background") private var appBackgroundRaw =
+        AppCanvasStyle.gradient.rawValue
     @ObservedObject private var equalizer = Equalizer.shared
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
 
@@ -206,6 +208,20 @@ struct SettingsView: View {
                     Label("Appearance", systemImage: "circle.lefthalf.filled")
                 } footer: {
                     Text("Follow the system, or keep Lilt light or dark.")
+                }
+
+                Section {
+                    Picker("Canvas", selection: $appBackgroundRaw) {
+                        ForEach(AppCanvasStyle.allCases) { option in
+                            Text(option.title).tag(option.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityHint("Changes the background behind the whole app")
+                } header: {
+                    Label("Background", systemImage: "paintpalette")
+                } footer: {
+                    Text("Choose the canvas behind the whole app. Paper is the quiet option; Gradient adds a soft wash; Grain adds a fine film texture.")
                 }
 
                 Section {

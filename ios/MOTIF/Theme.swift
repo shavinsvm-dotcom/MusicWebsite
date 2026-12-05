@@ -3,11 +3,43 @@ import ImageIO
 import SwiftUI
 import UIKit
 
+enum AppCanvasStyle: String, CaseIterable, Identifiable {
+    case paper
+    case gradient
+    case grain
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .paper: return "Paper"
+        case .gradient: return "Gradient"
+        case .grain: return "Grain"
+        }
+    }
+}
+
 struct AppBackground: View {
+    @AppStorage("motif.app.background") private var styleRaw = AppCanvasStyle.gradient.rawValue
+
+    private var style: AppCanvasStyle {
+        AppCanvasStyle(rawValue: styleRaw) ?? .paper
+    }
+
+    @ViewBuilder
     var body: some View {
-        PaperBackground()
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+        Group {
+            switch style {
+            case .paper:
+                PaperBackground()
+            case .gradient:
+                GradientCanvasBackground()
+            case .grain:
+                GrainCanvasBackground()
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 
@@ -52,6 +84,172 @@ private struct PaperBackground: View {
                 endPoint: .bottom
             )
         }
+    }
+}
+
+private struct GradientCanvasBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if colorScheme == .dark {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.105, green: 0.070, blue: 0.125),
+                        Color(red: 0.035, green: 0.040, blue: 0.070),
+                        Color(red: 0.075, green: 0.050, blue: 0.095)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 0.36, green: 0.18, blue: 0.32).opacity(0.42), .clear],
+                    center: .topTrailing,
+                    startRadius: 0,
+                    endRadius: 520
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 0.13, green: 0.22, blue: 0.38).opacity(0.32), .clear],
+                    center: .bottomLeading,
+                    startRadius: 0,
+                    endRadius: 560
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.985, green: 0.955, blue: 0.900),
+                        Color(red: 0.955, green: 0.935, blue: 0.950),
+                        Color(red: 0.915, green: 0.945, blue: 0.975)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 1.0, green: 0.86, blue: 0.73).opacity(0.55), .clear],
+                    center: .topTrailing,
+                    startRadius: 0,
+                    endRadius: 500
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 0.78, green: 0.87, blue: 1.0).opacity(0.34), .clear],
+                    center: .bottomLeading,
+                    startRadius: 0,
+                    endRadius: 520
+                )
+            }
+
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.78),
+                    .init(color: .black.opacity(colorScheme == .dark ? 0.20 : 0.03), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+}
+
+private struct GrainCanvasBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if colorScheme == .dark {
+                Color(red: 0.065, green: 0.062, blue: 0.072)
+
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(red: 0.12, green: 0.115, blue: 0.135), location: 0),
+                        .init(color: .clear, location: 0.55)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                Color(red: 0.965, green: 0.955, blue: 0.935)
+
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(0.36), location: 0),
+                        .init(color: .clear, location: 0.52)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+
+            FilmGrainTexture()
+                .opacity(colorScheme == .dark ? 0.30 : 0.15)
+                .blendMode(.overlay)
+
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.80),
+                    .init(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.025), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+}
+
+/// A tiny tiled film grain, generated once and repeated as a texture.
+struct FilmGrainTexture: View {
+    var body: some View {
+        Image(uiImage: Self.texture)
+            .resizable(resizingMode: .tile)
+            .accessibilityHidden(true)
+    }
+
+    private static let texture: UIImage = {
+        let side: CGFloat = 160
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(
+            size: CGSize(width: side, height: side),
+            format: format
+        )
+
+        return renderer.image { context in
+            context.cgContext.setFillColor(UIColor.black.cgColor)
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: side, height: side))
+
+            var generator = FilmGrainGenerator(seed: 0x9E37_79B9_7F4A_7C15)
+            for _ in 0..<5_200 {
+                let x = CGFloat.random(in: 0..<side, using: &generator)
+                let y = CGFloat.random(in: 0..<side, using: &generator)
+                let alpha = CGFloat.random(in: 0.02...0.20, using: &generator)
+                context.cgContext.setFillColor(
+                    UIColor(white: 1, alpha: alpha).cgColor
+                )
+                context.cgContext.fill(
+                    CGRect(x: x, y: y, width: 1, height: 1)
+                )
+            }
+        }
+    }()
+}
+
+private struct FilmGrainGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    init(seed: UInt64) {
+        state = seed
+    }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
     }
 }
 

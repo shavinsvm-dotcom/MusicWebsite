@@ -615,12 +615,14 @@ private struct TrendingSongCard: View {
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
                 Text(track.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(track.artist)
-                    .font(.system(size: 12))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
             .contentShape(Rectangle())
@@ -650,14 +652,16 @@ struct CatalogCollectionCard: View {
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
 
             Text(collection.title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
 
             Text(collection.displaySubtitle)
-                .font(.system(size: 12))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())

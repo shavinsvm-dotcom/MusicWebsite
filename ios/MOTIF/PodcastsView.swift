@@ -355,14 +355,16 @@ private struct PodcastCard: View {
             PodcastArtwork(podcast: podcast, size: size, cornerRadius: 10)
 
             Text(podcast.title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .frame(width: size, alignment: .leading)
 
             Text(podcast.author)
-                .font(.system(size: 12))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .frame(width: size, alignment: .leading)
         }
         .contentShape(Rectangle())

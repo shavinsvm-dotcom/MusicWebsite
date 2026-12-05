@@ -70,7 +70,7 @@ struct CarouselScroll<Content: View>: View {
         }
         .coordinateSpace(name: motifShelfSpace)
         .environment(\.isInCarouselShelf, true)
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
     }
 }
 
@@ -89,16 +89,15 @@ private struct CarouselItemTransition: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *), !reduceMotion {
             content.scrollTransition(.interactive, axis: .horizontal) { view, phase in
-                // Apple's shelf treatment: the resting card is full size, and
-                // cards leaving the shelf shrink, dim, soften and tip slightly
-                // away. Keeping the rotation under 8° stops it feeling like a
-                // custom cover-flow carousel.
+                // The centered card is the hero. Its neighbours keep their
+                // place in the row but sit slightly smaller, softer and
+                // darker so the eye lands on the middle card first.
                 view
-                    .scaleEffect(1 - min(abs(phase.value), 1) * 0.08)
-                    .opacity(1 - min(abs(phase.value), 1) * 0.35)
-                    .blur(radius: min(abs(phase.value), 1) * 3)
+                    .scaleEffect(1.07 - min(abs(phase.value), 1) * 0.12)
+                    .opacity(1 - min(abs(phase.value), 1) * 0.16)
+                    .blur(radius: min(abs(phase.value), 1) * 2.0)
                     .rotation3DEffect(
-                        .degrees(Double(phase.value) * 6),
+                        .degrees(Double(phase.value) * 3),
                         axis: (x: 0, y: 1, z: 0),
                         perspective: 0.55
                     )

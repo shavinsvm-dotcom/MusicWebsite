@@ -56,7 +56,11 @@ struct PodcastNowPlayingView: View {
 
             if let track = currentTrack {
                 GeometryReader { geometry in
-                    let artSide = min(max(geometry.size.width - 88, 210), 292)
+                    let compactHeight = geometry.size.height < 760
+                    let artSide = min(
+                        max(min(geometry.size.width - 96, geometry.size.height * 0.28), 184),
+                        compactHeight ? 228 : 248
+                    )
 
                     VStack(spacing: 0) {
                         topBar(track)
@@ -65,29 +69,29 @@ struct PodcastNowPlayingView: View {
                             VStack(spacing: 0) {
                                 artwork(track)
                                     .frame(width: artSide, height: artSide)
-                                    .padding(.top, 14)
+                                    .padding(.top, 10)
 
-                                episodeHeader(track)
-                                    .padding(.top, 24)
+                                episodeHeader(track, compact: compactHeight)
+                                    .padding(.top, 18)
 
                                 if let summary = track.episodeSummary, !summary.isEmpty {
                                     showNotes(summary)
                                         .padding(.horizontal, 24)
-                                        .padding(.top, 20)
+                                        .padding(.top, 16)
                                 }
 
                                 NowPlayingScrubber()
                                     .padding(.horizontal, 24)
-                                    .padding(.top, 22)
+                                    .padding(.top, 18)
 
                                 transport
-                                    .padding(.top, 18)
+                                    .padding(.top, 14)
 
                                 footer(track)
                                     .padding(.horizontal, 24)
-                                    .padding(.top, 22)
+                                    .padding(.top, 18)
 
-                                Spacer(minLength: 34)
+                                Spacer(minLength: 28)
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -206,8 +210,8 @@ struct PodcastNowPlayingView: View {
         .accessibilityLabel("Artwork for \(track.album)")
     }
 
-    private func episodeHeader(_ track: Track) -> some View {
-        VStack(spacing: 9) {
+    private func episodeHeader(_ track: Track, compact: Bool) -> some View {
+        VStack(spacing: compact ? 7 : 9) {
             Text(track.album.isEmpty ? "Podcast" : track.album)
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(1.2)
@@ -217,11 +221,12 @@ struct PodcastNowPlayingView: View {
                 .padding(.horizontal, 24)
 
             Text(track.title)
-                .font(.system(size: min(titleSize, 34), weight: .bold))
-                .tracking(-0.7)
+                .font(.system(size: min(titleSize, compact ? 25 : 30), weight: .bold))
+                .tracking(-0.55)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .lineLimit(4)
+                .lineLimit(3)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 28)
 
@@ -258,7 +263,8 @@ struct PodcastNowPlayingView: View {
                 .font(.system(size: 13))
                 .lineSpacing(3)
                 .foregroundStyle(.white.opacity(0.70))
-                .lineLimit(6)
+                .lineLimit(3)
+                .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -275,7 +281,7 @@ struct PodcastNowPlayingView: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 20) {
             skipButton(
                 icon: "gobackward.15",
                 label: "Back 15 seconds"
@@ -288,9 +294,9 @@ struct PodcastNowPlayingView: View {
                     player.toggle()
                 }
             } label: {
-                PlayPauseGlyph(isPlaying: player.isPlaying, size: 27, weight: .bold)
+                PlayPauseGlyph(isPlaying: player.isPlaying, size: 25, weight: .bold)
                     .foregroundStyle(.white)
-                    .frame(width: 76, height: 76)
+                    .frame(width: 70, height: 70)
                     .playerGlass(Circle())
             }
             .buttonStyle(PlayerControlPressStyle(scale: 0.93, pressedOpacity: 0.9, haptic: .medium))
@@ -315,9 +321,9 @@ struct PodcastNowPlayingView: View {
             action()
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 21, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.86))
-                .frame(width: 54, height: 54)
+                .frame(width: 50, height: 50)
                 .playerGlass(Circle())
         }
         .buttonStyle(PlayerControlPressStyle())
@@ -427,7 +433,7 @@ private struct PodcastBackdrop: View {
                             .blur(radius: 38)
                     }
 
-                    PodcastGrainTexture()
+                    FilmGrainTexture()
                         .opacity(0.42)
                         .blendMode(.overlay)
                 }
@@ -456,60 +462,5 @@ private struct PodcastBackdrop: View {
             }
             gradient = await PlaybackBackdropCache.shared.prepareGradient(for: url)
         }
-    }
-}
-
-/// A tiny tiled film grain. Drawing it once and repeating the texture keeps the
-/// full-screen player from generating random dots on every frame.
-private struct PodcastGrainTexture: View {
-    var body: some View {
-        Image(uiImage: Self.texture)
-            .resizable(resizingMode: .tile)
-            .accessibilityHidden(true)
-    }
-
-    private static let texture: UIImage = {
-        let side: CGFloat = 160
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(
-            size: CGSize(width: side, height: side),
-            format: format
-        )
-
-        return renderer.image { context in
-            context.cgContext.setFillColor(UIColor.black.cgColor)
-            context.cgContext.fill(CGRect(x: 0, y: 0, width: side, height: side))
-
-            var generator = GrainGenerator(seed: 0x9E37_79B9_7F4A_7C15)
-            for _ in 0..<5_200 {
-                let x = CGFloat.random(in: 0..<side, using: &generator)
-                let y = CGFloat.random(in: 0..<side, using: &generator)
-                let alpha = CGFloat.random(in: 0.02...0.20, using: &generator)
-                context.cgContext.setFillColor(
-                    UIColor(white: 1, alpha: alpha).cgColor
-                )
-                context.cgContext.fill(
-                    CGRect(x: x, y: y, width: 1, height: 1)
-                )
-            }
-        }
-    }()
-}
-
-private struct GrainGenerator: RandomNumberGenerator {
-    var state: UInt64
-
-    init(seed: UInt64) {
-        state = seed
-    }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var value = state
-        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
-        return value ^ (value >> 31)
     }
 }
