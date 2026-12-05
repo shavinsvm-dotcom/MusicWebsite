@@ -32,7 +32,14 @@ struct PlaylistMosaic: View {
                 // A two- or three-song playlist looks best as one strong cover.
                 // Splitting a single square into thin strips crops artwork badly.
                 let track = tracks.first(where: { $0.artworkURL != nil }) ?? tracks[0]
-                ArtworkView(url: track.artworkURL, seed: track.title + track.artist, card: card)
+                ArtworkView(
+                    url: track.artworkURL,
+                    seed: track.title + track.artist,
+                    card: card,
+                    lookupTitle: track.title,
+                    lookupArtist: track.artist,
+                    lookupAlbum: track.album
+                )
                     .frame(width: width, height: height)
             } else {
                 VStack(spacing: 0) {

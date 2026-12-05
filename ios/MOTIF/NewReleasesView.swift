@@ -51,19 +51,21 @@ struct NewReleasesView: View {
             .scrollIndicators(.hidden)
             .background(AppBackground())
             .refreshable {
-                await load()
+                await load(force: true)
             }
             .navigationTitle("New releases")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
-            .task {
-                await load()
+            .onAppear {
+                // The tab can sit off screen for days; fetch again each time
+                // it is opened so "new" is actually new.
+                Task { await load(force: true) }
             }
         }
     }
 
-    private func load() async {
-        let next = await NewReleasesStore.shared.releases()
+    private func load(force: Bool) async {
+        let next = await NewReleasesStore.shared.releases(forceRefresh: force)
         releases = next
         isLoading = false
     }

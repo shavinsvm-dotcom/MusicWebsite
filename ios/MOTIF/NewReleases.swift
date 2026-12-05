@@ -15,8 +15,9 @@ actor NewReleasesStore {
     private var cached: [NewRelease] = []
     private var fetchedAt: Date?
 
-    func releases() async -> [NewRelease] {
-        if let fetchedAt,
+    func releases(forceRefresh: Bool = false) async -> [NewRelease] {
+        if !forceRefresh,
+           let fetchedAt,
            Date().timeIntervalSince(fetchedAt) < 3600,
            !cached.isEmpty {
             return cached

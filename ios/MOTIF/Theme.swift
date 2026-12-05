@@ -399,9 +399,13 @@ struct ArtworkView: View {
     let highResolution: Bool
     let thumbnail: Bool
     let card: Bool
+    let lookupTitle: String?
+    let lookupArtist: String?
+    let lookupAlbum: String?
 
     @State private var image: UIImage?
     @State private var failed = false
+    @State private var resolvedURL: URL?
 
     init(
         url: URL?,
@@ -409,7 +413,10 @@ struct ArtworkView: View {
         onImageLoaded: ((UIImage) -> Void)? = nil,
         highResolution: Bool = false,
         thumbnail: Bool = false,
-        card: Bool = false
+        card: Bool = false,
+        lookupTitle: String? = nil,
+        lookupArtist: String? = nil,
+        lookupAlbum: String? = nil
     ) {
         let url = ArtworkView.sanitized(url)
         self.url = url
@@ -418,6 +425,9 @@ struct ArtworkView: View {
         self.highResolution = highResolution
         self.thumbnail = thumbnail
         self.card = card
+        self.lookupTitle = lookupTitle
+        self.lookupArtist = lookupArtist
+        self.lookupAlbum = lookupAlbum
 
         let cached: UIImage?
         if highResolution, let url {
@@ -435,9 +445,13 @@ struct ArtworkView: View {
         _image = State(initialValue: cached)
     }
 
+    /// MOTIF resolves a cover for any row that only carries a provider
+    /// thumbnail, so every list draws the same artwork as the catalog.
+    private var effectiveURL: URL? { resolvedURL ?? url }
+
     private var resolvedImage: UIImage? {
         if let image { return image }
-        guard let url else { return nil }
+        guard let url = effectiveURL else { return nil }
         if highResolution {
             return ArtworkImageCache.shared.heroImage(for: url)
                 ?? ArtworkImageCache.shared.image(for: url)
@@ -467,7 +481,7 @@ struct ArtworkView: View {
                     .interpolation(thumbnail || card ? .medium : .high)
                     .antialiased(true)
                     .scaledToFill()
-            } else if url != nil, !failed {
+            } else if effectiveURL != nil, !failed {
                 // Rows and cards sit in lazy stacks and shelves; a spinning
                 // ProgressView in every loading cell keeps dozens of animations
                 // alive while scrolling. The gradient is placeholder enough.
@@ -483,8 +497,13 @@ struct ArtworkView: View {
 
         }
         .clipped()
-        .task(id: url) {
-            if let url {
+        .task(id: "\(url?.absoluteString ?? "")|\(seed)") {
+            if resolvedURL == nil,
+               url == nil || ArtworkImageCache.isProviderThumbnail(url!) {
+                await resolveArtwork()
+            }
+
+            if let url = effectiveURL {
                 let cached: UIImage?
                 if highResolution {
                     cached = ArtworkImageCache.shared.heroImage(for: url)
@@ -518,9 +537,30 @@ struct ArtworkView: View {
         }
     }
 
+    private func resolveArtwork() async {
+        let title = lookupTitle ?? seed
+        let artist = lookupArtist ?? ""
+        let album = lookupAlbum ?? title
+
+        if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+            title: title,
+            artist: artist,
+            album: album
+        ) {
+            resolvedURL = cached
+            return
+        }
+
+        resolvedURL = await CatalogArtworkStore.shared.artwork(
+            title: title,
+            artist: artist,
+            album: album
+        )
+    }
+
     @MainActor
     private func loadImage() async {
-        guard let url else {
+        guard let url = effectiveURL else {
             image = nil
             failed = false
             return
@@ -1636,7 +1676,10 @@ struct TrackRow: View {
                     ArtworkView(
                         url: track.artworkURL,
                         seed: track.title + track.artist,
-                        thumbnail: true
+                        thumbnail: true,
+                        lookupTitle: track.title,
+                        lookupArtist: track.artist,
+                        lookupAlbum: track.album
                     )
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
