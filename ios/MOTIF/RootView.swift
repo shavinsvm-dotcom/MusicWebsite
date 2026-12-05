@@ -5,7 +5,6 @@ enum AppTab: String, Hashable {
     case forYou
     case search
     case library
-    case playlists
 }
 
 struct RootView: View {
@@ -251,10 +250,6 @@ struct RootView: View {
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
                     libraryTab
                 }
-
-                Tab("Playlists", systemImage: "music.note.list", value: AppTab.playlists) {
-                    playlistsTab
-                }
             }
         } else {
             TabView(selection: $selectedTab) {
@@ -269,10 +264,6 @@ struct RootView: View {
                 libraryTab
                     .tabItem { Label("Library", systemImage: "square.stack") }
                     .tag(AppTab.library)
-
-                playlistsTab
-                    .tabItem { Label("Playlists", systemImage: "music.note.list") }
-                    .tag(AppTab.playlists)
             }
         }
     }
@@ -325,15 +316,6 @@ struct RootView: View {
             ))
     }
 
-    private var playlistsTab: some View {
-        PlaylistsView(showNowPlaying: playerPresented)
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.playlists.rawValue)",
-                transitionNamespace: playerTransition
-            ))
-    }
 }
 
 private struct PlayerZoomDestination: ViewModifier {

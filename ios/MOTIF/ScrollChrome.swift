@@ -56,12 +56,21 @@ private struct CarouselItemTransition: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *), !reduceMotion {
             content.scrollTransition(.interactive, axis: .horizontal) { view, phase in
-                // Cards ease back and dim as they leave the shelf, then spring
-                // forward when they settle. Avoid a live blur per card here;
-                // it is the expensive part while a shelf is moving.
+                // Apple's shelf treatment: the resting card is full size, and
+                // cards leaving the shelf shrink, dim, soften and tip slightly
+                // away. Keeping the rotation under 8° stops it feeling like a
+                // custom cover-flow carousel.
+                let progress = phase.isIdentity ? 0 : min(abs(phase.value), 1)
+
                 view
-                    .opacity(phase.isIdentity ? 1 : 0.72)
-                    .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                    .scaleEffect(1 - progress * 0.08)
+                    .opacity(1 - progress * 0.35)
+                    .blur(radius: progress * 3)
+                    .rotation3DEffect(
+                        .degrees(Double(phase.value) * 6),
+                        axis: (x: 0, y: 1, z: 0),
+                        perspective: 0.55
+                    )
             }
         } else {
             content

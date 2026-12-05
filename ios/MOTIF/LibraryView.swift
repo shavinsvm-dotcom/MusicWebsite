@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     private enum LibrarySection: String, CaseIterable, Identifiable, Hashable {
         case songs
+        case playlists
         case albums
         case artists
 
@@ -13,6 +14,7 @@ struct LibraryView: View {
         var title: String {
             switch self {
             case .songs: return "Songs"
+            case .playlists: return "Playlists"
             case .albums: return "Albums"
             case .artists: return "Artists"
             }
@@ -29,6 +31,8 @@ struct LibraryView: View {
     @State private var showImporter = false
     @State private var showDownloads = false
     @State private var showSettings = false
+    @State private var showCreatePlaylist = false
+    @State private var showSmartPlaylist = false
     @State private var importError: String?
 
     private var section: LibrarySection {
@@ -52,7 +56,7 @@ struct LibraryView: View {
     }
 
     private var hasContent: Bool {
-        !library.tracks.isEmpty
+        !library.tracks.isEmpty || !library.playlists.isEmpty
     }
 
     private var sortedTracks: [Track] {
@@ -88,6 +92,8 @@ struct LibraryView: View {
                             switch section {
                             case .songs:
                                 songs
+                            case .playlists:
+                                playlistsGrid
                             case .albums:
                                 albumsGrid
                             case .artists:
@@ -126,6 +132,18 @@ struct LibraryView: View {
                             Label("Import audio", systemImage: "square.and.arrow.down")
                         }
 
+                        Button {
+                            showCreatePlaylist = true
+                        } label: {
+                            Label("New playlist", systemImage: "music.note.list")
+                        }
+
+                        Button {
+                            showSmartPlaylist = true
+                        } label: {
+                            Label("Smart playlist", systemImage: "sparkles")
+                        }
+
                         Divider()
 
                         Button {
@@ -153,6 +171,13 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showDownloads) {
                 DownloadManagerView()
+                    .environmentObject(library)
+            }
+            .sheet(isPresented: $showCreatePlaylist) {
+                PlaylistEditorView()
+            }
+            .sheet(isPresented: $showSmartPlaylist) {
+                SmartPlaylistView()
                     .environmentObject(library)
             }
             .sheet(isPresented: $showSettings) {
@@ -376,6 +401,114 @@ struct LibraryView: View {
                 .padding(.horizontal, 2)
             }
         }
+    }
+
+    private var playlistsGrid: some View {
+        Group {
+            if library.playlists.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(.tertiary)
+
+                    Text("No playlists yet")
+                        .font(.headline)
+
+                    Text("Create a playlist from your saved songs and it stays in your library.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+
+                    GlassActionButton(
+                        title: "New Playlist",
+                        systemImage: "plus",
+                        prominent: true
+                    ) {
+                        showCreatePlaylist = true
+                    }
+                    .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            } else {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 14),
+                        GridItem(.flexible(), spacing: 14)
+                    ],
+                    alignment: .leading,
+                    spacing: 22
+                ) {
+                    ForEach(library.playlists) { playlist in
+                        playlistTile(playlist)
+                    }
+
+                    newPlaylistTile
+                }
+                .padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private func playlistTile(_ playlist: Playlist) -> some View {
+        let tracks = library.tracks(in: playlist)
+
+        return NavigationLink {
+            PlaylistDetailView(
+                playlistID: playlist.id,
+                showNowPlaying: $showNowPlaying
+            )
+        } label: {
+            PlaylistTile(playlist: playlist, tracks: tracks)
+        }
+        .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+        .contextMenu {
+            Button {
+                play(tracks)
+            } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+
+            Button(role: .destructive) {
+                library.deletePlaylist(playlist)
+            } label: {
+                Label("Delete playlist", systemImage: "trash")
+            }
+        }
+    }
+
+    private var newPlaylistTile: some View {
+        Button {
+            showCreatePlaylist = true
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.055))
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    }
+
+                Text("New playlist")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text("Start a collection")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+        .accessibilityLabel("New playlist")
     }
 
     private func emptyScope(_ message: String) -> some View {
