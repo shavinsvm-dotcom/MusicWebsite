@@ -471,6 +471,97 @@ actor YouTubeCatalog {
         )
     }
 
+    // MARK: - Home
+
+    /// Liner's home browse: one request returns the Listen again, Quick picks
+    /// and Trending shelves, so first open does not fan out into a search per
+    /// seed artist.
+    func home(limit: Int = 12) async throws -> CatalogHighlights {
+        LaunchTrace.mark("home request started")
+        let response = try await request("browse", body: ["browseId": "FEmusic_home"])
+        LaunchTrace.mark("home response received")
+        var highlights = CatalogHighlights()
+        var seenTracks = Set<String>()
+        var seenCollections = Set<String>()
+
+        walk(response) { node in
+            guard let carousel = node["musicCarouselShelfRenderer"] as? [String: Any] else {
+                return false
+            }
+            for raw in array(carousel["contents"]) {
+                if let track = mapTrack(raw, fallbackArtists: []),
+                   seenTracks.insert(track.id).inserted {
+                    highlights.tracks.append(track)
+                } else if let collection = mapHomeCollection(raw),
+                          seenCollections.insert(collection.id).inserted {
+                    switch collection.kind {
+                    case .artist: highlights.artists.append(collection)
+                    case .album: highlights.albums.append(collection)
+                    default: break
+                    }
+                }
+            }
+            return true
+        }
+
+        highlights.tracks = Array(highlights.tracks.prefix(limit * 2))
+        highlights.artists = Array(highlights.artists.prefix(limit))
+        highlights.albums = Array(highlights.albums.prefix(limit))
+        LaunchTrace.mark("home parsed \(highlights.tracks.count) tracks")
+        return highlights
+    }
+
+    private func mapHomeCollection(_ raw: Any) -> CatalogCollection? {
+        let outer = record(raw) ?? [:]
+        let item = record(outer["musicTwoRowItemRenderer"]) ?? outer
+        guard let title = text(item["title"]), !title.isEmpty else { return nil }
+        let titleRun = runs(item["title"]).first
+        guard let endpoint = browseEndpoint(titleRun) ?? browseEndpoint(item),
+              let browseID = endpoint["browseId"] as? String,
+              let type = pageType(endpoint)
+        else { return nil }
+
+        let subtitle = text(item["subtitle"]) ?? ""
+        let artwork = coverURL(item["thumbnailRenderer"]) ?? coverURL(item["thumbnail"])
+        switch type {
+        case "MUSIC_PAGE_TYPE_ARTIST":
+            return CatalogCollection(
+                id: "yt_artist:\(browseID)",
+                browseID: browseID,
+                kind: .artist,
+                source: .youtube,
+                title: title,
+                subtitle: subtitle.isEmpty ? "Artist" : subtitle,
+                artworkURL: artwork,
+                trackCount: nil
+            )
+        case "MUSIC_PAGE_TYPE_ALBUM":
+            return CatalogCollection(
+                id: "yt_album:\(browseID)",
+                browseID: browseID,
+                kind: .album,
+                source: .youtube,
+                title: title,
+                subtitle: subtitle.isEmpty ? "Album" : subtitle,
+                artworkURL: artwork,
+                trackCount: nil
+            )
+        case "MUSIC_PAGE_TYPE_PLAYLIST":
+            return CatalogCollection(
+                id: "yt_playlist:\(browseID)",
+                browseID: browseID,
+                kind: .playlist,
+                source: .youtube,
+                title: title,
+                subtitle: subtitle.isEmpty ? "Playlist" : subtitle,
+                artworkURL: artwork,
+                trackCount: nil
+            )
+        default:
+            return nil
+        }
+    }
+
     // MARK: - Details
 
     func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
