@@ -66,6 +66,63 @@ jobs:
           set -euo pipefail
           unzip -l MOTIF.ipa | grep -q 'Payload/MOTIF.app/PlugIns/MOTIFWidgets.appex/MOTIFWidgets'
 
+      - name: Launch smoke test
+        if: contains(github.event.head_commit.message, '[smoke]')
+        timeout-minutes: 15
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          chosen = ""
+          for runtime in sorted(data, reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              phones = [d for d in data[runtime]
+                        if d.get("isAvailable") and d.get("name", "").startswith("iPhone")]
+              if phones:
+                  chosen = phones[0]["udid"]
+                  break
+          print(chosen)
+          ')
+          test -n "$DEVICE_ID"
+          xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+          for attempt in $(seq 1 60); do
+            if xcrun simctl getenv "$DEVICE_ID" HOME >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          xcrun simctl getenv "$DEVICE_ID" HOME >/dev/null
+          xcodebuild \
+            -project MOTIF.xcodeproj \
+            -scheme MOTIF \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "id=$DEVICE_ID" \
+            -derivedDataPath build-sim \
+            -disableAutomaticPackageResolution \
+            > /tmp/motif-smoke-build.log 2>&1 || { tail -n 120 /tmp/motif-smoke-build.log; exit 1; }
+          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name 'MOTIF.app' -print -quit)
+          test -d "$APP"
+          xcrun simctl uninstall "$DEVICE_ID" com.example.motif 2>/dev/null || true
+          xcrun simctl install "$DEVICE_ID" "$APP"
+          set +e
+          xcrun simctl launch --console-pty "$DEVICE_ID" com.example.motif > /tmp/motif-launch.log 2>&1 &
+          LAUNCH_PID=$!
+          sleep 15
+          if kill -0 "$LAUNCH_PID" 2>/dev/null; then
+            kill "$LAUNCH_PID" 2>/dev/null || true
+            echo "App launched and stayed running."
+            exit 0
+          fi
+          echo "App exited during launch. Console output:"
+          cat /tmp/motif-launch.log
+          echo "Crash reports:"
+          for report in "$HOME"/Library/Logs/DiagnosticReports/MOTIF*; do
+            if [ -e "$report" ]; then cat "$report"; fi
+          done
+          exit 1
+
       - name: Unpack IPA and audit submission metadata
         working-directory: ios
         run: |
