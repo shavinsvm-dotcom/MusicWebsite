@@ -44,9 +44,12 @@ final class CatalogSearchModel: ObservableObject {
 /// so the landing page only ever lists real artist channels.
 @MainActor
 final class CatalogFeaturedModel: ObservableObject {
-    @Published private(set) var artists: [CatalogCollection] = []
+    @Published private(set) var highlights = CatalogHighlights()
     @Published private(set) var isLoading = false
     @Published private(set) var didFail = false
+
+    var artists: [CatalogCollection] { highlights.artists }
+    var albums: [CatalogCollection] { highlights.albums }
 
     private var hasLoaded = false
 
@@ -58,9 +61,9 @@ final class CatalogFeaturedModel: ObservableObject {
 
     func reload() async {
         isLoading = true
-        let next = await CatalogClient.shared.featuredArtists()
-        artists = next
-        didFail = next.isEmpty
+        let next = await CatalogClient.shared.featured()
+        highlights = next
+        didFail = next.artists.isEmpty && next.albums.isEmpty
         isLoading = false
     }
 }
@@ -153,21 +156,23 @@ struct CatalogView: View {
     // MARK: - Landing
 
     private var landing: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 26) {
             if !recentSearches.isEmpty {
                 recentSection
             }
 
-            if !library.artistGroups.isEmpty {
-                yourArtists
-            }
-
+            topAlbums
             artistSection
+            listeningNow
+            jumpBackIn
+            mostSaved
 
-            Text("Play anything without saving it. Saved songs live in your Library.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if featured.didFail {
+                Text("The catalog is unavailable right now. Pull to refresh, or search by name.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -208,80 +213,200 @@ struct CatalogView: View {
         }
     }
 
-    private var yourArtists: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "Your artists")
-
-            CarouselScroll {
-                LazyHStack(alignment: .top, spacing: 16) {
-                    ForEach(library.artistGroups.prefix(12)) { artist in
-                        NavigationLink {
-                            LibraryArtistDetailView(
-                                artistName: artist.name,
-                                showNowPlaying: $showNowPlaying
-                            )
-                        } label: {
-                            LibraryArtistCard(artist: artist)
-                        }
-                        .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
-                        .carouselItemTransition()
-                    }
-                }
-                .padding(.horizontal, 2)
-                .padding(.bottom, 2)
+    @ViewBuilder
+    private var topAlbums: some View {
+        if featured.isLoading && featured.albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Top albums")
+                albumSkeletonRow
+            }
+        } else if !featured.albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Top albums")
+                catalogCarousel(featured.albums)
             }
         }
     }
 
+    @ViewBuilder
     private var artistSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionTitle(title: "Artists")
-
-            if featured.isLoading && featured.artists.isEmpty {
-                artistSkeleton
-            } else if featured.artists.isEmpty {
-                Text(featured.didFail
-                     ? "The catalog is unavailable right now. Pull to refresh, or search by name."
-                     : "Search for an artist to start.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                    ForEach(featured.artists) { artist in
-                        NavigationLink {
-                            CatalogCollectionView(
-                                collection: artist,
-                                showNowPlaying: $showNowPlaying
-                            )
-                        } label: {
-                            CatalogCollectionCard(collection: artist, size: nil)
+        if featured.isLoading && featured.artists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Artists")
+                artistSkeletonRow
+            }
+        } else if !featured.artists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Artists")
+                CarouselScroll {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(featured.artists) { artist in
+                            NavigationLink {
+                                CatalogCollectionView(
+                                    collection: artist,
+                                    showNowPlaying: $showNowPlaying
+                                )
+                            } label: {
+                                CatalogCollectionCard(collection: artist, size: 112)
+                            }
+                            .buttonStyle(MotifPressStyle(scale: 0.97))
+                            .carouselItemTransition()
                         }
-                        .buttonStyle(MotifPressStyle(scale: 0.97))
+                    }
+                    .padding(.horizontal, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var listeningNow: some View {
+        let recent = Array(library.recentTracks.prefix(5))
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: "Listening right now") {
+                    GlassActionButton(
+                        title: "Play",
+                        accessibilityLabel: "Play recently played songs"
+                    ) {
+                        guard let first = recent.first else { return }
+                        player.play(first, queue: recent)
+                        showNowPlaying = true
+                    }
+                }
+
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, track in
+                        TrackRow(
+                            track: track,
+                            queue: recent,
+                            player: player,
+                            showNowPlaying: $showNowPlaying
+                        )
+                        if index < recent.count - 1 {
+                            Divider().opacity(0.35)
+                        }
                     }
                 }
             }
         }
     }
 
-    private var artistSkeleton: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-            ForEach(0..<6, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 9) {
-                    Color.primary.opacity(0.06)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(Circle())
-
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(width: 92, height: 8)
-
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .frame(width: 54, height: 7)
-                }
+    @ViewBuilder
+    private var jumpBackIn: some View {
+        let albums = Array(
+            LibraryAlbumBuilder.albums(from: library.recentTracks).prefix(10)
+        )
+        if !albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Jump back in")
+                libraryCarousel(albums)
             }
         }
+    }
+
+    @ViewBuilder
+    private var mostSaved: some View {
+        let albums = Array(
+            LibraryAlbumBuilder.albums(from: library.favorites).prefix(10)
+        )
+        if !albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Most saved")
+                libraryCarousel(albums)
+            }
+        }
+    }
+
+    private func catalogCarousel(_ albums: [CatalogCollection]) -> some View {
+        CarouselScroll {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(albums) { album in
+                    NavigationLink {
+                        CatalogCollectionView(
+                            collection: album,
+                            showNowPlaying: $showNowPlaying
+                        )
+                    } label: {
+                        CatalogCollectionCard(collection: album, size: 146)
+                    }
+                    .buttonStyle(MotifPressStyle(scale: 0.97))
+                    .carouselItemTransition()
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.bottom, 2)
+        }
+    }
+
+    private func libraryCarousel(_ albums: [LibraryAlbumGroup]) -> some View {
+        CarouselScroll {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(albums) { album in
+                    NavigationLink {
+                        LibraryAlbumDetailView(
+                            album: album,
+                            showNowPlaying: $showNowPlaying
+                        )
+                    } label: {
+                        LibraryAlbumCard(album: album)
+                    }
+                    .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
+                    .carouselItemTransition()
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.bottom, 2)
+        }
+    }
+
+    private var artistSkeletonRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(0..<4, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 9) {
+                        Circle()
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(width: 112, height: 112)
+
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: 84, height: 8)
+
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                            .frame(width: 50, height: 7)
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .scrollDisabled(true)
+        .accessibilityHidden(true)
+    }
+
+    private var albumSkeletonRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(0..<4, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 9) {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(width: 146, height: 146)
+
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: 104, height: 8)
+
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                            .frame(width: 60, height: 7)
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .scrollDisabled(true)
         .accessibilityHidden(true)
     }
 

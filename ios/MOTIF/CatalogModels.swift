@@ -127,6 +127,13 @@ struct CatalogSearchResults {
     var isEmpty: Bool { tracks.isEmpty && collections.isEmpty }
 }
 
+/// The catalog content shown before a search: real artist pages and their
+/// albums, so the Browse page never fills with unrelated tracks.
+struct CatalogHighlights {
+    var artists: [CatalogCollection] = []
+    var albums: [CatalogCollection] = []
+}
+
 struct CatalogCollectionDetails {
     let collection: CatalogCollection
     let tracks: [CatalogTrack]

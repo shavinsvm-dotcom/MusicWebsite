@@ -68,41 +68,60 @@ actor CatalogClient {
         return results
     }
 
-    /// Artist pages for the Browse landing. Every seed is a real artist name
-    /// and only artist pages are kept, so the landing page shows verified
-    /// artist channels instead of a random pile of uploads.
-    func featuredArtists(limit: Int = 12) async -> [CatalogCollection] {
+    /// Real artist pages and their albums for the Browse sections. Every seed
+    /// is an artist name and only artist and album pages are kept, so the page
+    /// shows real releases instead of random uploads.
+    func featured(limit: Int = 12) async -> CatalogHighlights {
         let seeds = [
             "Daft Punk", "Frank Ocean", "SZA", "Kendrick Lamar",
             "Tame Impala", "Radiohead", "The Weeknd", "Billie Eilish",
             "Bad Bunny", "Ariana Grande", "Fleetwood Mac", "Tyler, The Creator"
         ]
         let catalog = youtube
-        var found: [Int: CatalogCollection] = [:]
+        var artists: [Int: CatalogCollection] = [:]
+        var albums: [Int: [CatalogCollection]] = [:]
 
-        await withTaskGroup(of: (index: Int, artist: CatalogCollection?).self) { group in
+        await withTaskGroup(
+            of: (index: Int, artist: CatalogCollection?, albums: [CatalogCollection]).self
+        ) { group in
             for (index, seed) in seeds.enumerated() {
                 group.addTask {
                     guard let results = try? await catalog.search(seed) else {
-                        return (index, nil)
+                        return (index, nil, [])
                     }
                     let artist = results.collections.first {
                         $0.kind == .artist
                             && $0.artworkURL != nil
                             && !$0.title.isEmpty
                     }
-                    return (index, artist)
+                    let albums = results.collections.filter {
+                        $0.kind == .album
+                            && $0.artworkURL != nil
+                            && !$0.title.isEmpty
+                    }
+                    return (index, artist, albums)
                 }
             }
 
             for await result in group {
                 if let artist = result.artist {
-                    found[result.index] = artist
+                    artists[result.index] = artist
+                }
+                if !result.albums.isEmpty {
+                    albums[result.index] = result.albums
                 }
             }
         }
 
-        return Array(seeds.indices.compactMap { found[$0] }.prefix(limit))
+        var highlights = CatalogHighlights()
+        highlights.artists = Array(seeds.indices.compactMap { artists[$0] }.prefix(limit))
+
+        var seen = Set<String>()
+        let mergedAlbums = seeds.indices
+            .flatMap { albums[$0] ?? [] }
+            .filter { seen.insert($0.id).inserted }
+        highlights.albums = Array(mergedAlbums.prefix(limit))
+        return highlights
     }
 
     func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
