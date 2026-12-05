@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import Foundation
 
 /// Some uploads carry a long silent tail after the music. Trim it before a
@@ -27,7 +28,7 @@ enum SilenceTrimmer {
         let tail = duration.seconds - lastAudible
         guard tail > minimumTail else { return false }
 
-        guard let fileType = fileType(for: url.pathExtension),
+        guard let format = await preferredFormat(asset: asset, track: track, url: url),
               let session = AVAssetExportSession(
                   asset: asset,
                   presetName: AVAssetExportPresetPassthrough
@@ -35,9 +36,9 @@ enum SilenceTrimmer {
         else { return false }
 
         let outputURL = url.deletingLastPathComponent()
-            .appendingPathComponent("trim-\(UUID().uuidString).\(url.pathExtension)")
+            .appendingPathComponent("trim-\(UUID().uuidString).\(format.extensionName)")
         session.outputURL = outputURL
-        session.outputFileType = fileType
+        session.outputFileType = format.fileType
         session.timeRange = CMTimeRange(
             start: .zero,
             end: CMTime(
@@ -120,6 +121,36 @@ enum SilenceTrimmer {
 
         reader.cancelReading()
         return lastAudible > 0 ? lastAudible : nil
+    }
+
+    /// Provider downloads arrive as `provider-<uuid>` with no path extension.
+    /// Read the audio format description instead of giving up on those files.
+    private static func preferredFormat(
+        asset: AVURLAsset,
+        track: AVAssetTrack,
+        url: URL
+    ) async -> (fileType: AVFileType, extensionName: String)? {
+        if let explicit = fileType(for: url.pathExtension) {
+            let ext = url.pathExtension.lowercased()
+            return (explicit, ext == "aac" ? "m4a" : ext)
+        }
+
+        let descriptions = (try? await track.load(.formatDescriptions)) ?? []
+        for description in descriptions {
+            switch CMFormatDescriptionGetMediaSubType(description) {
+            case kAudioFormatMPEG4AAC,
+                 kAudioFormatMPEG4AAC_HE,
+                 kAudioFormatMPEG4AAC_HE_V2,
+                 kAudioFormatMPEG4AAC_LD,
+                 kAudioFormatMPEG4AAC_ELD:
+                return (.m4a, "m4a")
+            case kAudioFormatMPEGLayer3:
+                return (.mp3, "mp3")
+            default:
+                continue
+            }
+        }
+        return nil
     }
 
     private static func fileType(for pathExtension: String) -> AVFileType? {

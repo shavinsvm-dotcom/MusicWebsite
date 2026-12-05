@@ -778,8 +778,19 @@ final class PlayerManager: ObservableObject {
                 if let itemDuration = self.player.currentItem?.duration {
                     let loadedDuration = CMTimeGetSeconds(itemDuration)
                     if loadedDuration.isFinite, loadedDuration > 0 {
-                        if abs(loadedDuration - self.duration) > 0.5 {
-                            self.duration = loadedDuration
+                        // Provider files sometimes carry minutes of silent
+                        // tail. Keep the progress bar and seek range on the
+                        // catalog's official length even before the stored
+                        // copy has been trimmed.
+                        let displayDuration: Double
+                        if let official = self.current.flatMap(Self.officialDuration),
+                           official < loadedDuration {
+                            displayDuration = official
+                        } else {
+                            displayDuration = loadedDuration
+                        }
+                        if abs(displayDuration - self.duration) > 0.5 {
+                            self.duration = displayDuration
                         }
                         if !self.isDurationLoaded {
                             self.isDurationLoaded = true
@@ -979,8 +990,26 @@ final class PlayerManager: ObservableObject {
         if !track.mediaURL.isFileURL {
             item.preferredPeakBitRate = playbackQuality.peakBitRate
         }
+        // Stop at the catalog's official length. This matters most for files
+        // downloaded before the silent-tail trimmer could read their format.
+        if let official = Self.officialDuration(track) {
+            item.forwardPlaybackEndTime = CMTime(
+                seconds: official + 0.5,
+                preferredTimescale: 600
+            )
+        }
         Equalizer.shared.attach(to: item)
         return item
+    }
+
+    /// Only provider rows have a duration from the catalog rather than from
+    /// the audio file itself. Local and cloud imports keep their file length.
+    private static func officialDuration(_ track: Track) -> Double? {
+        guard track.isProvider,
+              track.duration.isFinite,
+              track.duration > 1
+        else { return nil }
+        return track.duration
     }
 
     private func upcomingIndex() -> Int? {
