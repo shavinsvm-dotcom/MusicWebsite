@@ -109,9 +109,9 @@ struct LibraryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if hasContent {
-                        librarySummary
                         librarySearchField
                         sectionChips
+                        sectionHeader
                     }
 
                     activityRow
@@ -239,18 +239,78 @@ struct LibraryView: View {
         }
     }
 
-    private var librarySummary: some View {
-        HStack(spacing: 6) {
-            Text("\(library.tracks.count) songs")
-            Text("·").foregroundStyle(.tertiary)
-            Text("\(albums.count) albums")
-            Text("·").foregroundStyle(.tertiary)
-            Text("\(artists.count) artists")
+    private var sectionCount: Int {
+        switch section {
+        case .songs: return filteredTracks.count
+        case .playlists: return filteredPlaylists.count
+        case .albums: return filteredAlbums.count
+        case .artists: return filteredArtists.count
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .accessibilityElement(children: .combine)
+    }
+
+    private var sectionHeader: some View {
+        SectionHeader(title: section.title) {
+            Text("\(sectionCount)")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            if section == .songs {
+                songHeaderControls
+            }
+        }
+    }
+
+    private var songHeaderControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                play(filteredTracks)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 28, height: 28)
+                    .rowControl(Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PlayerControlPressStyle())
+            .disabled(filteredTracks.isEmpty)
+            .accessibilityLabel("Play all songs")
+
+            Button {
+                play(filteredTracks, shuffled: true)
+            } label: {
+                Image(systemName: "shuffle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .rowControl(Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PlayerControlPressStyle())
+            .disabled(filteredTracks.isEmpty)
+            .accessibilityLabel("Shuffle all songs")
+
+            Menu {
+                ForEach(SongSort.allCases) { option in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            sortRaw = option.rawValue
+                        }
+                    } label: {
+                        if sort == option {
+                            Label(option.title, systemImage: "checkmark")
+                        } else {
+                            Text(option.title)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .rowControl(Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Sort songs, \(sort.title)")
+        }
     }
 
     private var librarySearchField: some View {
@@ -353,14 +413,14 @@ struct LibraryView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Image(systemName: "square.stack")
-                .font(.system(size: 30, weight: .light))
+                .font(.system(size: 26, weight: .light))
                 .foregroundStyle(.secondary)
 
             Text("Nothing here yet.")
-                .font(.system(size: 25, weight: .semibold))
-                .tracking(-0.5)
+                .font(.system(size: 22, weight: .semibold))
+                .tracking(-0.4)
 
             Text("Import audio from your iPhone to start your library.")
                 .font(.subheadline)
@@ -374,61 +434,15 @@ struct LibraryView: View {
             ) {
                 showImporter = true
             }
-            .padding(.top, 2)
+            .padding(.top, 4)
         }
-        .padding(24)
+        .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nativeGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     private var songs: some View {
         let rows = filteredTracks
-        return VStack(alignment: .leading, spacing: 12) {
-            if !rows.isEmpty {
-                HStack(spacing: 10) {
-                    GlassActionButton(
-                        title: "Play",
-                        prominent: true,
-                        accessibilityLabel: "Play all songs"
-                    ) {
-                        play(rows)
-                    }
-
-                    GlassActionButton(
-                        title: "Shuffle",
-                        systemImage: "shuffle",
-                        accessibilityLabel: "Shuffle all songs"
-                    ) {
-                        play(rows, shuffled: true)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Menu {
-                        ForEach(SongSort.allCases) { option in
-                            Button {
-                                withAnimation(.easeOut(duration: 0.18)) {
-                                    sortRaw = option.rawValue
-                                }
-                            } label: {
-                                if sort == option {
-                                    Label(option.title, systemImage: "checkmark")
-                                } else {
-                                    Text(option.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        GlassPillMenuLabel(
-                            title: sort.title,
-                            systemImage: "arrow.up.arrow.down"
-                        )
-                    }
-                    .accessibilityLabel("Sort songs, \(sort.title)")
-                }
-                .padding(.bottom, 2)
-            }
-
+        return VStack(alignment: .leading, spacing: 8) {
             if rows.isEmpty {
                 emptyScope(
                     isSearching
