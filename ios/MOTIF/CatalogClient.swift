@@ -43,15 +43,27 @@ actor CatalogClient {
             throw error
         }
 
-        var seenTracks = Set<String>()
-        results.tracks = results.tracks.filter {
-            seenTracks.insert(recordingKey($0)).inserted
+        // Keep one row per recording, but prefer the SoundCloud copy when
+        // both catalogs have it: SoundCloud's direct stream is the reliable
+        // playback path when YouTube asks an anonymous client to sign in.
+        var mergedTracks: [CatalogTrack] = []
+        var trackIndex: [String: Int] = [:]
+        for track in results.tracks {
+            let key = recordingKey(track)
+            if let index = trackIndex[key] {
+                if track.source == .soundcloud {
+                    mergedTracks[index] = track
+                }
+            } else {
+                trackIndex[key] = mergedTracks.count
+                mergedTracks.append(track)
+            }
         }
         var seenCollections = Set<String>()
         results.collections = results.collections.filter {
             seenCollections.insert($0.id).inserted
         }
-        results.tracks = Array(results.tracks.prefix(30))
+        results.tracks = Array(mergedTracks.prefix(30))
         results.collections = Array(results.collections.prefix(16))
         return results
     }
