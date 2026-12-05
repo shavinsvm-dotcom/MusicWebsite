@@ -6,6 +6,7 @@ struct HomeView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
+    var onBrowseCatalog: (() -> Void)? = nil
 
     @State private var showImporter = false
     @State private var showSettings = false
@@ -349,17 +350,28 @@ struct HomeView: View {
                 .font(.system(size: 23, weight: .semibold))
                 .tracking(-0.4)
 
-            Text("Import audio from Files to start listening.")
+            Text("Search YouTube Music and SoundCloud, or import audio from Files.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            GlassActionButton(
-                title: "Import music",
-                systemImage: "square.and.arrow.down",
-                prominent: true
-            ) {
-                showImporter = true
+            HStack(spacing: 10) {
+                if let onBrowseCatalog {
+                    GlassActionButton(
+                        title: "Browse catalog",
+                        systemImage: "square.grid.2x2",
+                        prominent: true
+                    ) {
+                        onBrowseCatalog()
+                    }
+                }
+
+                GlassActionButton(
+                    title: "Import music",
+                    systemImage: "square.and.arrow.down"
+                ) {
+                    showImporter = true
+                }
             }
             .padding(.top, 2)
         }

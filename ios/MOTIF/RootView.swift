@@ -3,6 +3,7 @@ import UIKit
 
 enum AppTab: String, Hashable {
     case home
+    case catalog
     case library
     case playlists
     case search
@@ -245,6 +246,10 @@ struct RootView: View {
                     homeTab
                 }
 
+                Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.catalog) {
+                    catalogTab
+                }
+
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
                     libraryTab
                 }
@@ -267,6 +272,10 @@ struct RootView: View {
                 homeTab
                     .tabItem { Label("Home", systemImage: "house") }
                     .tag(AppTab.home)
+
+                catalogTab
+                    .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
+                    .tag(AppTab.catalog)
 
                 libraryTab
                     .tabItem { Label("Library", systemImage: "square.stack") }
@@ -302,11 +311,24 @@ struct RootView: View {
     }
 
     private var homeTab: some View {
-        HomeView(showNowPlaying: playerPresented)
+        HomeView(
+            showNowPlaying: playerPresented,
+            onBrowseCatalog: { selectedTab = .catalog }
+        )
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
                 transitionSourceID: "now-playing-\(AppTab.home.rawValue)",
+                transitionNamespace: playerTransition
+            ))
+    }
+
+    private var catalogTab: some View {
+        CatalogView(showNowPlaying: playerPresented)
+            .modifier(MiniPlayerInset(
+                showNowPlaying: playerPresented,
+                currentID: player.current?.id,
+                transitionSourceID: "now-playing-\(AppTab.catalog.rawValue)",
                 transitionNamespace: playerTransition
             ))
     }

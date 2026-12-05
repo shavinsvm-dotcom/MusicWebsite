@@ -165,6 +165,7 @@ final class PlayerManager: ObservableObject {
     private var artworkCacheObserver: NSObjectProtocol?
     private var artworkPrefetchTask: Task<Void, Never>?
     private var crossfadeTask: Task<Void, Never>?
+    private var streamResolutionTask: Task<Void, Never>?
     private var tempoRestoreTask: Task<Void, Never>?
     private var automixNextIndex: Int?
     private var preloadedNextID: UUID?
@@ -408,8 +409,15 @@ final class PlayerManager: ObservableObject {
     }
 
     func resume() {
-        guard current != nil else {
+        guard let current else {
             if let first = queue.first { play(first) }
+            return
+        }
+        // A provider row still holds its page URL when it was paused during
+        // stream resolution. Resolve it again rather than resuming whatever
+        // item the AVPlayer happened to have loaded before.
+        if current.isProvider && !current.mediaURL.isFileURL {
+            load(current)
             return
         }
         playbackError = nil
@@ -424,6 +432,8 @@ final class PlayerManager: ObservableObject {
     }
 
     func pause() {
+        streamResolutionTask?.cancel()
+        streamResolutionTask = nil
         cancelCrossfade()
         player.pause()
         isPlaying = false
@@ -534,17 +544,53 @@ final class PlayerManager: ObservableObject {
     }
 
     private func load(_ track: Track) {
+        streamResolutionTask?.cancel()
+        streamResolutionTask = nil
+
+        // Catalog and provider rows carry their page URL until the stream is
+        // resolved. Resolve it here so a global search result can be played
+        // immediately, without adding it to the library or downloading it.
         if track.isProvider && !track.mediaURL.isFileURL {
-            cancelCrossfade()
-            player.pause()
-            current = track
-            progress.elapsed = 0
-            duration = max(track.duration, 0)
-            isPlaying = false
-            playbackError = "Download this track first to play it offline."
+            resolveAndLoad(track)
             return
         }
 
+        loadResolved(track)
+    }
+
+    private func resolveAndLoad(_ track: Track) {
+        cancelCrossfade()
+        player.pause()
+        playbackError = nil
+        current = track
+        shuffleBag.removeAll { $0 == track.id }
+        progress.elapsed = 0
+        duration = max(track.duration, 0)
+        isDurationLoaded = false
+        isPlaying = false
+
+        streamResolutionTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let stream = try await ProviderResolver.shared.stream(for: track)
+                try Task.checkCancellation()
+                guard self.current?.id == track.id else { return }
+
+                var resolved = track
+                resolved.mediaURL = stream.url
+                self.loadResolved(resolved)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.current?.id == track.id else { return }
+                self.playbackError = error.localizedDescription
+                self.isPlaying = false
+                self.updateNowPlaying()
+            }
+        }
+    }
+
+    private func loadResolved(_ track: Track) {
         cancelCrossfade()
         automixNextIndex = nil
         playbackError = nil

@@ -1,0 +1,133 @@
+import Foundation
+
+enum CatalogError: LocalizedError {
+    case unsupportedSource
+    case notFound
+    case badResponse
+    case unavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedSource:
+            return "This catalog item is not supported."
+        case .notFound:
+            return "That catalog page could not be loaded."
+        case .badResponse:
+            return "The catalog returned an unreadable response."
+        case .unavailable(let message):
+            return message
+        }
+    }
+}
+
+enum CatalogKind: String, Hashable {
+    case track
+    case artist
+    case album
+    case playlist
+}
+
+/// One playable song in the global catalog. `trackID` stays stable while the
+/// result row is on screen, so the player and row selection refer to the same
+/// queue entry without adding the song to the library first.
+struct CatalogTrack: Identifiable, Hashable {
+    let id: String
+    let source: Track.Source
+    let providerTrackID: String
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double
+    let artworkURL: URL?
+    let pageURL: URL
+    let trackID: UUID
+
+    init(
+        id: String,
+        source: Track.Source,
+        providerTrackID: String,
+        title: String,
+        artist: String,
+        album: String,
+        duration: Double,
+        artworkURL: URL?,
+        pageURL: URL,
+        trackID: UUID = UUID()
+    ) {
+        self.id = id
+        self.source = source
+        self.providerTrackID = providerTrackID
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.artworkURL = artworkURL
+        self.pageURL = pageURL
+        self.trackID = trackID
+    }
+
+    init(_ providerTrack: ProviderTrack) {
+        self.init(
+            id: providerTrack.providerTrackID,
+            source: providerTrack.source,
+            providerTrackID: providerTrack.providerTrackID,
+            title: providerTrack.title,
+            artist: providerTrack.artist,
+            album: providerTrack.album,
+            duration: providerTrack.duration,
+            artworkURL: providerTrack.artworkURL,
+            pageURL: providerTrack.pageURL
+        )
+    }
+
+    var providerTrack: ProviderTrack {
+        ProviderTrack(
+            source: source,
+            providerTrackID: providerTrackID,
+            pageURL: pageURL,
+            title: title,
+            artist: artist,
+            album: album,
+            duration: duration,
+            artworkURL: artworkURL
+        )
+    }
+
+    /// The transient row handed to the player. Its media URL is the provider
+    /// page until PlayerManager resolves the real stream.
+    var track: Track {
+        var track = providerTrack.track
+        track.id = trackID
+        return track
+    }
+
+    var durationText: String {
+        guard duration.isFinite, duration > 0 else { return "--:--" }
+        let total = Int(duration.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+struct CatalogCollection: Identifiable, Hashable {
+    let id: String
+    let browseID: String
+    let kind: CatalogKind
+    let source: Track.Source
+    let title: String
+    let subtitle: String
+    let artworkURL: URL?
+    let trackCount: Int?
+
+    var isArtist: Bool { kind == .artist }
+}
+
+struct CatalogSearchResults {
+    var tracks: [CatalogTrack] = []
+    var collections: [CatalogCollection] = []
+    var isEmpty: Bool { tracks.isEmpty && collections.isEmpty }
+}
+
+struct CatalogCollectionDetails {
+    let collection: CatalogCollection
+    let tracks: [CatalogTrack]
+}

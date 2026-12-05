@@ -1,8 +1,8 @@
 import Foundation
 
-/// Minimal SoundCloud client. It uses the same public web player API as the
-/// website, caches the scraped client id, and exposes one playable stream for
-/// the download pipeline. It deliberately does not implement search.
+/// SoundCloud client over the same public web-player API the site uses. It
+/// caches the scraped client id for stream resolution and implements the
+/// search, artist, playlist and track details needed by the global catalog.
 actor SoundCloudProvider {
     private struct Candidate {
         let url: String
@@ -109,6 +109,223 @@ actor SoundCloudProvider {
             duration: max(0, durationMS / 1000),
             artworkURL: artworkURL
         )
+    }
+
+    // MARK: - Global SoundCloud catalog
+
+    func searchTracks(_ query: String) async throws -> [CatalogTrack] {
+        let body = try await catalogJSON(
+            "/search/tracks",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: "20")
+            ]
+        )
+        return (body["collection"] as? [[String: Any]] ?? [])
+            .filter(isPlayableSearchResult)
+            .compactMap(catalogTrack)
+    }
+
+    func searchArtists(_ query: String) async throws -> [CatalogCollection] {
+        let body = try await catalogJSON(
+            "/search/users",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: "10")
+            ]
+        )
+        return (body["collection"] as? [[String: Any]] ?? []).compactMap { raw in
+            guard let id = number(raw["id"]),
+                  let name = (raw["username"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty
+            else { return nil }
+            let followers = number(raw["followers_count"])
+            return CatalogCollection(
+                id: "sc_user:\(id)",
+                browseID: "\(id)",
+                kind: .artist,
+                source: .soundcloud,
+                title: name,
+                subtitle: followers.map { "\($0) followers" } ?? "SoundCloud artist",
+                artworkURL: catalogArtwork(raw["avatar_url"] as? String),
+                trackCount: nil
+            )
+        }
+    }
+
+    func searchPlaylists(_ query: String) async throws -> [CatalogCollection] {
+        let body = try await catalogJSON(
+            "/search/playlists",
+            query: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "limit", value: "10")
+            ]
+        )
+        return (body["collection"] as? [[String: Any]] ?? []).compactMap { raw in
+            guard let id = number(raw["id"]),
+                  let title = (raw["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty
+            else { return nil }
+            let owner = (raw["user"] as? [String: Any])?["username"] as? String
+            let count = number(raw["track_count"])
+            return CatalogCollection(
+                id: "sc_playlist:\(id)",
+                browseID: "\(id)",
+                kind: .playlist,
+                source: .soundcloud,
+                title: title,
+                subtitle: owner ?? "SoundCloud playlist",
+                artworkURL: catalogArtwork(raw["artwork_url"] as? String),
+                trackCount: count
+            )
+        }
+    }
+
+    func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
+        guard collection.source == .soundcloud else {
+            throw CatalogError.unsupportedSource
+        }
+
+        let tracks: [CatalogTrack]
+        switch collection.kind {
+        case .artist:
+            let body = try await catalogJSON(
+                "/users/\(collection.browseID)/toptracks",
+                query: [URLQueryItem(name: "limit", value: "50")]
+            )
+            tracks = (body["collection"] as? [[String: Any]] ?? [])
+                .filter(isPlayableSearchResult)
+                .compactMap(catalogTrack)
+        case .album, .playlist:
+            let body = try await catalogJSON(
+                "/playlists/\(collection.browseID)",
+                query: [URLQueryItem(name: "representation", value: "full")]
+            )
+            let rawTracks = body["tracks"] as? [[String: Any]] ?? []
+            tracks = await hydrateCatalogTracks(rawTracks)
+        case .track:
+            throw CatalogError.notFound
+        }
+
+        guard !tracks.isEmpty else { throw CatalogError.notFound }
+        return CatalogCollectionDetails(collection: collection, tracks: tracks)
+    }
+
+    private func hydrateCatalogTracks(_ raw: [[String: Any]]) async -> [CatalogTrack] {
+        var result: [CatalogTrack] = []
+        var missing: [Int] = []
+
+        for item in raw {
+            if item["title"] != nil {
+                if let track = catalogTrack(item) { result.append(track) }
+            } else if let id = number(item["id"]) {
+                missing.append(id)
+            }
+        }
+
+        if !missing.isEmpty {
+            let ids = missing.map(String.init).joined(separator: ",")
+            if let items = try? await catalogJSONArray(
+                "/tracks",
+                query: [URLQueryItem(name: "ids", value: ids)]
+            ) {
+                for item in items {
+                    if let track = catalogTrack(item) { result.append(track) }
+                }
+            }
+        }
+
+        var seen = Set<String>()
+        return result.filter { seen.insert($0.id).inserted }
+    }
+
+    private func catalogJSON(
+        _ path: String,
+        query: [URLQueryItem]
+    ) async throws -> [String: Any] {
+        return try await getJSON(catalogURL(path, query: query))
+    }
+
+    private func catalogJSONArray(
+        _ path: String,
+        query: [URLQueryItem]
+    ) async throws -> [[String: Any]] {
+        let (data, response) = try await session.data(from: catalogURL(path, query: query))
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode)
+        else { throw ProviderError.badResponse }
+        guard let raw = try? JSONSerialization.jsonObject(with: data),
+              let object = raw as? [[String: Any]]
+        else { throw ProviderError.badResponse }
+        return object
+    }
+
+    private func catalogURL(
+        _ path: String,
+        query: [URLQueryItem]
+    ) async throws -> URL {
+        guard var components = URLComponents(
+            string: "https://api-v2.soundcloud.com\(path)"
+        ) else { throw ProviderError.badResponse }
+        components.queryItems = query + [
+            URLQueryItem(name: "client_id", value: try await clientIDValue())
+        ]
+        guard let url = components.url else { throw ProviderError.badResponse }
+        return url
+    }
+
+    private func isPlayableSearchResult(_ raw: [String: Any]) -> Bool {
+        if let streamable = raw["streamable"] as? Bool, !streamable { return false }
+        let policy = (raw["policy"] as? String)?.uppercased()
+        return policy != "BLOCK" && policy != "SNIP"
+    }
+
+    private func catalogTrack(_ raw: [String: Any]) -> CatalogTrack? {
+        guard let id = number(raw["id"]),
+              let title = (raw["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty
+        else { return nil }
+
+        let user = raw["user"] as? [String: Any]
+        let publisher = raw["publisher_metadata"] as? [String: Any]
+        let artist = (publisher?["artist"] as? String)
+            ?? (user?["username"] as? String)
+            ?? "SoundCloud"
+        let artwork = catalogArtwork(raw["artwork_url"] as? String)
+            ?? catalogArtwork(user?["avatar_url"] as? String)
+        let durationMS = number(raw["duration"]) ?? 0
+        let pageURL = (raw["permalink_url"] as? String)
+            .flatMap(URL.init(string:))
+            ?? URL(string: "https://soundcloud.com/")!
+
+        return CatalogTrack(
+            id: "sc:\(id)",
+            source: .soundcloud,
+            providerTrackID: "sc:\(id)",
+            title: title,
+            artist: artist,
+            album: "SoundCloud",
+            duration: max(0, Double(durationMS) / 1000),
+            artworkURL: artwork,
+            pageURL: pageURL
+        )
+    }
+
+    private func catalogArtwork(_ value: String?) -> URL? {
+        guard var value, !value.isEmpty else { return nil }
+        value = value.replacingOccurrences(
+            of: #"-(large|t\d+x\d+|crop|original)(?=\.[a-z]+$)"#,
+            with: "-t500x500",
+            options: .regularExpression
+        )
+        return URL(string: value)
+    }
+
+    private func number(_ value: Any?) -> Int? {
+        if let value = value as? Int { return value }
+        if let value = value as? NSNumber { return value.intValue }
+        if let value = value as? String { return Int(value) }
+        return nil
     }
 
     private func stream(from payload: [String: Any]) async throws -> ProviderStream {
