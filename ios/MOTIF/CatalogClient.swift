@@ -9,63 +9,75 @@ actor CatalogClient {
     private let youtube = YouTubeCatalog()
     private let soundcloud = SoundCloudProvider()
 
+    // MARK: - Search
+
     func search(_ rawQuery: String) async throws -> CatalogSearchResults {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else { return CatalogSearchResults() }
 
         async let youtubeResult = youtube.search(query)
-        async let soundCloudTracks = soundcloud.searchTracks(query)
+        async let soundCloudHits = soundcloud.searchHits(query)
         async let soundCloudArtists = soundcloud.searchArtists(query)
         async let soundCloudPlaylists = soundcloud.searchPlaylists(query)
 
         var results = CatalogSearchResults()
-        var errors: [Error] = []
+        var youtubeError: Error?
+        var youtubeTracks: [CatalogTrack] = []
+        var collections: [CatalogCollection] = []
 
         do {
-            let youtubeResults = try await youtubeResult
-            results.tracks.append(contentsOf: youtubeResults.tracks)
-            results.collections.append(contentsOf: youtubeResults.collections)
+            let value = try await youtubeResult
+            youtubeTracks = value.tracks
+            collections.append(contentsOf: value.collections)
         } catch {
-            errors.append(error)
+            youtubeError = error
         }
 
-        if let tracks = try? await soundCloudTracks {
-            results.tracks.append(contentsOf: tracks)
-        }
+        let hits = (try? await soundCloudHits) ?? []
         if let artists = try? await soundCloudArtists {
-            results.collections.append(contentsOf: artists)
+            collections.append(contentsOf: artists)
         }
         if let playlists = try? await soundCloudPlaylists {
-            results.collections.append(contentsOf: playlists)
+            collections.append(contentsOf: playlists)
         }
 
-        if results.isEmpty, let error = errors.first {
-            throw error
+        if youtubeTracks.isEmpty, hits.isEmpty, collections.isEmpty, let youtubeError {
+            throw youtubeError
         }
 
-        // Keep one row per recording, but prefer the SoundCloud copy when
-        // both catalogs have it: SoundCloud's direct stream is the reliable
-        // playback path when YouTube asks an anonymous client to sign in.
-        var mergedTracks: [CatalogTrack] = []
-        var trackIndex: [String: Int] = [:]
-        for track in results.tracks {
-            let key = recordingKey(track)
-            if let index = trackIndex[key] {
-                if track.source == .soundcloud {
-                    mergedTracks[index] = track
-                }
-            } else {
-                trackIndex[key] = mergedTracks.count
-                mergedTracks.append(track)
-            }
-        }
-        var seenCollections = Set<String>()
-        results.collections = results.collections.filter {
-            seenCollections.insert($0.id).inserted
-        }
-        results.tracks = Array(mergedTracks.prefix(30))
-        results.collections = Array(results.collections.prefix(16))
+        results.tracks = CatalogSearchRanking.merge(
+            query: query,
+            youtube: youtubeTracks,
+            soundCloudHits: hits
+        )
+        var seen = Set<String>()
+        results.collections = Array(collections
+            .filter { seen.insert($0.id).inserted }
+            .prefix(16))
+        results.tracks = Array(results.tracks.prefix(30))
         return results
+    }
+
+    func search(_ rawQuery: String, type: CatalogKind) async throws -> CatalogSearchResults {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else { return CatalogSearchResults() }
+        switch type {
+        case .track:
+            return try await search(query)
+        case .artist, .album, .playlist:
+            var results = try await youtube.search(query, type: type)
+            if type == .artist, let artists = try? await soundcloud.searchArtists(query) {
+                results.collections.append(contentsOf: artists)
+            }
+            if type == .playlist, let playlists = try? await soundcloud.searchPlaylists(query) {
+                results.collections.append(contentsOf: playlists)
+            }
+            var seen = Set<String>()
+            results.collections = results.collections.filter {
+                seen.insert($0.id).inserted
+            }
+            return results
+        }
     }
 
     /// Real artist pages and their albums for the Browse sections. Every seed
@@ -139,6 +151,8 @@ actor CatalogClient {
         return highlights
     }
 
+    // MARK: - Pages
+
     func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
         switch collection.source {
         case .youtube:
@@ -150,28 +164,71 @@ actor CatalogClient {
         }
     }
 
-    private func recordingKey(_ track: CatalogTrack) -> String {
-        let title = track.title
-            .lowercased()
-            .replacingOccurrences(
-                of: #"[\(\[\{].*?[\)\]\}]"#,
-                with: "",
-                options: .regularExpression
-            )
-            .replacingOccurrences(
-                of: #"[^a-z0-9]+"#,
-                with: " ",
-                options: .regularExpression
-            )
-            .trimmingCharacters(in: .whitespaces)
-        let artist = track.artist
-            .lowercased()
-            .replacingOccurrences(
-                of: #"[^a-z0-9]+"#,
-                with: " ",
-                options: .regularExpression
-            )
-            .trimmingCharacters(in: .whitespaces)
-        return "\(artist)|\(title)"
+    func artist(for collection: CatalogCollection) async throws -> CatalogArtistDetails {
+        switch collection.source {
+        case .youtube:
+            return try await youtube.artist(for: collection)
+        case .soundcloud:
+            return try await soundcloud.artist(for: collection)
+        case .local, .preview, .cloud:
+            throw CatalogError.unsupportedSource
+        }
+    }
+
+    // MARK: - Tracks and radio
+
+    func track(withID id: String) async throws -> CatalogTrack {
+        if id.hasPrefix("sc:"), let value = Int(id.dropFirst(3)) {
+            return try await soundcloud.track(id: value)
+        }
+        return try await youtube.track(id: id)
+    }
+
+    func tracks(ids: [String]) async throws -> [CatalogTrack] {
+        let youtubeIDs = ids.filter { !$0.hasPrefix("sc:") }
+        let soundCloudIDs = ids.compactMap { value -> Int? in
+            value.hasPrefix("sc:") ? Int(value.dropFirst(3)) : nil
+        }
+        async let youtubeTracks = youtube.tracks(ids: youtubeIDs)
+        async let soundCloudTracks = soundcloud.tracks(ids: soundCloudIDs)
+        var result: [CatalogTrack] = []
+        if let value = try? await youtubeTracks { result.append(contentsOf: value) }
+        if let value = try? await soundCloudTracks { result.append(contentsOf: value) }
+        var seen = Set<String>()
+        return result.filter { seen.insert($0.id).inserted }
+    }
+
+    func radio(for track: CatalogTrack, limit: Int = 25) async throws -> [CatalogTrack] {
+        switch track.source {
+        case .soundcloud:
+            guard let id = Int(track.providerTrackID.dropFirst(3)) else {
+                throw CatalogError.notFound
+            }
+            return try await soundcloud.radio(id: id, limit: limit)
+        case .youtube:
+            return try await youtube.radio(id: track.providerTrackID, limit: limit)
+        case .local, .preview, .cloud:
+            throw CatalogError.unsupportedSource
+        }
+    }
+
+    /// Album recognition: find the release a track belongs to when the row did
+    /// not carry an album name. Returns nil rather than a placeholder, so the
+    /// library never shows "YouTube Music" as an album.
+    func album(for track: CatalogTrack) async throws -> CatalogCollection? {
+        let query = [track.artist, track.title]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: " ")
+        guard !query.isEmpty else { return nil }
+        let results = try await search(query, type: .album)
+        let artistNames = TrackMatching.artistNames(track.artist)
+        return results.collections.first { collection in
+            guard collection.kind == .album else { return false }
+            if track.album.isEmpty { return true }
+            return SearchText.overlap(collection.title, track.album) >= 0.4
+                || artistNames.contains { name in
+                    SearchText.artistsMatch(name, collection.subtitle)
+                }
+        }
     }
 }

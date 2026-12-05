@@ -40,6 +40,7 @@ struct RootView: View {
             .preferredColorScheme(AppAppearance.resolved(appearanceRaw))
             .task {
                 await library.repairProviderCovers()
+                await library.repairAlbumNames()
             }
             .environmentObject(library)
             .environmentObject(player)

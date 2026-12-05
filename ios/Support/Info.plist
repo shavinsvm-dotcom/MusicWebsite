@@ -54,6 +54,10 @@
 	<true/>
 	<key>NSMotionUsageDescription</key>
 	<string>Lilt uses the phone’s tilt to shift the light on large artwork. Motion data never leaves this device.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Lilt listens for a few seconds to identify the song playing around you. The clip is sent only to the recognition service and is never stored.</string>
+	<key>MOTIFGoogleClientID</key>
+	<string>$(MOTIF_GOOGLE_CLIENT_ID)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIApplicationSceneManifest</key>

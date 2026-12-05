@@ -49,6 +49,7 @@ final class LibraryStore: ObservableObject {
     private var pendingSave: LibrarySnapshot?
     private var saveTask: Task<Void, Never>?
     private var widgetArtworkTask: Task<Void, Never>?
+    private var repairingAlbums = false
 
     /// Keeps consecutive generated covers from ever picking the same colour
     /// and pattern pair, even if the view's own counter starts over.
@@ -835,6 +836,60 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Saved rows used to carry a provider name as their album ("YouTube
+    /// Music", "SoundCloud"). Ask the catalog for the real release, then fall
+    /// back to album recognition, and leave the row alone when neither knows
+    /// it rather than writing another placeholder.
+    func repairAlbumNames() async {
+        guard !repairingAlbums else { return }
+        let placeholders: Set<String> = [
+            "", "youtube music", "youtube", "soundcloud", "unknown",
+            "unknown album", "single", "album"
+        ]
+        let pending = tracks.filter { track in
+            track.isProvider
+                && placeholders.contains(
+                    track.album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                )
+        }
+        guard !pending.isEmpty else { return }
+        repairingAlbums = true
+        defer { repairingAlbums = false }
+
+        for track in pending.prefix(40) {
+            guard let providerID = track.providerTrackID else { continue }
+            var album: String?
+
+            if let fresh = try? await CatalogClient.shared.track(withID: providerID),
+               !fresh.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                album = fresh.album
+            }
+            if album == nil {
+                let row = CatalogTrack(
+                    id: providerID,
+                    source: track.source,
+                    providerTrackID: providerID,
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    duration: track.duration,
+                    artworkURL: track.artworkURL,
+                    pageURL: track.mediaURL
+                )
+                if let release = try? await CatalogClient.shared.album(for: row) {
+                    album = release.title
+                }
+            }
+
+            guard let album,
+                  !placeholders.contains(album.lowercased()),
+                  let index = tracks.firstIndex(where: { $0.id == track.id })
+            else { continue }
+            tracks[index].album = album
+            save()
+        }
+    }
+
     /// Fill every empty cover. Local untagged files are identified first;
     /// well-tagged files go straight to the iTunes lookup. Cloud rows also get
     /// their cover written back to Tigris so every device sees it.
@@ -1036,7 +1091,10 @@ final class LibraryStore: ObservableObject {
 
         if changed {
             save()
-            Task { await repairProviderCovers() }
+            Task {
+                await repairProviderCovers()
+                await repairAlbumNames()
+            }
         }
     }
 

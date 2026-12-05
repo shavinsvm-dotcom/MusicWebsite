@@ -384,6 +384,15 @@ enum MusicIdentifier {
         let coverURL: URL?
         let shazamURL: URL?
         let year: Int?
+
+        /// The catalog search the rest of the app can run to turn a Shazam
+        /// match into a playable row.
+        var searchQuery: String {
+            [title, artist]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
     }
 
     enum IdentificationError: LocalizedError {
@@ -463,6 +472,14 @@ enum MusicIdentifier {
     static func identify(fileURL: URL) async throws -> Match? {
         guard await isAvailable() else { return nil }
         guard let clip = await PCMClip.make(from: fileURL) else { return nil }
+        return try await identify(clip: clip)
+    }
+
+    /// Runs a raw 44.1 kHz mono signed-16-bit-LE clip through Shazam. Used by
+    /// the importer and by the live "what is this?" screen.
+    static func identify(clip: Data) async throws -> Match? {
+        guard !clip.isEmpty else { return nil }
+        guard await isAvailable() else { return nil }
 
         var request = URLRequest(url: MusicIdentifier.endpoint)
         request.httpMethod = "POST"

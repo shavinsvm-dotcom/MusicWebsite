@@ -1,208 +1,58 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
-/// YouTube Music's public WEB_REMIX catalog. This is the part of Liner that
-/// makes the whole catalog searchable without importing links: every search
-/// returns playable video ids, and artist/album/playlist browse ids resolve to
-/// their track lists.
+/// YouTube Music's InnerTube catalog, ported from Liner's `@liner/ytmusic`.
+/// Search runs the mixed, song and video searches together and merges them the
+/// way the desktop app does; album names are read from the row's album link
+/// instead of a placeholder, so a saved song never becomes "YouTube Music".
 actor YouTubeCatalog {
-    private struct Profile {
-        static let name = "WEB_REMIX"
-        static let version = "1.20260911.08.00"
-        static let clientID = "67"
-        static let origin = "https://music.youtube.com"
-        static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    struct ClientProfile: Sendable {
+        let name: String
+        let version: String
+        let clientID: String
+        let origin: String
+        let userAgent: String
     }
 
-    private let session: URLSession
+    static let webRemix = ClientProfile(
+        name: "WEB_REMIX",
+        version: "1.20260911.08.00",
+        clientID: "67",
+        origin: "https://music.youtube.com",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    )
 
-    init() {
-        let configuration = URLSessionConfiguration.default
-        configuration.allowsCellularAccess = false
-        configuration.timeoutIntervalForRequest = 25
-        configuration.timeoutIntervalForResource = 45
-        configuration.httpAdditionalHeaders = [
-            "User-Agent": Profile.userAgent,
-            "Accept-Language": "en-US,en;q=0.9"
-        ]
-        session = URLSession(configuration: configuration)
-    }
+    static let web = ClientProfile(
+        name: "WEB",
+        version: "2.20260910.00.00",
+        clientID: "1",
+        origin: "https://www.youtube.com",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    )
 
-    func search(_ query: String) async throws -> CatalogSearchResults {
-        let response = try await request(
-            "search",
-            body: ["query": query]
-        )
-        return parseSearch(response)
-    }
+    private enum SearchFilter: String {
+        case track
+        case video
+        case artist
+        case album
+        case playlist
 
-    func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
-        guard collection.source == .youtube else {
-            throw CatalogError.unsupportedSource
-        }
-        let response = try await request(
-            "browse",
-            body: ["browseId": collection.browseID]
-        )
-        let header = findFirst(response, "musicResponsiveHeaderRenderer")
-        let headerArtist = text(record(header?["straplineTextOne"]))
-            ?? text(record(header?["subtitle"]))
-        let tracks = parseCollectionTracks(
-            response,
-            fallbackArtist: collection.isArtist ? collection.title : headerArtist
-        )
-        guard !tracks.isEmpty || collection.isArtist else {
-            throw CatalogError.notFound
-        }
-        return CatalogCollectionDetails(
-            collection: collection,
-            tracks: tracks
-        )
-    }
-
-    private func request(
-        _ endpoint: String,
-        body: [String: Any]
-    ) async throws -> [String: Any] {
-        guard let url = URL(
-            string: "\(Profile.origin)/youtubei/v1/\(endpoint)?prettyPrint=false"
-        ) else { throw CatalogError.badResponse }
-
-        let payload: [String: Any] = [
-            "context": [
-                "client": [
-                    "clientName": Profile.name,
-                    "clientVersion": Profile.version,
-                    "hl": "en",
-                    "gl": "US"
-                ],
-                "user": ["lockedSafetyMode": false]
-            ]
-        ].merging(body) { _, new in new }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(Profile.clientID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(Profile.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.setValue(Profile.origin, forHTTPHeaderField: "X-Origin")
-        request.setValue(Profile.userAgent, forHTTPHeaderField: "User-Agent")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw CatalogError.badResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw CatalogError.unavailable(
-                "YouTube Music returned HTTP \(http.statusCode)."
-            )
-        }
-        guard let raw = try? JSONSerialization.jsonObject(with: data),
-              let object = raw as? [String: Any]
-        else { throw CatalogError.badResponse }
-        return object
-    }
-
-    private func parseSearch(_ response: [String: Any]) -> CatalogSearchResults {
-        var result = CatalogSearchResults()
-        var seenTracks = Set<String>()
-        var seenCollections = Set<String>()
-
-        func appendTrack(_ track: CatalogTrack?) {
-            guard let track, seenTracks.insert(track.id).inserted else { return }
-            result.tracks.append(track)
-        }
-        func appendCollection(_ collection: CatalogCollection?) {
-            guard let collection,
-                  seenCollections.insert(collection.id).inserted
-            else { return }
-            result.collections.append(collection)
-        }
-
-        // The tabbed response is one tab; read its section list without
-        // depending on a rigid tab index.
-        let searchRenderer = record(record(response["contents"])?["tabbedSearchResultsRenderer"])
-        let tabs = array(searchRenderer?["tabs"])
-        let firstTab = tabs.compactMap(record).first
-        let tabRenderer = record(firstTab?["tabRenderer"])
-        let sectionList = record(tabRenderer?["content"])?["sectionListRenderer"]
-        let sectionItems = array(record(sectionList)?["contents"])
-
-        for section in sectionItems.compactMap(record) {
-            if let card = record(section["musicCardShelfRenderer"]) {
-                if let item = parseCard(card) {
-                    appendCollection(item.collection)
-                    appendTrack(item.track)
-                }
-                let cardArtist = cardFallbackArtist(card)
-                for child in array(card["contents"]) {
-                    if let item = parseRow(child, fallbackArtist: cardArtist, requiresOfficial: true) {
-                        appendCollection(item.collection)
-                        appendTrack(item.track)
-                    }
-                }
-                continue
-            }
-
-            if let shelf = record(section["musicShelfRenderer"]) {
-                for child in array(shelf["contents"]) {
-                    if let item = parseRow(child, requiresOfficial: true) {
-                        appendCollection(item.collection)
-                        appendTrack(item.track)
-                    }
-                }
-            }
-
-            if let itemSection = record(section["itemSectionRenderer"]) {
-                for child in array(itemSection["contents"]) {
-                    if let item = parseRow(child, requiresOfficial: true) {
-                        appendCollection(item.collection)
-                        appendTrack(item.track)
-                    }
-                }
+        var params: String {
+            switch self {
+            case .track: return "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+            case .video: return "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D"
+            case .artist: return "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D"
+            case .album: return "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D"
+            case .playlist: return "EgWKAQIoAWoKEAkQBRAKEAMQBA%3D%3D"
             }
         }
-
-        // Search can also return a single item section with rows at the top
-        // level on older responses.
-        if result.isEmpty {
-            walk(response) { record in
-                guard record["musicResponsiveListItemRenderer"] != nil else { return }
-                if let item = parseRow(record, requiresOfficial: true) {
-                    appendCollection(item.collection)
-                    appendTrack(item.track)
-                }
-            }
-        }
-
-        return result
     }
 
-    private func parseCollectionTracks(
-        _ response: [String: Any],
-        fallbackArtist: String? = nil
-    ) -> [CatalogTrack] {
-        var tracks: [CatalogTrack] = []
-        var seen = Set<String>()
-        walk(response) { record in
-            guard record["musicResponsiveListItemRenderer"] != nil else { return }
-            guard let item = parseRow(record, fallbackArtist: fallbackArtist),
-                  let track = item.track
-            else { return }
-            guard seen.insert(track.id).inserted else { return }
-            tracks.append(track)
-        }
-        return tracks
-    }
-
-    private func cardFallbackArtist(_ card: [String: Any]) -> String? {
-        let titleRun = runs(card["title"]).first
-        if let browse = browseEndpoint(titleRun) ?? browseEndpoint(card),
-           pageType(browse) == "MUSIC_PAGE_TYPE_ARTIST" {
-            return text(card["title"])
-        }
-        return artistSegment(metadataSegments([text(card["subtitle"]) ?? ""]))
+    private struct SearchEntry {
+        let track: CatalogTrack?
+        let collection: CatalogCollection?
     }
 
     private struct ParsedItem {
@@ -210,210 +60,1070 @@ actor YouTubeCatalog {
         var collection: CatalogCollection?
     }
 
-    private func parseCard(_ card: [String: Any]) -> ParsedItem? {
-        let title = text(card["title"])
-        guard let title, !title.isEmpty else { return nil }
-        let titleRun = runs(card["title"]).first
-        let subtitle = text(card["subtitle"]) ?? ""
-        let thumbnail = artwork(card["thumbnail"])
+    private let session: URLSession
 
-        if let browse = browseEndpoint(titleRun) ?? browseEndpoint(card),
-           let browseID = browse["browseId"] as? String {
-            switch pageType(browse) {
-            case "MUSIC_PAGE_TYPE_ARTIST":
-                return ParsedItem(collection: CatalogCollection(
-                    id: "yt_artist:\(browseID)",
-                    browseID: browseID,
-                    kind: .artist,
-                    source: .youtube,
-                    title: title,
-                    subtitle: subtitle,
-                    artworkURL: thumbnail,
-                    trackCount: nil
-                ))
-            case "MUSIC_PAGE_TYPE_ALBUM":
-                return ParsedItem(collection: CatalogCollection(
-                    id: "yt_album:\(browseID)",
-                    browseID: browseID,
-                    kind: .album,
-                    source: .youtube,
-                    title: title,
-                    subtitle: collectionSubtitle([subtitle], fallback: "Album"),
-                    artworkURL: thumbnail,
-                    trackCount: nil
-                ))
-            case "MUSIC_PAGE_TYPE_PLAYLIST":
-                return ParsedItem(collection: CatalogCollection(
-                    id: "yt_playlist:\(browseID)",
-                    browseID: browseID,
-                    kind: .playlist,
-                    source: .youtube,
-                    title: title,
-                    subtitle: collectionSubtitle([subtitle], fallback: "Playlist"),
-                    artworkURL: thumbnail,
-                    trackCount: trackCount(in: subtitle)
-                ))
-            default:
-                break
+    init() {
+        let configuration = URLSessionConfiguration.default
+        configuration.allowsCellularAccess = false
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 40
+        configuration.httpAdditionalHeaders = [
+            "User-Agent": YouTubeCatalog.webRemix.userAgent,
+            "Accept-Language": "en-US,en;q=0.9"
+        ]
+        session = URLSession(configuration: configuration)
+    }
+
+    // MARK: - Search
+
+    func search(_ rawQuery: String) async throws -> CatalogSearchResults {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 1 else { return CatalogSearchResults() }
+
+        async let mixedTask = rawSearch(query, filter: nil)
+        async let trackTask = rawSearch(query, filter: .track)
+        async let videoTask = rawSearch(query, filter: .video)
+
+        var mixed: [SearchEntry] = []
+        var tracks: [SearchEntry] = []
+        var videos: [SearchEntry] = []
+        var firstError: Error?
+
+        do { mixed = try await mixedTask } catch { firstError = error }
+        do { tracks = try await trackTask } catch {
+            if firstError == nil { firstError = error }
+        }
+        do { videos = try await videoTask } catch {
+            if firstError == nil { firstError = error }
+        }
+
+        if mixed.isEmpty, tracks.isEmpty, videos.isEmpty, let firstError {
+            throw firstError
+        }
+        return mergeSearch(
+            query: query,
+            mixed: mixed,
+            tracks: tracks,
+            videos: videos
+        )
+    }
+
+    /// A typed search (artist / album / playlist) keeps the typed rows first
+    /// and adds the matching top result, exactly like Liner's `searchTyped`.
+    func search(_ rawQuery: String, type: CatalogKind) async throws -> CatalogSearchResults {
+        guard type != .track else { return try await search(rawQuery) }
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return CatalogSearchResults() }
+
+        let filter: SearchFilter
+        switch type {
+        case .artist: filter = .artist
+        case .album: filter = .album
+        case .playlist: filter = .playlist
+        case .track: filter = .track
+        }
+        async let mixedTask = rawSearch(query, filter: nil)
+        async let typedTask = rawSearch(query, filter: filter)
+        var mixed: [SearchEntry] = []
+        var typed: [SearchEntry] = []
+        do { mixed = try await mixedTask } catch {}
+        do { typed = try await typedTask } catch {}
+        if mixed.isEmpty, typed.isEmpty, type != .track {
+            return try await search(query)
+        }
+
+        var result = CatalogSearchResults()
+        var seen = Set<String>()
+        func add(_ entry: SearchEntry) {
+            let key: String
+            if let track = entry.track { key = "track:\(track.id)" }
+            else if let collection = entry.collection { key = "collection:\(collection.id)" }
+            else { return }
+            guard seen.insert(key).inserted else { return }
+            if let track = entry.track { result.tracks.append(track) }
+            if let collection = entry.collection { result.collections.append(collection) }
+        }
+        if let top = mixed.first, let collection = top.collection, collection.kind == type {
+            add(top)
+        }
+        typed.forEach(add)
+        return result
+    }
+
+    private func mergeSearch(
+        query: String,
+        mixed: [SearchEntry],
+        tracks: [SearchEntry],
+        videos: [SearchEntry]
+    ) -> CatalogSearchResults {
+        var entries: [SearchEntry] = []
+        var seen = Set<String>()
+
+        func add(_ entry: SearchEntry) {
+            let key: String
+            if let track = entry.track { key = "track:\(track.id)" }
+            else if let collection = entry.collection { key = "collection:\(collection.id)" }
+            else { return }
+            guard seen.insert(key).inserted else { return }
+            entries.append(entry)
+        }
+
+        func qualified(_ entry: SearchEntry) -> Bool {
+            guard let track = entry.track else { return false }
+            return SearchText.matchesQueryWell(
+                query: query,
+                title: track.title,
+                artists: TrackMatching.artistNames(track.artist)
+            ) && !SearchText.isJunkVideo(title: track.title, query: query)
+        }
+
+        let topResult = mixed.first
+        if let topResult, topResult.track == nil { add(topResult) }
+        tracks.filter(qualified).forEach(add)
+        mixed.forEach(add)
+        if let topResult, topResult.track != nil, qualified(topResult) { add(topResult) }
+        videos.filter(qualified).forEach(add)
+        tracks.forEach(add)
+
+        var foundTracks: [CatalogTrack] = []
+        var foundCollections: [CatalogCollection] = []
+        for entry in entries {
+            if let track = entry.track {
+                guard !track.unavailable else { continue }
+                foundTracks.append(track)
+            }
+            if let collection = entry.collection {
+                foundCollections.append(collection)
             }
         }
 
-        if let videoID = watchID(titleRun) ?? watchID(card) {
-            return ParsedItem(track: track(
-                id: videoID,
+        var result = CatalogSearchResults()
+        result.tracks = Array(CatalogSearchRanking
+            .dedupeRepeatedRecordings(foundTracks)
+            .prefix(30))
+        result.collections = Array(foundCollections.prefix(16))
+        return result
+    }
+
+    private func rawSearch(_ query: String, filter: SearchFilter?) async throws -> [SearchEntry] {
+        var body: [String: Any] = ["query": query]
+        if let filter { body["params"] = filter.params }
+        let response = try await request("search", body: body)
+        return parseSearchEntries(response)
+    }
+
+    // MARK: - Search parsing
+
+    private func parseSearchEntries(_ response: [String: Any]) -> [SearchEntry] {
+        var entries: [SearchEntry] = []
+        var seen = Set<String>()
+
+        func add(_ item: ParsedItem) {
+            let key: String
+            if let track = item.track { key = "track:\(track.id)" }
+            else if let collection = item.collection { key = "collection:\(collection.id)" }
+            else { return }
+            guard seen.insert(key).inserted else { return }
+            entries.append(SearchEntry(track: item.track, collection: item.collection))
+        }
+
+        let tabs = array(record(record(response["contents"])?["tabbedSearchResultsRenderer"])?["tabs"])
+        let firstTab = tabs.compactMap(record).first
+        let tabContent = record(record(firstTab?["tabRenderer"])?["content"])
+        let sections = array(record(tabContent?["sectionListRenderer"])?["contents"]).compactMap(record)
+
+        for section in sections {
+            if let card = record(section["musicCardShelfRenderer"]) {
+                if let cardItem = mapCard(card) { add(cardItem) }
+                let fallback = cardFallbackArtists(card)
+                for child in array(card["contents"]) {
+                    if let item = mapSearchItem(child, fallbackArtists: fallback) { add(item) }
+                }
+                continue
+            }
+            if let shelf = record(section["musicShelfRenderer"]) {
+                for child in array(shelf["contents"]) {
+                    if let item = mapSearchItem(child, fallbackArtists: []) { add(item) }
+                }
+            }
+            if let itemSection = record(section["itemSectionRenderer"]) {
+                for child in array(itemSection["contents"]) {
+                    if let item = mapSearchItem(child, fallbackArtists: []) { add(item) }
+                }
+            }
+        }
+
+        if entries.isEmpty {
+            walk(response) { record in
+                if record["musicCardShelfRenderer"] != nil {
+                    if let item = mapSearchItem(record, fallbackArtists: []) { add(item) }
+                } else if record["musicResponsiveListItemRenderer"] != nil {
+                    if let item = mapSearchItem(record, fallbackArtists: []) { add(item) }
+                }
+                return false
+            }
+        }
+        return entries
+    }
+
+    private func cardFallbackArtists(_ card: [String: Any]) -> [String] {
+        let titleRun = runs(card["title"]).first
+        if let browse = browseEndpoint(titleRun) ?? browseEndpoint(card),
+           pageType(browse) == "MUSIC_PAGE_TYPE_ARTIST",
+           let name = text(card["title"]) {
+            return [name]
+        }
+        return runsToArtists(runs(card["subtitle"])).map { $0.name }
+    }
+
+    private func mapSearchItem(_ raw: Any, fallbackArtists: [String]) -> ParsedItem? {
+        if let outer = record(raw), let card = record(outer["musicCardShelfRenderer"]) {
+            return mapCard(card)
+        }
+        if let track = mapTrack(raw, fallbackArtists: fallbackArtists) {
+            return ParsedItem(track: track)
+        }
+        if let collection = mapRowCollection(raw) {
+            return ParsedItem(collection: collection)
+        }
+        if let outer = record(raw),
+           text(outer["title"]) != nil,
+           outer["onTap"] != nil || outer["buttons"] != nil {
+            return mapCard(outer)
+        }
+        return nil
+    }
+
+    private func mapCard(_ card: [String: Any]) -> ParsedItem? {
+        guard let title = text(card["title"]), !title.isEmpty else { return nil }
+        let titleRun = runs(card["title"]).first
+        let browse = endpointFrom(card, titleRun: titleRun, kind: "browseEndpoint", idKey: "browseId")
+        let watch = endpointFrom(card, titleRun: titleRun, kind: "watchEndpoint", idKey: "videoId")
+        let subtitleRuns = runs(card["subtitle"])
+        let cover = coverURL(card["thumbnail"])
+        let type = pageType(browse)
+
+        if type == "MUSIC_PAGE_TYPE_ARTIST", let browseID = browse?["browseId"] as? String {
+            return ParsedItem(collection: CatalogCollection(
+                id: "yt_artist:\(browseID)",
+                browseID: browseID,
+                kind: .artist,
+                source: .youtube,
                 title: title,
-                metadata: [subtitle],
-                artworkURL: thumbnail ?? videoArtwork(videoID)
+                subtitle: "Artist",
+                artworkURL: cover,
+                trackCount: nil
+            ))
+        }
+        if type == "MUSIC_PAGE_TYPE_ALBUM", let browseID = browse?["browseId"] as? String {
+            let artists = runsToArtists(subtitleRuns, acceptUserChannel: false).map { $0.name }
+            return ParsedItem(collection: CatalogCollection(
+                id: "yt_album:\(browseID)",
+                browseID: browseID,
+                kind: .album,
+                source: .youtube,
+                title: title,
+                subtitle: artists.isEmpty ? "Album" : artists.joined(separator: ", "),
+                artworkURL: cover,
+                trackCount: nil,
+                year: yearFromRuns(subtitleRuns)
+            ))
+        }
+        if type == "MUSIC_PAGE_TYPE_PLAYLIST", let browseID = browse?["browseId"] as? String {
+            let author = subtitleRuns.compactMap { $0["text"] as? String }
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty && $0 != "•" }
+            return ParsedItem(collection: CatalogCollection(
+                id: "yt_playlist:\(browseID)",
+                browseID: browseID,
+                kind: .playlist,
+                source: .youtube,
+                title: title,
+                subtitle: author ?? "Playlist",
+                artworkURL: cover,
+                trackCount: nil
+            ))
+        }
+        if let videoID = watch?["videoId"] as? String {
+            let linked = runsToArtists(subtitleRuns)
+            let artists = linked.isEmpty
+                ? plainSubtitleArtists(subtitleRuns)
+                : linked
+            let album = albumFromRuns(subtitleRuns)
+            return ParsedItem(track: CatalogTrack(
+                id: "yt:\(videoID)",
+                source: .youtube,
+                providerTrackID: "yt:\(videoID)",
+                title: title,
+                artist: artists.isEmpty ? "Unknown artist" : artists.map(\.name).joined(separator: ", "),
+                album: album ?? "",
+                duration: durationFromRuns(subtitleRuns),
+                artworkURL: cover,
+                pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!,
+                year: yearFromRuns(subtitleRuns),
+                plays: playsFromRuns(subtitleRuns),
+                explicit: hasExplicitBadge(card)
             ))
         }
         return nil
     }
 
-    private func parseRow(
-        _ raw: Any,
-        fallbackArtist: String? = nil,
-        requiresOfficial: Bool = false
-    ) -> ParsedItem? {
+    private func mapTrack(_ raw: Any, fallbackArtists: [String]) -> CatalogTrack? {
         let outer = record(raw) ?? [:]
         let renderer = record(outer["musicResponsiveListItemRenderer"]) ?? outer
         let columns = array(renderer["flexColumns"]).compactMap(record)
         guard let titleColumn = columns.first else { return nil }
-        let title = text(
-            record(titleColumn["musicResponsiveListItemFlexColumnRenderer"])?["text"]
+        let titleText = record(titleColumn["musicResponsiveListItemFlexColumnRenderer"])?["text"]
+        guard let title = text(titleText), !title.isEmpty else { return nil }
+        let titleRun = runs(titleText).first
+        guard let videoID = watchID(renderer) ?? watchID(titleRun) else { return nil }
+
+        if isUnplayableRow(renderer) { return nil }
+
+        let metadataRuns = columns.dropFirst().flatMap { column -> [[String: Any]] in
+            runs(record(column["musicResponsiveListItemFlexColumnRenderer"])?["text"])
+        }
+        let fixed = array(renderer["fixedColumns"]).compactMap(record).flatMap { column in
+            runs(record(column["musicResponsiveListItemFixedColumnRenderer"])?["text"])
+        }
+        let linked = runsToArtists(metadataRuns).map { $0.name }
+        let artists = linked.isEmpty
+            ? (fallbackArtists.isEmpty ? plainArtistNames(metadataRuns) : fallbackArtists)
+            : linked
+        let album = albumFromRuns(metadataRuns) ?? albumHeuristic(metadataRuns)
+
+        return CatalogTrack(
+            id: "yt:\(videoID)",
+            source: .youtube,
+            providerTrackID: "yt:\(videoID)",
+            title: title,
+            artist: artists.isEmpty ? "Unknown artist" : artists.joined(separator: ", "),
+            album: album,
+            duration: durationFromRuns(metadataRuns) > 0
+                ? durationFromRuns(metadataRuns)
+                : durationFromRuns(fixed),
+            artworkURL: coverURL(renderer["thumbnail"])
+                ?? URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"),
+            pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!,
+            year: yearFromRuns(metadataRuns),
+            plays: playsFromRuns(metadataRuns),
+            explicit: hasExplicitBadge(renderer),
+            audioVariant: (renderer["musicVideoType"] as? String) == "MUSIC_VIDEO_TYPE_OMV"
+                ? "music-video"
+                : nil
         )
-        guard let title, !title.isEmpty else { return nil }
+    }
+
+    private func mapRowCollection(_ raw: Any) -> CatalogCollection? {
+        let outer = record(raw) ?? [:]
+        let renderer = record(outer["musicResponsiveListItemRenderer"]) ?? outer
+        let columns = array(renderer["flexColumns"]).compactMap(record)
+        guard let titleColumn = columns.first else { return nil }
+        let titleText = record(titleColumn["musicResponsiveListItemFlexColumnRenderer"])?["text"]
+        guard let title = text(titleText), !title.isEmpty else { return nil }
+        let titleRun = runs(titleText).first
+        guard let browse = browseEndpoint(renderer) ?? browseEndpoint(titleRun),
+              let browseID = browse["browseId"] as? String,
+              let type = pageType(browse)
+        else { return nil }
 
         let metadata = columns.dropFirst().compactMap { column in
             text(record(column["musicResponsiveListItemFlexColumnRenderer"])?["text"])
         }
-        let metadataText = metadata.joined(separator: " • ")
-        let thumbnail = artwork(renderer["thumbnail"])
-        let titleRun = runs(
-            record(titleColumn["musicResponsiveListItemFlexColumnRenderer"])?["text"]
-        ).first
-
-        if let browse = browseEndpoint(renderer) ?? browseEndpoint(titleRun),
-           let browseID = browse["browseId"] as? String {
-            let page = pageType(browse)
-            let kind: CatalogKind?
-            let prefix: String?
-            switch page {
-            case "MUSIC_PAGE_TYPE_ARTIST":
-                kind = .artist; prefix = "yt_artist"
-            case "MUSIC_PAGE_TYPE_ALBUM":
-                kind = .album; prefix = "yt_album"
-            case "MUSIC_PAGE_TYPE_PLAYLIST":
-                kind = .playlist; prefix = "yt_playlist"
-            default:
-                kind = nil; prefix = nil
-            }
-            if let kind, let prefix {
-                return ParsedItem(collection: CatalogCollection(
-                    id: "\(prefix):\(browseID)",
-                    browseID: browseID,
-                    kind: kind,
-                    source: .youtube,
-                    title: title,
-                    subtitle: collectionSubtitle(metadata, fallback: title),
-                    artworkURL: thumbnail,
-                    trackCount: trackCount(in: metadataText)
-                ))
-            }
+        let metadataRuns = columns.dropFirst().flatMap { column -> [[String: Any]] in
+            runs(record(column["musicResponsiveListItemFlexColumnRenderer"])?["text"])
         }
-
-        // User-generated uploads are covers, re-uploads and lyric videos;
-        // only the label's own track rows are offered.
-        if let videoType = renderer["musicVideoType"] as? String,
-           videoType == "MUSIC_VIDEO_TYPE_UGC" {
+        let kind: CatalogKind
+        let prefix: String
+        switch type {
+        case "MUSIC_PAGE_TYPE_ARTIST":
+            kind = .artist
+            prefix = "yt_artist"
+        case "MUSIC_PAGE_TYPE_ALBUM":
+            kind = .album
+            prefix = "yt_album"
+        case "MUSIC_PAGE_TYPE_PLAYLIST":
+            kind = .playlist
+            prefix = "yt_playlist"
+        default:
             return nil
         }
 
-        // A verified song row carries the album it belongs to, while an
-        // unofficial upload only names the artist.
-        if requiresOfficial, !hasAlbumLink(columns) {
-            return nil
-        }
-
-        guard let videoID = watchID(renderer) else { return nil }
-        return ParsedItem(track: track(
-            id: videoID,
-            title: title,
-            metadata: metadata,
-            fallbackArtist: fallbackArtist,
-            artworkURL: thumbnail ?? videoArtwork(videoID)
-        ))
-    }
-
-    private func hasAlbumLink(_ columns: [[String: Any]]) -> Bool {
-        columns.dropFirst().contains { column in
-            let text = record(column["musicResponsiveListItemFlexColumnRenderer"])?["text"]
-            guard let browse = browseEndpoint(text) else { return false }
-            return pageType(browse) == "MUSIC_PAGE_TYPE_ALBUM"
-        }
-    }
-
-    private func track(
-        id: String,
-        title: String,
-        metadata: [String],
-        fallbackArtist: String? = nil,
-        artworkURL: URL?
-    ) -> CatalogTrack {
+        let artistNames = runsToArtists(metadataRuns).map { $0.name }
         let segments = metadataSegments(metadata)
-        let detectedArtist = artistSegment(segments)
-        let artist = detectedArtist.isEmpty ? (fallbackArtist ?? "") : detectedArtist
-        let duration = segments.compactMap(duration(from:)).first ?? 0
-        let album = albumSegment(segments)
-        return CatalogTrack(
-            id: "yt:\(id)",
+        var subtitle = artistNames.joined(separator: ", ")
+        if subtitle.isEmpty {
+            subtitle = kind == .album || kind == .playlist
+                ? segments.first ?? kind.rawValue
+                : segments.first ?? "Artist"
+        }
+        let countText = metadata.joined(separator: " • ")
+        return CatalogCollection(
+            id: "\(prefix):\(browseID)",
+            browseID: browseID,
+            kind: kind,
             source: .youtube,
-            providerTrackID: "yt:\(id)",
             title: title,
-            artist: artist.isEmpty ? "Unknown artist" : artist,
-            album: album.isEmpty ? "YouTube Music" : album,
-            duration: duration,
-            artworkURL: artworkURL,
-            pageURL: URL(string: "https://www.youtube.com/watch?v=\(id)")!
+            subtitle: subtitle,
+            artworkURL: coverURL(renderer["thumbnail"]),
+            trackCount: trackCount(in: countText),
+            year: kind == .album ? yearFromRuns(metadataRuns) : nil
         )
     }
 
-    private func collectionSubtitle(
-        _ metadata: [String],
-        fallback: String
-    ) -> String {
-        let segments = metadataSegments(metadata)
-            .filter { !$0.isEmpty && $0 != "•" }
-        guard !segments.isEmpty else { return fallback }
-        let artist = artistSegment(segments)
-        if !artist.isEmpty {
-            return artist
+    // MARK: - Details
+
+    func details(for collection: CatalogCollection) async throws -> CatalogCollectionDetails {
+        guard collection.source == .youtube else {
+            throw CatalogError.unsupportedSource
         }
-        return segments.prefix(2).joined(separator: " · ")
+        if collection.kind == .artist {
+            let artist = try await artist(for: collection)
+            return CatalogCollectionDetails(
+                collection: artist.collection,
+                tracks: artist.tracks,
+                artist: artist.collection.title,
+                description: artist.bio,
+                trackCount: artist.tracks.count
+            )
+        }
+
+        let browseID = try await resolveBrowseID(collection.browseID)
+        let response = try await request("browse", body: ["browseId": browseID])
+        let header = findFirst(response, "musicResponsiveHeaderRenderer")
+        let headerTitle = text(record(header?["title"]))
+        let headerArtists = runsToArtists(runs(record(header?["straplineTextOne"])))
+            .map { $0.name }
+        let headerArtist = headerArtists.joined(separator: ", ")
+        let year = yearFromRuns(runs(record(header?["subtitle"])))
+        let cover = coverURL(record(header?["thumbnail"])) ?? collection.artworkURL
+        let count = trackCount(in: text(record(header?["secondSubtitle"])) ?? "")
+        let description = text(record(header?["description"]))
+        let author = headerArtists.first
+        let album = collection.kind == .album ? (headerTitle ?? collection.title) : nil
+
+        var tracks = parseCollectionTracks(
+            response,
+            fallbackArtist: collection.isArtist ? collection.title : headerArtist,
+            fallbackAlbum: album,
+            artwork: cover
+        )
+
+        var token = continuationToken(response)
+        var pages = 0
+        while let current = token, pages < 3 {
+            guard let page = try? await request("browse", body: ["continuation": current]) else {
+                break
+            }
+            tracks.append(contentsOf: parseCollectionTracks(
+                page,
+                fallbackArtist: collection.isArtist ? collection.title : headerArtist,
+                fallbackAlbum: album,
+                artwork: cover
+            ))
+            token = continuationToken(page)
+            pages += 1
+        }
+
+        var seen = Set<String>()
+        tracks = tracks.filter { seen.insert($0.id).inserted }
+        for index in tracks.indices {
+            tracks[index] = tracks[index].withTrackNumber(index + 1)
+        }
+        guard !tracks.isEmpty || collection.isArtist else {
+            throw CatalogError.notFound
+        }
+
+        let enriched = CatalogCollection(
+            id: collection.id,
+            browseID: collection.browseID,
+            kind: collection.kind,
+            source: collection.source,
+            title: headerTitle ?? collection.title,
+            subtitle: headerArtist.isEmpty ? collection.subtitle : headerArtist,
+            artworkURL: cover,
+            trackCount: count ?? tracks.count,
+            year: year ?? collection.year
+        )
+        return CatalogCollectionDetails(
+            collection: enriched,
+            tracks: tracks,
+            year: year,
+            coverURL: cover,
+            artist: headerArtist.isEmpty ? nil : headerArtist,
+            author: author,
+            description: description,
+            trackCount: count ?? tracks.count
+        )
     }
 
-    private func artistSegment(_ segments: [String]) -> String {
-        for segment in segments.dropFirst() {
-            let value = segment.trimmingCharacters(in: .whitespaces)
-            if value.isEmpty { continue }
-            let lower = value.lowercased()
-            if ["song", "video", "album", "single", "ep", "playlist", "artist"]
+    private func parseCollectionTracks(
+        _ response: [String: Any],
+        fallbackArtist: String? = nil,
+        fallbackAlbum: String? = nil,
+        artwork: URL? = nil
+    ) -> [CatalogTrack] {
+        var tracks: [CatalogTrack] = []
+        var seen = Set<String>()
+        walk(response) { record in
+            guard record["musicResponsiveListItemRenderer"] != nil else { return false }
+            guard let track = mapTrack(
+                record,
+                fallbackArtists: fallbackArtist.map { [$0] } ?? []
+            ) else { return false }
+            guard seen.insert(track.id).inserted else { return false }
+            var value = track
+            if value.album.isEmpty, let fallbackAlbum {
+                value = value.withAlbum(fallbackAlbum)
+            }
+            if value.artworkURL == nil {
+                value = value.withArtwork(artwork)
+            }
+            tracks.append(value)
+            return false
+        }
+        return tracks
+    }
+
+    private func resolveBrowseID(_ browseID: String) async throws -> String {
+        guard browseID.hasPrefix("OLAK5uy_") else { return browseID }
+        let body = try await request("browse", body: ["browseId": "VL\(browseID)"])
+        let raw = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+        guard let range = raw.range(of: #"MPREb_[\w-]+"#, options: .regularExpression) else {
+            throw CatalogError.notFound
+        }
+        return String(raw[range])
+    }
+
+    // MARK: - Artists
+
+    func artist(for collection: CatalogCollection) async throws -> CatalogArtistDetails {
+        guard collection.source == .youtube else { throw CatalogError.unsupportedSource }
+        let artistID = collection.browseID
+        let response = try await request("browse", body: ["browseId": artistID])
+        let header = artistHeader(response)
+        guard let name = text(record(header?["title"])) else {
+            throw CatalogError.notFound
+        }
+        let monthlyListeners = monthlyListenersText(header)
+        let followers = SearchText.parseMonthlyListenersCount(
+            text(record(record(header?["subscriptionButton"])?["subscribeButtonRenderer"])?["subscriberCountText"])
+        )
+        let bio = text(record(header?["description"]))
+        let cover = coverURL(record(header?["thumbnail"]))
+            ?? collection.artworkURL
+
+        var tracks: [CatalogTrack] = []
+        if let topSongs = artistTopSongsBrowse(response) {
+            var body: [String: Any] = ["browseId": topSongs.browseId]
+            if let params = topSongs.params { body["params"] = params }
+            if let answer = try? await request("browse", body: body) {
+                tracks = parseCollectionTracks(answer, fallbackArtist: name)
+            }
+        }
+        if tracks.isEmpty {
+            tracks = parseCollectionTracks(response, fallbackArtist: name)
+        }
+        if tracks.isEmpty, let channelID = channelID(in: response, fallback: artistID) {
+            tracks = (try? await channelUploads(channelID: channelID, artistName: name)) ?? []
+        }
+
+        var albums: [CatalogCollection] = []
+        var singles: [CatalogCollection] = []
+        for carousel in releaseCarousels(response) {
+            let releases = array(carousel.carousel["contents"]).compactMap(record)
+                .compactMap { mapReleaseItem($0, isSingle: carousel.kind == "singles") }
+            if carousel.kind == "albums" { albums.append(contentsOf: releases) }
+            else { singles.append(contentsOf: releases) }
+        }
+        for browse in discographyBrowses(response) {
+            var body: [String: Any] = ["browseId": browse.browseId]
+            if let params = browse.params { body["params"] = params }
+            guard let answer = try? await request("browse", body: body) else { continue }
+            let releases = discographyItems(answer).compactMap {
+                mapReleaseItem($0, isSingle: browse.kind == "singles")
+            }
+            if browse.kind == "albums" { albums.append(contentsOf: releases) }
+            else { singles.append(contentsOf: releases) }
+        }
+        var seenAlbums = Set<String>()
+        albums = albums.filter { seenAlbums.insert($0.id).inserted }
+        var seenSingles = Set<String>()
+        singles = singles.filter { seenSingles.insert($0.id).inserted }
+
+        let page = CatalogCollection(
+            id: collection.id,
+            browseID: artistID,
+            kind: .artist,
+            source: .youtube,
+            title: name,
+            subtitle: monthlyListeners ?? collection.subtitle,
+            artworkURL: cover,
+            trackCount: tracks.count
+        )
+        return CatalogArtistDetails(
+            collection: page,
+            tracks: tracks,
+            albums: albums,
+            singles: singles,
+            bio: bio,
+            monthlyListeners: monthlyListeners
+        )
+    }
+
+    private func artistHeader(_ body: [String: Any]) -> [String: Any]? {
+        findFirst(body, "musicImmersiveHeaderRenderer")
+            ?? findFirst(body, "musicVisualHeaderRenderer")
+            ?? findFirst(body, "musicHeaderRenderer")
+            ?? findFirst(body, "musicResponsiveHeaderRenderer")
+    }
+
+    private func monthlyListenersText(_ header: [String: Any]?) -> String? {
+        guard let header else { return nil }
+        if let direct = text(record(header["monthlyListenerCount"])) { return direct }
+        let label = text(record(record(record(header["monthlyListenerCount"])?["accessibility"])?["accessibilityData"]))
+        if let label, !label.isEmpty { return label }
+        let pattern = #"[\d.,]+[KMBkmb]?\s*(?:monthly (?:audience|listeners)|слушателей за месяц|слухачів за місяць)"#
+        for key in ["subtitle", "secondSubtitle"] {
+            if let value = text(record(header[key])),
+               let range = value.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+                return String(value[range])
+            }
+        }
+        return nil
+    }
+
+    private func artistTopSongsBrowse(_ body: [String: Any]) -> (browseId: String, params: String?)? {
+        var found: (browseId: String, params: String?)?
+        walk(body) { node in
+            guard found == nil else { return true }
+            guard let shelf = node["musicShelfRenderer"] as? [String: Any] else { return false }
+            let titleRun = runs(shelf["title"]).first
+            let endpoint = browseEndpoint(titleRun)
+                ?? record(record(shelf["bottomEndpoint"])?["browseEndpoint"])
+            guard let browseID = endpoint?["browseId"] as? String else { return false }
+            found = (browseID, endpoint?["params"] as? String)
+            return true
+        }
+        return found
+    }
+
+    private struct ReleaseCarousel {
+        let kind: String
+        let carousel: [String: Any]
+    }
+
+    private func releaseCarousels(_ body: [String: Any]) -> [ReleaseCarousel] {
+        var found: [ReleaseCarousel] = []
+        walk(body) { node in
+            guard let carousel = node["musicCarouselShelfRenderer"] as? [String: Any] else {
+                return false
+            }
+            let header = record(record(carousel["header"])?["musicCarouselShelfBasicHeaderRenderer"])
+            let title = text(record(header?["title"]))?.lowercased()
+            if title == "albums" {
+                found.append(ReleaseCarousel(kind: "albums", carousel: carousel))
+            } else if title == "singles & eps" {
+                found.append(ReleaseCarousel(kind: "singles", carousel: carousel))
+            }
+            return true
+        }
+        return found
+    }
+
+    private struct DiscographyBrowse {
+        let kind: String
+        let browseId: String
+        let params: String?
+    }
+
+    private func discographyBrowses(_ body: [String: Any]) -> [DiscographyBrowse] {
+        var found: [DiscographyBrowse] = []
+        for entry in releaseCarousels(body) {
+            let header = record(record(entry.carousel["header"])?["musicCarouselShelfBasicHeaderRenderer"])
+            let titleEndpoint = browseEndpoint(runs(record(header?["title"])).first)
+            let more = record(record(record(header?["moreContentButton"])?["buttonRenderer"])?["navigationEndpoint"])
+            let endpoint = titleEndpoint ?? record(more?["browseEndpoint"])
+            guard pageType(endpoint) == "MUSIC_PAGE_TYPE_ARTIST_DISCOGRAPHY",
+                  let browseID = endpoint?["browseId"] as? String
+            else { continue }
+            found.append(DiscographyBrowse(
+                kind: entry.kind,
+                browseId: browseID,
+                params: endpoint?["params"] as? String
+            ))
+        }
+        return found
+    }
+
+    private func discographyItems(_ body: [String: Any]) -> [Any] {
+        var items: [Any] = []
+        walk(body) { record in
+            guard let grid = record["gridRenderer"] as? [String: Any] else { return false }
+            items.append(contentsOf: array(grid["items"]))
+            return true
+        }
+        return items
+    }
+
+    private func mapReleaseItem(_ raw: Any, isSingle: Bool) -> CatalogCollection? {
+        let item = record(record(raw)?["musicTwoRowItemRenderer"]) ?? record(raw)
+        guard let item, let title = text(item["title"]) else { return nil }
+        let titleRun = runs(item["title"]).first
+        let endpoint = browseEndpoint(titleRun) ?? browseEndpoint(item)
+        guard pageType(endpoint) == "MUSIC_PAGE_TYPE_ALBUM",
+              let browseID = endpoint?["browseId"] as? String
+        else { return nil }
+        return CatalogCollection(
+            id: "yt_album:\(browseID)",
+            browseID: browseID,
+            kind: .album,
+            source: .youtube,
+            title: title,
+            subtitle: isSingle ? "Single" : "Album",
+            artworkURL: coverURL(item["thumbnailRenderer"]) ?? coverURL(item["thumbnail"]),
+            trackCount: nil,
+            year: yearFromRuns(runs(item["subtitle"]))
+        )
+    }
+
+    private func channelID(in body: [String: Any], fallback: String) -> String? {
+        if let linked = findFirst(body, "subscribeButtonRenderer")?["channelId"] as? String,
+           linked.range(of: #"^UC[\w-]{22}$"#, options: .regularExpression) != nil {
+            return linked
+        }
+        return fallback.range(of: #"^UC[\w-]{22}$"#, options: .regularExpression) != nil
+            ? fallback
+            : nil
+    }
+
+    private func channelUploads(channelID: String, artistName: String) async throws -> [CatalogTrack] {
+        let uploadsID = "VLUU" + String(channelID.dropFirst(2))
+        let body = try await request(
+            "browse",
+            body: ["browseId": uploadsID],
+            profile: YouTubeCatalog.web
+        )
+        var tracks: [CatalogTrack] = []
+        walk(body) { node in
+            guard let lockup = node["lockupViewModel"] as? [String: Any] else { return false }
+            guard (lockup["contentType"] as? String) == "LOCKUP_CONTENT_TYPE_VIDEO",
+                  let videoID = lockup["contentId"] as? String,
+                  let metadata = record(record(lockup["metadata"])?["lockupMetadataViewModel"]),
+                  let title = text(record(metadata["title"])?["content"])
+            else { return false }
+            tracks.append(CatalogTrack(
+                id: "yt:\(videoID)",
+                source: .youtube,
+                providerTrackID: "yt:\(videoID)",
+                title: title,
+                artist: artistName,
+                album: "",
+                duration: lockupDuration(lockup),
+                artworkURL: URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"),
+                pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!
+            ))
+            return false
+        }
+        return tracks
+    }
+
+    private func lockupDuration(_ lockup: [String: Any]) -> Double {
+        var found: Double = 0
+        walk(lockup["contentImage"] ?? [:]) { record in
+            guard let badge = record["thumbnailBadgeViewModel"] as? [String: Any],
+                  let text = badge["text"] as? String,
+                  let value = duration(from: text)
+            else { return false }
+            found = value
+            return true
+        }
+        return found
+    }
+
+    // MARK: - Tracks, queue and radio
+
+    func track(id: String) async throws -> CatalogTrack {
+        let videoID = id.hasPrefix("yt:") ? String(id.dropFirst(3)) : id
+        if let body = try? await request("next", body: ["videoId": videoID]),
+           let item = queueItems(body).first(where: {
+               record(record($0)?["playlistPanelVideoRenderer"])?["selected"] as? Bool == true
+           }) ?? queueItems(body).first(where: {
+               record(record($0)?["playlistPanelVideoRenderer"])?["videoId"] as? String == videoID
+           }),
+           let track = mapQueueTrack(item) {
+            return track
+        }
+        let results = try? await search(videoID)
+        if let match = results?.tracks.first(where: { $0.providerTrackID == "yt:\(videoID)" }) {
+            return match
+        }
+        throw CatalogError.notFound
+    }
+
+    func tracks(ids: [String]) async throws -> [CatalogTrack] {
+        let clean = Array(Set(ids.map {
+            $0.hasPrefix("yt:") ? String($0.dropFirst(3)) : $0
+        }))
+        guard !clean.isEmpty else { return [] }
+
+        var batches: [[String]] = []
+        var start = 0
+        while start < clean.count {
+            batches.append(Array(clean[start..<min(start + 50, clean.count)]))
+            start += 50
+        }
+
+        var tracks: [CatalogTrack] = []
+        for batch in batches {
+            guard let body = try? await request(
+                "music/get_queue",
+                body: ["videoIds": batch]
+            ) else { continue }
+            tracks.append(contentsOf: queueDataItems(body).compactMap(mapQueueTrack))
+        }
+        return tracks
+    }
+
+    func radio(id: String, limit: Int = 25) async throws -> [CatalogTrack] {
+        let videoID = id.hasPrefix("yt:") ? String(id.dropFirst(3)) : id
+        var items = queueItems(
+            try await request("next", body: [
+                "videoId": videoID,
+                "playlistId": "RDAMVM\(videoID)"
+            ])
+        )
+        if items.isEmpty {
+            items = queueItems(try await request("next", body: ["videoId": videoID]))
+        }
+        var tracks: [CatalogTrack] = []
+        for raw in items {
+            if let track = mapQueueTrack(raw) { tracks.append(track) }
+            if tracks.count >= limit { break }
+        }
+        return tracks
+    }
+
+    private func queueItems(_ response: [String: Any]) -> [Any] {
+        let contents = record(response["contents"])
+        let singleColumn = record(contents?["singleColumnMusicWatchNextResultsRenderer"])
+        let watchNext = record(record(record(singleColumn?["tabbedRenderer"])?["watchNextTabbedResultsRenderer"]))
+        for tab in array(watchNext?["tabs"]).compactMap(record) {
+            let queue = record(record(record(tab["tabRenderer"])?["content"])?["musicQueueRenderer"])
+            let panel = array(record(record(queue?["content"])?["playlistPanelRenderer"])?["contents"])
+            if !panel.isEmpty { return panel }
+        }
+        let direct = array(record(record(singleColumn?["playlistPanelRenderer"]))?["contents"])
+        if !direct.isEmpty { return direct }
+        let twoColumn = record(contents?["twoColumnWatchNextResults"])
+        return array(record(record(twoColumn?["playlist"])?["playlist"])?["contents"])
+    }
+
+    private func queueDataItems(_ response: [String: Any]) -> [Any] {
+        array(response["queueDatas"]).compactMap(record).compactMap { data in
+            let content = record(data["content"])
+            if let wrapped = record(record(content?["playlistPanelVideoWrapperRenderer"])?["primaryRenderer"]) {
+                return wrapped
+            }
+            return content
+        }
+    }
+
+    private func mapQueueTrack(_ raw: Any) -> CatalogTrack? {
+        let renderer = record(record(raw)?["playlistPanelVideoRenderer"]) ?? record(raw)
+        guard let renderer,
+              let videoID = renderer["videoId"] as? String,
+              let title = text(renderer["title"])
+        else { return nil }
+
+        let byline = record(renderer["longBylineText"])
+            ?? record(renderer["shortBylineText"])
+            ?? record(renderer["bylineText"])
+        let bylineRuns = runs(byline)
+        var artists = runsToArtists(bylineRuns).map { $0.name }
+        if artists.isEmpty {
+            if let plain = text(byline) {
+                artists = [plain.components(separatedBy: "•").first?
+                    .trimmingCharacters(in: .whitespaces) ?? plain]
+            } else {
+                artists = ["Unknown artist"]
+            }
+        }
+        let durationText = text(renderer["lengthText"]) ?? text(renderer["duration"]) ?? ""
+        return CatalogTrack(
+            id: "yt:\(videoID)",
+            source: .youtube,
+            providerTrackID: "yt:\(videoID)",
+            title: title,
+            artist: artists.joined(separator: ", "),
+            album: albumFromRuns(bylineRuns) ?? "",
+            duration: duration(from: durationText) ?? 0,
+            artworkURL: coverURL(renderer["thumbnail"]),
+            pageURL: URL(string: "https://www.youtube.com/watch?v=\(videoID)")!,
+            year: yearFromRuns(bylineRuns),
+            plays: playsFromRuns(bylineRuns),
+            explicit: hasExplicitBadge(renderer)
+        )
+    }
+
+    // MARK: - InnerTube transport
+
+    private func request(
+        _ endpoint: String,
+        body: [String: Any],
+        profile: ClientProfile = YouTubeCatalog.webRemix
+    ) async throws -> [String: Any] {
+        guard let url = URL(string: "\(profile.origin)/youtubei/v1/\(endpoint)?prettyPrint=false") else {
+            throw CatalogError.badResponse
+        }
+
+        func send() async throws -> (Data, HTTPURLResponse) {
+            let visitorData = await InnerTubeSession.shared.visitorData()
+            var client: [String: Any] = [
+                "clientName": profile.name,
+                "clientVersion": profile.version,
+                "hl": "en",
+                "gl": "US"
+            ]
+            if !visitorData.isEmpty { client["visitorData"] = visitorData }
+
+            var payload = body
+            payload["context"] = [
+                "client": client,
+                "user": ["lockedSafetyMode": false]
+            ]
+
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 12
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue(profile.clientID, forHTTPHeaderField: "X-YouTube-Client-Name")
+            request.setValue(profile.version, forHTTPHeaderField: "X-YouTube-Client-Version")
+            request.setValue(profile.origin, forHTTPHeaderField: "X-Origin")
+            request.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
+            if !visitorData.isEmpty {
+                request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw CatalogError.badResponse
+                }
+                return (data, http)
+            } catch let error as CatalogError {
+                throw error
+            } catch {
+                throw CatalogError.unavailable("YouTube Music is unreachable.")
+            }
+        }
+
+        var (data, http) = try await send()
+        if http.statusCode == 401 || http.statusCode == 403 {
+            await InnerTubeSession.shared.reset()
+            (data, http) = try await send()
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw CatalogError.unavailable("YouTube Music returned HTTP \(http.statusCode).")
+        }
+        guard let raw = try? JSONSerialization.jsonObject(with: data),
+              let object = raw as? [String: Any]
+        else { throw CatalogError.badResponse }
+        return object
+    }
+
+    // MARK: - Row parsing helpers
+
+    private func runsToArtists(
+        _ runList: [[String: Any]],
+        acceptUserChannel: Bool = true
+    ) -> [(id: String, name: String)] {
+        var artists: [(String, String)] = []
+        for run in runList {
+            let endpoint = browseEndpoint(run)
+            let type = pageType(endpoint)
+            let accepted = type == "MUSIC_PAGE_TYPE_ARTIST"
+                || (acceptUserChannel && type == "MUSIC_PAGE_TYPE_USER_CHANNEL")
+            guard accepted,
+                  let browseID = endpoint?["browseId"] as? String,
+                  let name = (run["text"] as? String)?.trimmingCharacters(in: .whitespaces),
+                  !name.isEmpty
+            else { continue }
+            if !artists.contains(where: { $0.1.caseInsensitiveCompare(name) == .orderedSame }) {
+                artists.append((browseID, name))
+            }
+        }
+        return artists.map { (id: $0.0, name: $0.1) }
+    }
+
+    private func albumFromRuns(_ runList: [[String: Any]]) -> String? {
+        for run in runList {
+            guard pageType(browseEndpoint(run)) == "MUSIC_PAGE_TYPE_ALBUM",
+                  let title = (run["text"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty
+            else { continue }
+            return title
+        }
+        return nil
+    }
+
+    private func plainArtistNames(_ runList: [[String: Any]]) -> [String] {
+        let segments = runSegments(runList)
+        for segment in segments {
+            let lower = segment.lowercased()
+            if ["song", "video", "episode", "single", "album", "ep", "playlist", "artist"]
                 .contains(lower) { continue }
-            if duration(from: value) != nil { continue }
-            if value.lowercased().contains("plays") { continue }
-            if value.lowercased().contains("views") { continue }
-            if value.lowercased().contains("monthly") { continue }
-            if value.range(of: #"^\d{4}$"#, options: .regularExpression) != nil { continue }
-            return value
+            if duration(from: segment) != nil { continue }
+            if SearchText.isPlayCountText(segment) { continue }
+            if segment.range(of: #"^\d{4}$"#, options: .regularExpression) != nil { continue }
+            if lower.contains("monthly") || lower.contains("subscriber") { continue }
+            let names = segment.components(separatedBy: ",")
+                .flatMap { $0.components(separatedBy: " & ") }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !names.isEmpty { return names }
         }
-        return ""
+        return []
     }
 
-    private func albumSegment(_ segments: [String]) -> String {
-        guard segments.count > 2 else { return "" }
-        let candidate = segments[2].trimmingCharacters(in: .whitespaces)
-        if duration(from: candidate) != nil { return "" }
-        if candidate.lowercased().contains("play") { return "" }
-        return candidate
+    private func plainSubtitleArtists(_ runList: [[String: Any]]) -> [(id: String, name: String)] {
+        plainArtistNames(runList).map { (id: "", name: $0) }
+    }
+
+    private func albumHeuristic(_ runList: [[String: Any]]) -> String {
+        let segments = runSegments(runList)
+        var meaningful: [String] = []
+        for segment in segments {
+            let lower = segment.lowercased()
+            if ["song", "video", "episode", "single", "album", "ep", "playlist", "artist"]
+                .contains(lower) { continue }
+            if duration(from: segment) != nil { continue }
+            if SearchText.isPlayCountText(segment) { continue }
+            if segment.range(of: #"^\d{4}$"#, options: .regularExpression) != nil { continue }
+            if lower.contains("monthly") || lower.contains("subscriber") { continue }
+            meaningful.append(segment)
+        }
+        // The first meaningful segment is the credited artist; the next one is
+        // the album, when the row links one but the link was not readable.
+        return meaningful.count >= 2 ? meaningful[1] : ""
+    }
+
+    private func runSegments(_ runList: [[String: Any]]) -> [String] {
+        var segments: [String] = [""]
+        for run in runList {
+            guard let text = run["text"] as? String else { continue }
+            if text.trimmingCharacters(in: .whitespaces) == "•" {
+                segments.append("")
+            } else {
+                segments[segments.count - 1] += text
+            }
+        }
+        return segments
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     private func metadataSegments(_ metadata: [String]) -> [String] {
@@ -423,82 +1133,202 @@ actor YouTubeCatalog {
             .filter { !$0.isEmpty }
     }
 
+    private func yearFromRuns(_ runList: [[String: Any]]) -> Int? {
+        runList.compactMap { run in
+            guard let text = run["text"] as? String,
+                  text.range(of: #"^\d{4}$"#, options: .regularExpression) != nil
+            else { return nil }
+            return Int(text)
+        }.first
+    }
+
+    private func playsFromRuns(_ runList: [[String: Any]]) -> Int? {
+        runList.compactMap { run in
+            guard let text = run["text"] as? String else { return nil }
+            return SearchText.parsePlayCount(text)
+        }.first
+    }
+
+    private func durationFromRuns(_ runList: [[String: Any]]) -> Double {
+        runList.compactMap { run in
+            guard let text = run["text"] as? String else { return nil }
+            return duration(from: text)
+        }.first ?? 0
+    }
+
     private func duration(from value: String) -> Double? {
-        let pattern = #"^(\d{1,2}):(\d{2})$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let ns = value as NSString
-        guard let match = regex.firstMatch(
-            in: value,
-            range: NSRange(location: 0, length: ns.length)
-        ), match.numberOfRanges == 3,
-           let minutes = Int(ns.substring(with: match.range(at: 1))),
-           let seconds = Int(ns.substring(with: match.range(at: 2)))
-        else { return nil }
-        return Double(minutes * 60 + seconds)
+        let parts = value.trimmingCharacters(in: .whitespaces).split(separator: ":")
+        guard parts.count == 2 || parts.count == 3 else { return nil }
+        let numbers = parts.compactMap { Int($0) }
+        guard numbers.count == parts.count else { return nil }
+        let seconds = numbers[numbers.count - 1]
+        let minutes = numbers[numbers.count - 2]
+        let hours = numbers.count == 3 ? numbers[0] : 0
+        guard seconds < 60, numbers.count < 3 || minutes < 60 else { return nil }
+        let total = hours * 3600 + minutes * 60 + seconds
+        return total > 0 ? Double(total) : nil
     }
 
     private func trackCount(in value: String) -> Int? {
-        let pattern = #"([\d,]+)\s+(?:songs?|tracks?)\b"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-        else { return nil }
-        let ns = value as NSString
-        guard let match = regex.firstMatch(
-            in: value,
-            range: NSRange(location: 0, length: ns.length)
-        ), match.numberOfRanges > 1
-        else { return nil }
-        return Int(ns.substring(with: match.range(at: 1)).replacingOccurrences(of: ",", with: ""))
+        guard let range = value.range(
+            of: #"([\d,]+)\s+(?:songs?|tracks?)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        let digits = String(value[range])
+            .replacingOccurrences(of: #"\s*(?:songs?|tracks?)\b"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: ",", with: "")
+        return Int(digits)
     }
 
-    // MARK: - InnerTube JSON helpers
-
-    private func record(_ value: Any?) -> [String: Any]? {
-        value as? [String: Any]
-    }
-
-    private func array(_ value: Any?) -> [Any] {
-        value as? [Any] ?? []
-    }
-
-    private func runs(_ value: Any?) -> [[String: Any]] {
-        array(record(value)?["runs"]).compactMap(record)
-    }
-
-    private func text(_ value: Any?) -> String? {
-        if let value = value as? String { return value }
-        guard let record = record(value) else { return nil }
-        if let simple = record["simpleText"] as? String {
-            let trimmed = simple.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
+    private func endpointFrom(
+        _ card: [String: Any],
+        titleRun: [String: Any]?,
+        kind: String,
+        idKey: String
+    ) -> [String: Any]? {
+        var candidates: [Any] = []
+        if let onTap = card["onTap"] { candidates.append(onTap) }
+        if let endpoint = titleRun?["navigationEndpoint"] { candidates.append(endpoint) }
+        if let endpoint = card["navigationEndpoint"] { candidates.append(endpoint) }
+        if let overlay = record(record(card["thumbnailOverlay"])?["musicItemThumbnailOverlayRenderer"]),
+           let content = record(overlay["content"]),
+           let play = record(content["musicPlayButtonRenderer"]),
+           let endpoint = play["playNavigationEndpoint"] {
+            candidates.append(endpoint)
         }
-        let value = runs(value).compactMap { $0["text"] as? String }.joined()
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        for button in array(card["buttons"]) {
+            let renderer = record(record(button)?["buttonRenderer"])
+            if let command = renderer?["command"] { candidates.append(command) }
+            if let endpoint = renderer?["navigationEndpoint"] { candidates.append(endpoint) }
+        }
+        for candidate in candidates {
+            if let endpoint = record(record(candidate)?[kind]),
+               endpoint[idKey] is String {
+                return endpoint
+            }
+        }
+        return nil
+    }
+
+    private func hasExplicitBadge(_ value: Any) -> Bool {
+        if let array = value as? [Any] {
+            return array.contains { hasExplicitBadge($0) }
+        }
+        guard let node = record(value) else { return false }
+        if let badge = record(node["musicInlineBadgeRenderer"]),
+           let icon = record(badge["icon"]),
+           (icon["iconType"] as? String) == "MUSIC_EXPLICIT_BADGE" {
+            return true
+        }
+        return node.values.contains { hasExplicitBadge($0) }
+    }
+
+    private func isUnplayableRow(_ renderer: [String: Any]) -> Bool {
+        guard (renderer["musicItemRendererDisplayPolicy"] as? String)
+            == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"
+        else { return false }
+        if renderer["menu"] != nil { return false }
+        let raw = String(
+            decoding: (try? JSONSerialization.data(withJSONObject: renderer)) ?? Data(),
+            as: UTF8.self
+        )
+        return !raw.contains("\"watchEndpoint\"")
+    }
+
+    private func continuationToken(_ body: [String: Any]) -> String? {
+        if let item = findFirst(body, "continuationItemRenderer"),
+           let token = continuationToken(endpoint: item["continuationEndpoint"]) {
+            return token
+        }
+        if let token = findFirst(body, "continuationCommand")?["token"] as? String,
+           !token.isEmpty {
+            return token
+        }
+        if let token = continuationToken(endpoint: findFirst(body, "continuationEndpoint")) {
+            return token
+        }
+        if let token = findFirst(body, "nextContinuationData")?["continuation"] as? String {
+            return token
+        }
+        return findFirst(body, "reloadContinuationData")?["continuation"] as? String
+    }
+
+    private func continuationToken(endpoint: Any?) -> String? {
+        guard let command = record(record(endpoint)?["continuationCommand"]),
+              let token = command["token"] as? String,
+              !token.isEmpty
+        else { return nil }
+        return token
+    }
+
+    private func coverURL(_ thumbnail: Any?) -> URL? {
+        var entries: [(url: String, width: Int, height: Int)] = []
+        walk(thumbnail ?? [:]) { record in
+            if let thumbnails = record["thumbnails"] as? [[String: Any]] {
+                for entry in thumbnails {
+                    guard let value = entry["url"] as? String else { continue }
+                    entries.append((
+                        value,
+                        (entry["width"] as? Int) ?? 0,
+                        (entry["height"] as? Int) ?? 0
+                    ))
+                }
+            }
+            return false
+        }
+        guard !entries.isEmpty else { return nil }
+        let square = entries
+            .filter { $0.width > 0 && $0.height > 0 && $0.width == $0.height }
+            .sorted { max($0.width, $0.height) > max($1.width, $1.height) }
+            .first
+        let chosen = square ?? entries.sorted {
+            max($0.width, $0.height) > max($1.width, $1.height)
+        }.first
+        guard let chosen else { return nil }
+        return URL(string: resizedArtwork(chosen.url))
+    }
+
+    private func resizedArtwork(_ value: String) -> String {
+        if value.range(of: #"=w\d+-h\d+"#, options: .regularExpression) != nil {
+            return value.replacingOccurrences(
+                of: #"=w\d+-h\d+(?:-[a-zA-Z0-9_-]+)*"#,
+                with: "=w544-h544-l90-rj",
+                options: .regularExpression
+            )
+        }
+        if value.range(of: #"=s\d+"#, options: .regularExpression) != nil {
+            return value.replacingOccurrences(
+                of: #"=s\d+(?:-[a-zA-Z0-9_-]+)*"#,
+                with: "=w544-h544-l90-rj",
+                options: .regularExpression
+            )
+        }
+        return value
     }
 
     private func browseEndpoint(_ value: Any?) -> [String: Any]? {
-        guard let record = record(value) else { return nil }
-        let endpoint = record["navigationEndpoint"] as? [String: Any]
-        return endpoint?["browseEndpoint"] as? [String: Any]
-    }
-
-    private func watchEndpoint(_ value: Any?) -> [String: Any]? {
-        guard let record = record(value) else { return nil }
-        let endpoint = record["navigationEndpoint"] as? [String: Any]
-        return endpoint?["watchEndpoint"] as? [String: Any]
+        guard let node = record(value) else { return nil }
+        return record(node["navigationEndpoint"])?["browseEndpoint"] as? [String: Any]
     }
 
     private func watchID(_ value: Any?) -> String? {
-        if let id = record(value)?["playlistItemData"] as? [String: Any],
-           let videoID = id["videoId"] as? String {
+        if let data = record(record(value)?["playlistItemData"]),
+           let videoID = data["videoId"] as? String {
             return videoID
         }
-        if let id = watchEndpoint(value)?["videoId"] as? String { return id }
-        if let overlay = record(record(value)?["overlay"])?["musicItemThumbnailOverlayRenderer"],
-           let content = record(overlay)?["content"],
-           let play = record(content)?["musicPlayButtonRenderer"],
-           let id = watchEndpoint(play)?["videoId"] as? String {
-            return id
+        if let endpoint = record(record(value)?["navigationEndpoint"]),
+           let watch = record(endpoint["watchEndpoint"]),
+           let videoID = watch["videoId"] as? String {
+            return videoID
+        }
+        if let overlay = record(record(value)?["overlay"]),
+           let renderer = record(overlay["musicItemThumbnailOverlayRenderer"]),
+           let content = record(renderer["content"]),
+           let play = record(content["musicPlayButtonRenderer"]),
+           let endpoint = record(play["playNavigationEndpoint"]),
+           let watch = record(endpoint["watchEndpoint"]),
+           let videoID = watch["videoId"] as? String {
+            return videoID
         }
         return nil
     }
@@ -508,52 +1338,121 @@ actor YouTubeCatalog {
         return record(config?["browseEndpointContextMusicConfig"])?["pageType"] as? String
     }
 
-    private func artwork(_ value: Any?) -> URL? {
-        if let object = record(value) {
-            if let thumbnails = array(object["thumbnails"]).compactMap({ self.record($0) }).last,
-               let string = thumbnails["url"] as? String {
-                return URL(string: resizedArtwork(string))
-            }
-            for child in object.values {
-                if let url = artwork(child) { return url }
-            }
+    private func text(_ value: Any?) -> String? {
+        if let value = value as? String { return value }
+        guard let record = record(value) else { return nil }
+        if let simple = record["simpleText"] as? String {
+            let trimmed = simple.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
         }
-        if let array = value as? [Any] {
-            for child in array {
-                if let url = artwork(child) { return url }
-            }
+        if let content = record["content"] as? String {
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
         }
-        return nil
+        let joined = runs(value)
+            .compactMap { $0["text"] as? String }
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? nil : joined
     }
 
-    private func resizedArtwork(_ string: String) -> String {
-        string.replacingOccurrences(
-            of: #"=w\d+-h\d+"#,
-            with: "=w544-h544",
-            options: .regularExpression
-        )
+    private func runs(_ value: Any?) -> [[String: Any]] {
+        array(record(value)?["runs"]).compactMap(record)
     }
 
-    private func videoArtwork(_ videoID: String) -> URL? {
-        URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
+    private func record(_ value: Any?) -> [String: Any]? {
+        value as? [String: Any]
+    }
+
+    private func array(_ value: Any?) -> [Any] {
+        value as? [Any] ?? []
     }
 
     private func findFirst(_ value: Any, _ key: String) -> [String: Any]? {
         var found: [String: Any]?
         walk(value) { record in
-            if found == nil, let child = record[key] as? [String: Any] {
+            guard found == nil else { return true }
+            if let child = record[key] as? [String: Any] {
                 found = child
             }
+            return false
         }
         return found
     }
 
-    private func walk(_ value: Any, visit: ([String: Any]) -> Void) {
+    private func walk(_ value: Any, visit: ([String: Any]) -> Bool) {
         if let record = record(value) {
-            visit(record)
+            if visit(record) { return }
             for child in record.values { walk(child, visit: visit) }
         } else if let array = value as? [Any] {
             for child in array { walk(child, visit: visit) }
         }
+    }
+}
+
+/// The visitor id YouTube ties anonymous playability to. Read from
+/// `sw.js_data` once and kept for 5.5 hours, like Liner's session store.
+actor InnerTubeSession {
+    static let shared = InnerTubeSession()
+
+    private var cached: String?
+    private var fetchedAt: Date?
+    private var pending: Task<String, Never>?
+
+    func visitorData() async -> String {
+        if let cached, let fetchedAt, Date().timeIntervalSince(fetchedAt) < 5.5 * 3600 {
+            return cached
+        }
+        if let pending { return await pending.value }
+
+        let task = Task { await InnerTubeSession.fetch() }
+        pending = task
+        let value = await task.value
+        pending = nil
+        if !value.isEmpty {
+            cached = value
+            fetchedAt = Date()
+        }
+        return value.isEmpty ? (cached ?? "") : value
+    }
+
+    func reset() {
+        cached = nil
+        fetchedAt = nil
+    }
+
+    private static func fetch() async -> String {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 8
+        configuration.allowsCellularAccess = false
+        let session = URLSession(configuration: configuration)
+
+        if let url = URL(string: "https://www.youtube.com/sw.js_data"),
+           let (data, _) = try? await session.data(from: url),
+           let text = String(data: data, encoding: .utf8),
+           let token = parseVisitorData(text) {
+            return token
+        }
+        if let url = URL(string: "https://www.youtube.com/"),
+           let (data, _) = try? await session.data(from: url),
+           let html = String(data: data, encoding: .utf8) {
+            if let range = html.range(of: #"Cg[s-v][A-Za-z0-9_-]{20,}"#, options: .regularExpression) {
+                return String(html[range])
+            }
+            if let range = html.range(of: #""VISITOR_DATA":"([^"]+)""#, options: .regularExpression) {
+                return html[range]
+                    .replacingOccurrences(of: "\"VISITOR_DATA\":\"", with: "")
+                    .replacingOccurrences(of: "\"", with: "")
+            }
+        }
+        return ""
+    }
+
+    private static func parseVisitorData(_ text: String) -> String? {
+        guard let range = text.range(
+            of: #"Cg[s-v][A-Za-z0-9_-]{20,}"#,
+            options: .regularExpression
+        ) else { return nil }
+        return String(text[range])
     }
 }
