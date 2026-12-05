@@ -10,6 +10,7 @@ actor YouTubeProvider {
         let name: String
         let version: String
         let clientID: String
+        let origin: String
         let userAgent: String
         let context: [String: Any]
     }
@@ -19,6 +20,7 @@ actor YouTubeProvider {
             name: "VISIONOS",
             version: "1.02",
             clientID: "101",
+            origin: "https://www.youtube.com",
             userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
             context: [
                 "osName": "visionOS",
@@ -31,6 +33,7 @@ actor YouTubeProvider {
             name: "ANDROID_VR",
             version: "1.65.10",
             clientID: "28",
+            origin: "https://www.youtube.com",
             userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             context: [
                 "osName": "Android",
@@ -39,6 +42,14 @@ actor YouTubeProvider {
                 "deviceModel": "Quest 3",
                 "androidSdkVersion": 32
             ]
+        ),
+        ClientProfile(
+            name: "WEB_REMIX",
+            version: "1.20260911.08.00",
+            clientID: "67",
+            origin: "https://music.youtube.com",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+            context: [:]
         )
     ]
 
@@ -163,7 +174,7 @@ actor YouTubeProvider {
         profile: ClientProfile
     ) async throws -> [String: Any] {
         guard let endpoint = URL(
-            string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+            string: "\(profile.origin)/youtubei/v1/player?prettyPrint=false"
         ) else { throw ProviderError.badResponse }
 
         let visitorData = await YouTubeVisitorStore.shared.value()
@@ -197,7 +208,7 @@ actor YouTubeProvider {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(profile.clientID, forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(profile.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
+        request.setValue(profile.origin, forHTTPHeaderField: "X-Origin")
         request.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
         if let visitorData, !visitorData.isEmpty {
             request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")

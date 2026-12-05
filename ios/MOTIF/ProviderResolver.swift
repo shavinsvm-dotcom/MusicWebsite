@@ -45,6 +45,8 @@ final class ProviderResolver {
         return message.contains("bot")
             || message.contains("sign in")
             || message.contains("login required")
+            || message.contains("browser session")
+            || message.contains("protected stream")
     }
 
     private func soundCloudFallback(for track: Track) async -> ProviderStream? {
