@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// The coordinate space every shelf shares, so a card can tell how close to
+/// the middle of the screen it sits.
+let motifShelfSpace = "motif.carousel.shelf"
+
+private struct CarouselShelfKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var isInCarouselShelf: Bool {
+        get { self[CarouselShelfKey.self] }
+        set { self[CarouselShelfKey.self] = newValue }
+    }
+}
+
 /// A horizontal shelf that lets card shadows and glass edges breathe past the
 /// scroll view. On iOS 17+ it also snaps to card boundaries, so a shelf never
 /// comes to rest half-clipped at the screen edge.
@@ -25,6 +40,8 @@ struct CarouselScroll<Content: View>: View {
                 }
             }
         }
+        .coordinateSpace(name: motifShelfSpace)
+        .environment(\.isInCarouselShelf, true)
         .mask(
             LinearGradient(
                 stops: [

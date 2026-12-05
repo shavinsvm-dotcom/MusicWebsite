@@ -21,13 +21,10 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var playCounts: [UUID: Int] = [:] {
         didSet { sortedTracksCache.removeAll(keepingCapacity: true) }
     }
-    @Published private(set) var isRefreshingCloud = false
     @Published private(set) var downloadingIDs: Set<UUID> = []
     @Published private(set) var downloadJobs: [DownloadJob] = []
-    @Published private(set) var uploadingIDs: Set<UUID> = []
     @Published private(set) var enrichingIDs: Set<UUID> = []
     @Published private(set) var enrichmentMessage: String?
-    @Published private(set) var cloudMessage: String?
     @Published var errorMessage: String?
 
     private let fileManager: FileManager
@@ -335,11 +332,6 @@ final class LibraryStore: ObservableObject {
         return downloadingIDs.contains(existing.id)
     }
 
-    func isUploading(_ track: Track) -> Bool {
-        guard let existing = canonicalTrack(for: track) else { return false }
-        return uploadingIDs.contains(existing.id)
-    }
-
     func isEnriching(_ track: Track) -> Bool {
         guard let existing = canonicalTrack(for: track) else { return false }
         return enrichingIDs.contains(existing.id)
@@ -409,54 +401,6 @@ final class LibraryStore: ObservableObject {
             for track in missingArtwork {
                 _ = await enrich(track)
             }
-        }
-    }
-
-    func refreshCloud() async {
-        guard !isRefreshingCloud else { return }
-        isRefreshingCloud = true
-        cloudMessage = nil
-        defer { isRefreshingCloud = false }
-
-        do {
-            let remoteTracks = try await TigrisAPI.library()
-            let covers = (try? await TigrisAPI.covers()) ?? [:]
-
-            let startRevision = tracksRevision
-            let existing = tracks
-            let fileManager = self.fileManager
-
-            // Converting the manifest, deduplicating it and checking which
-            // downloads are still on disk now happen off the main actor. The
-            // merge indexes remote IDs once instead of scanning the library
-            // for every incoming row.
-            let merged = await Task.detached(priority: .utility) {
-                let incoming = makeCloudTracks(from: remoteTracks, covers: covers)
-                return mergeCloudLibrary(incoming, into: existing, fileManager: fileManager)
-            }.value
-
-            if tracksRevision == startRevision {
-                if merged.changed {
-                    tracks = merged.tracks
-                    save()
-                }
-            } else {
-                // A local edit landed while the merge ran, so redo it against
-                // the current rows instead of clobbering newer state.
-                let incoming = makeCloudTracks(from: remoteTracks, covers: covers)
-                let retry = mergeCloudLibrary(incoming, into: tracks, fileManager: fileManager)
-                if retry.changed {
-                    tracks = retry.tracks
-                    save()
-                }
-            }
-
-            await repairMissingCloudCovers()
-            cloudMessage = remoteTracks.isEmpty
-                ? "No cloud tracks yet. Upload a song to get started."
-                : "\(remoteTracks.count) tracks in your cloud library"
-        } catch {
-            cloudMessage = "Couldn’t reach your cloud library. Tap refresh to retry."
         }
     }
 
@@ -849,94 +793,6 @@ final class LibraryStore: ObservableObject {
         throw lastError ?? ProviderError.unavailable("The audio chunk failed.")
     }
 
-    func uploadToCloud(_ track: Track) async {
-        guard
-            let existing = canonicalTrack(for: track),
-            existing.source == .local,
-            existing.mediaURL.isFileURL,
-            !existing.isUploadedToCloud,
-            !uploadingIDs.contains(existing.id)
-        else { return }
-
-        uploadingIDs.insert(existing.id)
-        defer { uploadingIDs.remove(existing.id) }
-
-        let prepared = await enrich(existing) ?? existing
-        let fileURL = prepared.mediaURL
-        guard fileManager.fileExists(atPath: fileURL.path) else { return }
-
-        let fileSize = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard fileSize > 0 else {
-            errorMessage = "Couldn’t upload \(prepared.title): the audio file is empty."
-            return
-        }
-        guard fileSize <= 100 * 1024 * 1024 else {
-            errorMessage = "Couldn’t upload \(prepared.title): cloud songs are limited to 100 MB."
-            return
-        }
-
-        let id = "c-\(String(Int(Date().timeIntervalSince1970), radix: 36))-\(UUID().uuidString.prefix(8).lowercased())"
-        let rawExtension = fileURL.pathExtension.lowercased()
-        let safeExtension = rawExtension.filter { $0.isLetter || $0.isNumber }
-        let fileExtension = safeExtension.isEmpty ? "m4a" : String(safeExtension.prefix(8))
-        let storageKey = "\(id).\(fileExtension)"
-        let contentType = UTType(filenameExtension: fileExtension)?.preferredMIMEType
-            ?? "audio/mpeg"
-
-        do {
-            let remoteURL = try await TigrisAPI.uploadAudio(
-                fileURL: fileURL,
-                key: storageKey,
-                contentType: contentType
-            )
-
-            var document: [String: Any] = [
-                "id": id,
-                "name": fileURL.lastPathComponent,
-                "title": prepared.title.isEmpty ? "Untitled" : prepared.title,
-                "artist": prepared.artist.isEmpty ? "Unknown artist" : prepared.artist,
-                "albumArtist": prepared.artist,
-                "album": prepared.album,
-                "duration": prepared.duration.isFinite ? max(0, prepared.duration) : 0,
-                "url": remoteURL.absoluteString,
-                "storagePath": storageKey,
-                "uploadedAt": Int(Date().timeIntervalSince1970 * 1000),
-                "size": fileSize,
-                "mimeType": contentType
-            ]
-            if let year = prepared.releaseYear {
-                document["year"] = year
-            }
-
-            try await TigrisAPI.addLibraryDocument(document)
-
-            if let artworkURL = prepared.artworkURL,
-               artworkURL.isFileURL,
-               let artworkData = try? Data(contentsOf: artworkURL),
-               let artwork = UIImage(data: artworkData),
-               let jpeg = artwork.jpegData(compressionQuality: 0.82) {
-                let coverKey = "songs/covers/\(id).jpg"
-                if let coverURL = try? await TigrisAPI.uploadObject(
-                    data: jpeg,
-                    key: coverKey,
-                    contentType: "image/jpeg"
-                ) {
-                    try? await TigrisAPI.setCover(trackID: id, url: coverURL)
-                }
-            }
-
-            if let index = tracks.firstIndex(where: { $0.id == prepared.id }) {
-                tracks[index].remoteID = id
-                tracks[index].streamURL = remoteURL
-                save()
-            }
-
-            cloudMessage = "Uploaded \(prepared.title) to the cloud"
-        } catch {
-            errorMessage = "Couldn’t upload \(prepared.title): \(error.localizedDescription)"
-        }
-    }
-
     func enrichTrack(_ track: Track) async {
         _ = await enrich(track, forceIdentification: true)
     }
@@ -953,60 +809,6 @@ final class LibraryStore: ObservableObject {
         }
         for track in local {
             _ = await enrich(track)
-        }
-        await repairMissingCloudCovers()
-    }
-
-    private func repairMissingCloudCovers() async {
-        let missing = tracks.filter {
-            $0.isCloud
-                && $0.remoteID != nil
-                && $0.artworkURL == nil
-                && !enrichingIDs.contains($0.id)
-        }
-        for track in missing {
-            await repairCloudCover(track)
-        }
-    }
-
-    private func repairCloudCover(_ track: Track) async {
-        guard
-            let current = canonicalTrack(for: track),
-            current.isCloud,
-            let remoteID = current.remoteID,
-            current.artworkURL == nil,
-            !enrichingIDs.contains(current.id)
-        else { return }
-
-        enrichingIDs.insert(current.id)
-        defer {
-            enrichingIDs.remove(current.id)
-            if enrichingIDs.isEmpty { enrichmentMessage = nil }
-        }
-        enrichmentMessage = "Finding artwork for \(current.title)…"
-
-        guard
-            let match = await ArtworkFinder.find(
-                title: current.title,
-                artist: current.artist,
-                album: current.album
-            ),
-            let data = await ArtworkFinder.imageData(from: match.artworkURL),
-            let image = UIImage(data: data),
-            let jpeg = image.jpegData(compressionQuality: 0.85)
-        else { return }
-
-        let coverKey = "songs/covers/\(remoteID).jpg"
-        guard let coverURL = try? await TigrisAPI.uploadObject(
-            data: jpeg,
-            key: coverKey,
-            contentType: "image/jpeg"
-        ) else { return }
-
-        try? await TigrisAPI.setCover(trackID: remoteID, url: coverURL)
-        if let index = tracks.firstIndex(where: { $0.remoteID == remoteID }) {
-            tracks[index].artworkURL = coverURL
-            save()
         }
     }
 
@@ -1096,24 +898,6 @@ final class LibraryStore: ObservableObject {
             return destination
         } catch {
             return nil
-        }
-    }
-
-    func uploadAllLocal() async {
-        let candidates = tracks.filter {
-            $0.source == .local
-                && $0.mediaURL.isFileURL
-                && !$0.isUploadedToCloud
-                && !uploadingIDs.contains($0.id)
-        }
-
-        guard !candidates.isEmpty else {
-            cloudMessage = "Every local song is already in the cloud."
-            return
-        }
-
-        for track in candidates {
-            await uploadToCloud(track)
         }
     }
 
@@ -1926,121 +1710,6 @@ private struct LibraryIndexes {
 private struct SaveOutcome {
     var indexes: LibraryIndexes
     var error: String?
-}
-
-private struct CloudMergeResult {
-    var tracks: [Track]
-    var changed: Bool
-}
-
-/// Builds cloud rows from the remote catalogue. Pure, so it can run off the
-/// main actor while the request is still fresh.
-private func makeCloudTracks(
-    from remoteTracks: [TigrisAPI.RemoteTrack],
-    covers: [String: String]
-) -> [Track] {
-    remoteTracks.compactMap { remote -> Track? in
-        guard
-            let title = remote.title,
-            let mediaString = remote.url,
-            let mediaURL = TigrisAPI.resolve(mediaString)
-        else { return nil }
-
-        let artworkURL = covers[remote.id].flatMap(TigrisAPI.resolve)
-
-        return Track(
-            title: title,
-            artist: remote.artist ?? "Unknown artist",
-            album: remote.album ?? "",
-            releaseYear: remote.year,
-            artworkURL: artworkURL,
-            mediaURL: mediaURL,
-            duration: remote.duration ?? 0,
-            source: .cloud,
-            remoteID: remote.id,
-            streamURL: mediaURL
-        )
-    }
-}
-
-/// Merges the remote catalogue into a track list. Runs off the main actor: new
-/// rows are deduplicated against sets built once, and existing rows are found
-/// through one remote-ID dictionary instead of a `firstIndex` scan per track.
-private func mergeCloudLibrary(
-    _ incoming: [Track],
-    into existing: [Track],
-    fileManager: FileManager
-) -> CloudMergeResult {
-    var mergedTracks = existing
-    var changed = false
-
-    var knownIDs = Set(mergedTracks.map(\.id))
-    var knownRemoteIDs = Set(mergedTracks.compactMap(\.remoteID))
-    let additionDate = Date()
-
-    for track in incoming {
-        if let remoteID = track.remoteID, knownRemoteIDs.contains(remoteID) {
-            continue
-        }
-        if knownIDs.contains(track.id) {
-            continue
-        }
-
-        var row = track
-        row.addedAt = additionDate
-        mergedTracks.insert(row, at: 0)
-        knownIDs.insert(row.id)
-        if let remoteID = row.remoteID {
-            knownRemoteIDs.insert(remoteID)
-        }
-        changed = true
-    }
-
-    // Covers are written after the manifest upload, so a track that was added
-    // before its cover was published needs its row merged on every refresh.
-    var indexByRemoteID: [String: Int] = [:]
-    indexByRemoteID.reserveCapacity(mergedTracks.count)
-    for (index, track) in mergedTracks.enumerated() {
-        if let remoteID = track.remoteID, indexByRemoteID[remoteID] == nil {
-            indexByRemoteID[remoteID] = index
-        }
-    }
-
-    for remote in incoming {
-        guard
-            let remoteID = remote.remoteID,
-            let index = indexByRemoteID[remoteID]
-        else { continue }
-
-        var row = mergedTracks[index]
-
-        // A download can disappear after an app update or an OS cleanup. Put
-        // the row back on its cloud stream instead of leaving it pointing at a
-        // file that no longer exists.
-        if cloudFileIsMissing(row.mediaURL, fileManager: fileManager) {
-            row.mediaURL = remote.mediaURL
-            row.streamURL = remote.streamURL ?? row.streamURL
-        }
-
-        let missingArtwork = cloudFileIsMissing(row.artworkURL, fileManager: fileManager)
-        if let artworkURL = remote.artworkURL,
-           (row.artworkURL == nil
-            || missingArtwork
-            || (row.source == .cloud
-                && row.artworkURL?.isFileURL == false
-                && row.artworkURL != artworkURL)) {
-            row.artworkURL = artworkURL
-        } else if missingArtwork {
-            row.artworkURL = nil
-        }
-
-        if row != mergedTracks[index] {
-            mergedTracks[index] = row
-            changed = true
-        }
-    }
-
-    return CloudMergeResult(tracks: mergedTracks, changed: changed)
 }
 
 /// File presence check that does not touch actor state, so the cloud merge can

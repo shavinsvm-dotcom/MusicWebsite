@@ -227,19 +227,10 @@ struct LibraryView: View {
     }
 
     private var isWorking: Bool {
-        library.isRefreshingCloud
-            || !library.uploadingIDs.isEmpty
-            || !library.enrichingIDs.isEmpty
+        !library.enrichingIDs.isEmpty
     }
 
     private var activityMessage: String? {
-        if library.isRefreshingCloud {
-            return "Syncing your cloud library…"
-        }
-        if !library.uploadingIDs.isEmpty {
-            let count = library.uploadingIDs.count
-            return "Uploading \(count) \(count == 1 ? "song" : "songs")…"
-        }
         if !library.enrichingIDs.isEmpty {
             return library.enrichmentMessage ?? "Updating song details…"
         }

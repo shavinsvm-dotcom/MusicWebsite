@@ -316,7 +316,7 @@ struct SettingsView: View {
                 } header: {
                     Label("Storage", systemImage: "internaldrive")
                 } footer: {
-                    Text("Downloads are offline copies of cloud songs and provider tracks. Removing them frees space; cloud songs stream again, and provider tracks can be downloaded again.")
+                    Text("Downloads are offline copies of saved and streamed songs. Removing them frees space; streamed songs play from the cache or their provider again.")
                 }
 
                 Section {

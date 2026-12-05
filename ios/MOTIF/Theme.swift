@@ -1626,8 +1626,6 @@ struct TrackRow: View {
         let isDownloaded = track.isDownloadable && library.isDownloaded(track)
         let isDownloading = track.isDownloadable && library.isDownloading(track)
         let isFavorite = library.isFavorite(track)
-        let isUploaded = track.isUploadedToCloud
-        let isUploading = library.isUploading(track)
         let isEnriching = library.isEnriching(track)
 
         HStack(spacing: 12) {
@@ -1702,7 +1700,7 @@ struct TrackRow: View {
                     .foregroundStyle(.secondary)
             }
 
-            if isUploading || isEnriching {
+            if isEnriching {
                 ProgressView()
                     .controlSize(.small)
                     .tint(.secondary)
@@ -1813,37 +1811,16 @@ struct TrackRow: View {
                 }
 
                 if track.source == .local && track.mediaURL.isFileURL {
-                    if !isUploaded {
-                        if isEnriching {
-                            Button {} label: {
-                                Label("Identifying & finding cover…", systemImage: "sparkles")
-                            }
-                            .disabled(true)
-                        } else {
-                            Button {
-                                Task { await library.enrichTrack(track) }
-                            } label: {
-                                Label("Identify & find cover", systemImage: "wand.and.stars")
-                            }
-                            .disabled(isUploading)
-                        }
-                    }
-
-                    if isUploaded {
+                    if isEnriching {
                         Button {} label: {
-                            Label("Uploaded to cloud", systemImage: "checkmark.icloud")
-                        }
-                        .disabled(true)
-                    } else if isUploading {
-                        Button {} label: {
-                            Label("Uploading…", systemImage: "icloud.and.arrow.up")
+                            Label("Identifying & finding cover…", systemImage: "sparkles")
                         }
                         .disabled(true)
                     } else {
                         Button {
-                            Task { await library.uploadToCloud(track) }
+                            Task { await library.enrichTrack(track) }
                         } label: {
-                            Label("Upload to cloud", systemImage: "icloud.and.arrow.up")
+                            Label("Identify & find cover", systemImage: "wand.and.stars")
                         }
                     }
                 }

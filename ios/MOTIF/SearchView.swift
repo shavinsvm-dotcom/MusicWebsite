@@ -48,6 +48,7 @@ struct SearchView: View {
     @Binding var showNowPlaying: Bool
 
     @StateObject private var model = CatalogSearchModel()
+    @FocusState private var searchFocused: Bool
     @State private var query = ""
     @State private var recentSearches: [String] =
         UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
@@ -67,6 +68,8 @@ struct SearchView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
+                    searchField
+
                     if trimmedQuery.isEmpty {
                         recentSection
                         hint
@@ -88,18 +91,42 @@ struct SearchView: View {
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
-            .searchable(
-                text: $query,
-                prompt: "Artists, songs, albums, playlists"
-            )
-            .minimizedSearch()
-            .onSubmit(of: .search) {
-                remember(trimmedQuery)
-            }
             .onChange(of: query) { value in
                 model.search(value)
             }
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            TextField("Artists, songs, albums, playlists", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searchFocused)
+                .onSubmit {
+                    remember(trimmedQuery)
+                }
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .nativeGlass(Capsule())
     }
 
     @ViewBuilder
