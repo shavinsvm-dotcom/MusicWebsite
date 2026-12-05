@@ -172,6 +172,12 @@ struct CatalogCollection: Identifiable, Hashable {
 
     var isArtist: Bool { kind == .artist }
 
+    /// Artist rows carry follower or listener counts; keep them compact in
+    /// cards and detail headers instead of showing every digit.
+    var displaySubtitle: String {
+        isArtist ? SearchText.abbreviatingCounts(in: subtitle) : subtitle
+    }
+
     var isVerified: Bool { verified ?? true }
 
     /// Only an explicit platform badge counts for an artist. The old listener

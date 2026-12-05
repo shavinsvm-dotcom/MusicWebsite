@@ -67,8 +67,7 @@ struct LibraryArtistDetailView: View {
 
     private var tracks: [Track] {
         library.tracks.filter {
-            $0.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(artistName) == .orderedSame
+            LibraryArtistBuilder.matches($0.artist, artistName)
         }
     }
 
@@ -243,6 +242,13 @@ enum LibraryArtistBuilder {
         var counts: [String: Int] = [:]
         var artwork: [String: URL] = [:]
 
+        // A collaboration is grouped under the primary artist only when that
+        // primary artist already exists as a row, or when the credit uses an
+        // explicit feature marker. This keeps "Tyler, The Creator" intact.
+        let exactKeys = Set(tracks.map {
+            artistKey($0.artist.trimmingCharacters(in: .whitespacesAndNewlines))
+        })
+
         for track in tracks {
             let name = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty,
@@ -250,10 +256,17 @@ enum LibraryArtistBuilder {
                   name.caseInsensitiveCompare("Unknown artist") != .orderedSame
             else { continue }
 
-            let key = name.lowercased()
+            let resolved = resolvedName(name, exactKeys: exactKeys)
+            let key = artistKey(resolved)
+            guard !key.isEmpty else { continue }
+
             if counts[key] == nil {
                 order.append(key)
-                names[key] = name
+                names[key] = resolved
+            } else if let existing = names[key],
+                      existing.count > resolved.count,
+                      resolved.count >= 2 {
+                names[key] = resolved
             }
             counts[key, default: 0] += 1
             if artwork[key] == nil, let url = track.artworkURL {
@@ -276,6 +289,89 @@ enum LibraryArtistBuilder {
                 }
                 return $0.count > $1.count
             }
+    }
+
+    /// Used by the artist detail page so featured credits still land on the
+    /// grouped artist row.
+    static func matches(_ credit: String, _ groupName: String) -> Bool {
+        let target = artistKey(groupName)
+        guard !target.isEmpty else { return false }
+        if artistKey(credit) == target { return true }
+        if let base = featuredBase(credit), artistKey(base) == target { return true }
+        if let prefix = collaborationPrefix(credit), artistKey(prefix) == target {
+            return true
+        }
+        return false
+    }
+
+    private static func resolvedName(
+        _ full: String,
+        exactKeys: Set<String>
+    ) -> String {
+        if let base = featuredBase(full), !base.isEmpty {
+            return base
+        }
+        if let prefix = collaborationPrefix(full),
+           exactKeys.contains(artistKey(prefix)) {
+            return prefix
+        }
+        return full
+    }
+
+    private static func artistKey(_ value: String) -> String {
+        normalized(featuredBase(value) ?? value)
+    }
+
+    private static func featuredBase(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        var earliest: String.Index?
+        for separator in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " with "] {
+            guard let range = trimmed.range(of: separator, options: .caseInsensitive) else {
+                continue
+            }
+            if earliest == nil || range.lowerBound < earliest! {
+                earliest = range.lowerBound
+            }
+        }
+        guard let earliest else { return nil }
+        let base = String(trimmed[..<earliest])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? nil : base
+    }
+
+    private static func collaborationPrefix(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        var earliest: String.Index?
+        for separator in [" & ", ", "] {
+            guard let range = trimmed.range(of: separator, options: .caseInsensitive) else {
+                continue
+            }
+            if earliest == nil || range.lowerBound < earliest! {
+                earliest = range.lowerBound
+            }
+        }
+        guard let earliest else { return nil }
+        let base = String(trimmed[..<earliest])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.count >= 2 ? base : nil
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value
+            .folding(
+                options: [.diacriticInsensitive, .caseInsensitive],
+                locale: .current
+            )
+            .replacingOccurrences(of: "&", with: "and")
+            .replacingOccurrences(
+                of: #"[^a-z0-9]+"#,
+                with: "",
+                options: .regularExpression
+            )
     }
 }
 

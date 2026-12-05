@@ -128,6 +128,7 @@ struct CatalogView: View {
                                 .foregroundStyle(.primary)
                         }
                         .frame(width: 30, height: 30)
+                        .nativeGlass(Circle(), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Profile")
@@ -653,7 +654,7 @@ struct CatalogCollectionCard: View {
                 .lineLimit(1)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
 
-            Text(collection.subtitle)
+            Text(collection.displaySubtitle)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -661,7 +662,7 @@ struct CatalogCollectionCard: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(collection.title), \(collection.subtitle)")
+        .accessibilityLabel("\(collection.title), \(collection.displaySubtitle)")
     }
 
     @ViewBuilder
@@ -873,7 +874,7 @@ struct CatalogCollectionView: View {
     }
 
     private var headerSubtitle: String {
-        var parts = [collection.subtitle]
+        var parts = [collection.displaySubtitle]
         if let count = model.details?.tracks.count, count > 0 {
             parts.append(count == 1 ? "1 song" : "\(count) songs")
         } else if let count = collection.trackCount, count > 0 {

@@ -22,6 +22,7 @@ struct RootView: View {
     @State private var pendingWidgetURL: URL?
     @State private var previousLaunchStage = LaunchTrace.priorStage()
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
+    @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
     @Namespace private var playerTransition
 
     private var playerPresented: Binding<Bool> {
@@ -161,34 +162,41 @@ struct RootView: View {
                         || (track.remoteID != nil && existing.remoteID == track.remoteID)
                 } ?? track
                 let currentLevel = LyricsService.syncLevel(for: libraryTrack)
-                guard libraryTrack.lyricsSource != .manual,
+                guard automaticLyrics,
+                      libraryTrack.lyricsSource != .manual,
                       currentLevel < .wordSynced,
                       !attemptedLyricsIDs.contains(libraryTrack.id)
                 else { return }
 
                 let audioDuration = await audioDurationForLyrics(for: libraryTrack)
                 guard !Task.isCancelled, player.current?.id == track.id else { return }
-                attemptedLyricsIDs.insert(libraryTrack.id)
 
-                if let record = try? await LyricsService.findLyrics(
+                guard let record = try? await LyricsService.findLyrics(
                     for: libraryTrack,
                     audioDuration: audioDuration
                 ),
-                   record.hasUsableLyrics {
-                    // A manual pick can land while the network lookup is in
-                    // flight. Re-read the library before replacing anything.
-                    let latest = library.tracks.first(where: { $0.id == libraryTrack.id }) ?? libraryTrack
-                    guard latest.lyricsSource != .manual,
-                          LyricsService.syncLevel(for: latest) < record.syncLevel
-                    else { return }
-
-                    library.setLyrics(
-                        record.lyricsText,
-                        lyricsFile: record.lyricsfile,
-                        source: .automatic,
-                        for: latest
-                    )
+                   record.hasUsableLyrics
+                else {
+                    // Leave the track unmarked so a later play can retry after
+                    // a transient lyrics-service failure.
+                    return
                 }
+
+                attemptedLyricsIDs.insert(libraryTrack.id)
+
+                // A manual pick can land while the network lookup is in
+                // flight. Re-read the library before replacing anything.
+                let latest = library.tracks.first(where: { $0.id == libraryTrack.id }) ?? libraryTrack
+                guard latest.lyricsSource != .manual,
+                      LyricsService.syncLevel(for: latest) < record.syncLevel
+                else { return }
+
+                library.setLyrics(
+                    record.lyricsText,
+                    lyricsFile: record.lyricsfile,
+                    source: .automatic,
+                    for: latest
+                )
             }
     }
 

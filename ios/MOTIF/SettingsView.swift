@@ -38,6 +38,7 @@ struct SettingsView: View {
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("motif.animatedCovers") private var animatedCovers = false
     @AppStorage("motif.offlineAnimatedCovers") private var offlineAnimatedCovers = true
+    @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
     @ObservedObject private var equalizer = Equalizer.shared
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
 
@@ -268,6 +269,12 @@ struct SettingsView: View {
                     }
                     .tint(.primary)
 
+                    Toggle(isOn: $automaticLyrics) {
+                        Label("Automatic Lyrics", systemImage: "text.quote")
+                    }
+                    .tint(.primary)
+                    .accessibilityHint("Finds and saves timed lyrics whenever a song starts")
+
                     sleepTimerRow
 
                     crossfadeRow
@@ -289,7 +296,7 @@ struct SettingsView: View {
                 } header: {
                     Label("Playback", systemImage: "play.circle")
                 } footer: {
-                    Text("Automix blends tracks that flow together. Crossfade overlaps song endings. Streaming quality caps bandwidth and buffer depth; downloads always play at original quality.")
+                    Text("Automix blends tracks that flow together. Automatic Lyrics finds and saves the best timed match whenever a song starts; manual picks are never replaced. Crossfade overlaps song endings. Streaming quality caps bandwidth and buffer depth; downloads always play at original quality.")
                 }
 
                 Section {

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// Podcast search debounces like catalog search, so a fast typist does not
@@ -10,7 +11,7 @@ final class PodcastSearchModel: ObservableObject {
 
     private var searchTask: Task<Void, Never>?
 
-    func search(_ rawQuery: String) {
+    func search(_ rawQuery: String, immediate: Bool = false) {
         searchTask?.cancel()
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else {
@@ -23,7 +24,9 @@ final class PodcastSearchModel: ObservableObject {
         isLoading = true
         errorMessage = nil
         searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
             guard !Task.isCancelled else { return }
 
             do {
@@ -32,6 +35,9 @@ final class PodcastSearchModel: ObservableObject {
                 self?.results = found
                 self?.isLoading = false
             } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                // A superseded request is not a service failure.
                 return
             } catch {
                 guard !Task.isCancelled else { return }
@@ -142,12 +148,9 @@ struct PodcastsView: View {
                 .accessibilityLabel("Clear podcast search")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
+        .padding(.horizontal, 15)
+        .frame(height: 42)
+        .nativeGlass(Capsule(), interactive: true)
     }
 
     // MARK: - Sections
@@ -184,8 +187,12 @@ struct PodcastsView: View {
                 ForEach(topics.indices, id: \.self) { index in
                     let topic = topics[index]
                     Button {
-                        query = topic.0
                         searchFocused = false
+                        query = topic.0
+                        // Browse does not rely on the text field's change
+                        // notification alone; run the topic request directly
+                        // so a dismissed keyboard cannot swallow it.
+                        model.search(topic.0, immediate: true)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: topic.1)

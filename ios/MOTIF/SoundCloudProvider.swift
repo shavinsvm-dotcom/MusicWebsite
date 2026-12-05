@@ -260,7 +260,8 @@ actor SoundCloudProvider {
             kind: .artist,
             source: .soundcloud,
             title: name,
-            subtitle: followers.map { "\($0) followers" } ?? "SoundCloud artist",
+            subtitle: followers.map { "\(SearchText.abbreviatedCount($0)) followers" }
+                ?? "SoundCloud artist",
             artworkURL: cover,
             trackCount: tracks.count,
             verified: (profile["verified"] as? Bool) ?? false
@@ -271,7 +272,7 @@ actor SoundCloudProvider {
             albums: albums,
             singles: [],
             bio: (profile["description"] as? String)?.nilIfEmpty,
-            monthlyListeners: followers.map { "\($0) followers" }
+            monthlyListeners: followers.map { "\(SearchText.abbreviatedCount($0)) followers" }
         )
     }
 
@@ -424,7 +425,8 @@ actor SoundCloudProvider {
             kind: .artist,
             source: .soundcloud,
             title: name,
-            subtitle: followers.map { "\($0) followers" } ?? "SoundCloud artist",
+            subtitle: followers.map { "\(SearchText.abbreviatedCount($0)) followers" }
+                ?? "SoundCloud artist",
             artworkURL: catalogArtwork(raw["avatar_url"] as? String),
             trackCount: nil,
             verified: (raw["verified"] as? Bool) ?? false

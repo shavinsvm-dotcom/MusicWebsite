@@ -85,7 +85,14 @@ final class PlayerManager: ObservableObject {
     @Published private(set) var playbackQuality: PlaybackQuality = PlaybackQuality(
         rawValue: UserDefaults.standard.string(forKey: "motif.playbackQuality") ?? ""
     ) ?? .balanced
-    @Published private(set) var automixEnabled = UserDefaults.standard.bool(forKey: "motif.automixEnabled")
+    @Published private(set) var automixEnabled: Bool = {
+        // Automix is on for new installs and for anyone who never made an
+        // explicit choice. A stored `false` is still respected.
+        if let stored = UserDefaults.standard.object(forKey: "motif.automixEnabled") as? Bool {
+            return stored
+        }
+        return true
+    }()
     @Published private(set) var sleepTimerEnd: Date?
     @Published private(set) var playbackError: String?
 

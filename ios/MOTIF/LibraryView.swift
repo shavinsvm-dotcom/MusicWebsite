@@ -33,6 +33,7 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var showCreatePlaylist = false
     @State private var showSmartPlaylist = false
+    @State private var searchText = ""
     @State private var importError: String?
 
     private var section: LibrarySection {
@@ -71,12 +72,45 @@ struct LibraryView: View {
         library.artistGroups
     }
 
+    private var searchTokens: [String] {
+        SearchText.normalizeWords(searchText)
+            .split(separator: " ")
+            .map(String.init)
+    }
+
+    private var isSearching: Bool {
+        !searchTokens.isEmpty
+    }
+
+    private func matches(_ values: String...) -> Bool {
+        guard isSearching else { return true }
+        let haystack = SearchText.normalizeWords(values.joined(separator: " "))
+        return searchTokens.allSatisfy { haystack.contains($0) }
+    }
+
+    private var filteredTracks: [Track] {
+        sortedTracks.filter { matches($0.title, $0.artist, $0.album) }
+    }
+
+    private var filteredAlbums: [LibraryAlbumGroup] {
+        albums.filter { matches($0.title, $0.artist) }
+    }
+
+    private var filteredArtists: [LibraryArtistGroup] {
+        artists.filter { matches($0.name) }
+    }
+
+    private var filteredPlaylists: [Playlist] {
+        library.playlists.filter { matches($0.name) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if hasContent {
                         librarySummary
+                        librarySearchField
                         sectionChips
                     }
 
@@ -219,6 +253,36 @@ struct LibraryView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var librarySearchField: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            TextField("Search your library", text: $searchText)
+                .font(.system(size: 14))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear library search")
+            }
+        }
+        .padding(.horizontal, 15)
+        .frame(height: 42)
+        .nativeGlass(Capsule(), interactive: true)
+        .accessibilityElement(children: .contain)
+    }
+
     private var sectionChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -226,22 +290,7 @@ struct LibraryView: View {
                     Button {
                         sectionBinding.wrappedValue = option
                     } label: {
-                        Text(option.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .frame(height: 33)
-                            .background(
-                                Capsule().fill(
-                                    section == option
-                                        ? Color.primary.opacity(0.9)
-                                        : Color.primary.opacity(0.05)
-                                )
-                            )
-                            .foregroundStyle(
-                                section == option
-                                    ? Color(uiColor: .systemBackground)
-                                    : .secondary
-                            )
+                        sectionChipLabel(option)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(option.title)
@@ -251,6 +300,26 @@ struct LibraryView: View {
             .padding(.vertical, 2)
         }
         .accessibilityLabel("Library section")
+    }
+
+    @ViewBuilder
+    private func sectionChipLabel(_ option: LibrarySection) -> some View {
+        let selected = section == option
+        if selected {
+            Text(option.title)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 14)
+                .frame(height: 33)
+                .background(Capsule().fill(Color.primary.opacity(0.9)))
+                .foregroundStyle(Color(uiColor: .systemBackground))
+        } else {
+            Text(option.title)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 14)
+                .frame(height: 33)
+                .foregroundStyle(.secondary)
+                .nativeGlass(Capsule(), interactive: true)
+        }
     }
 
     @ViewBuilder
@@ -313,7 +382,7 @@ struct LibraryView: View {
     }
 
     private var songs: some View {
-        let rows = sortedTracks
+        let rows = filteredTracks
         return VStack(alignment: .leading, spacing: 12) {
             if !rows.isEmpty {
                 HStack(spacing: 10) {
@@ -361,7 +430,11 @@ struct LibraryView: View {
             }
 
             if rows.isEmpty {
-                emptyScope("Songs will appear here once you import or add music.")
+                emptyScope(
+                    isSearching
+                        ? "No songs match “\(searchText.trimmingCharacters(in: .whitespaces))”."
+                        : "Songs will appear here once you import or add music."
+                )
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, track in
@@ -383,8 +456,12 @@ struct LibraryView: View {
 
     private var albumsGrid: some View {
         Group {
-            if albums.isEmpty {
-                emptyScope("Albums will appear here once your songs have album details.")
+            if filteredAlbums.isEmpty {
+                emptyScope(
+                    isSearching
+                        ? "No albums match “\(searchText.trimmingCharacters(in: .whitespaces))”."
+                        : "Albums will appear here once your songs have album details."
+                )
             } else {
                 LazyVGrid(
                     columns: [
@@ -394,7 +471,7 @@ struct LibraryView: View {
                     alignment: .leading,
                     spacing: 22
                 ) {
-                    ForEach(albums) { album in
+                    ForEach(filteredAlbums) { album in
                         NavigationLink {
                             LibraryAlbumDetailView(
                                 album: album,
@@ -413,8 +490,12 @@ struct LibraryView: View {
 
     private var artistsGrid: some View {
         Group {
-            if artists.isEmpty {
-                emptyScope("Artists will appear here once your songs have artist details.")
+            if filteredArtists.isEmpty {
+                emptyScope(
+                    isSearching
+                        ? "No artists match “\(searchText.trimmingCharacters(in: .whitespaces))”."
+                        : "Artists will appear here once your songs have artist details."
+                )
             } else {
                 LazyVGrid(
                     columns: [
@@ -425,7 +506,7 @@ struct LibraryView: View {
                     alignment: .leading,
                     spacing: 22
                 ) {
-                    ForEach(artists) { artist in
+                    ForEach(filteredArtists) { artist in
                         NavigationLink {
                             LibraryArtistDetailView(
                                 artistName: artist.name,
@@ -444,7 +525,9 @@ struct LibraryView: View {
 
     private var playlistsGrid: some View {
         Group {
-            if library.playlists.isEmpty {
+            if filteredPlaylists.isEmpty, isSearching {
+                emptyScope("No playlists match “\(searchText.trimmingCharacters(in: .whitespaces))”.")
+            } else if library.playlists.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "music.note.list")
                         .font(.system(size: 28, weight: .light))
@@ -478,11 +561,13 @@ struct LibraryView: View {
                     alignment: .leading,
                     spacing: 22
                 ) {
-                    ForEach(library.playlists) { playlist in
+                    ForEach(filteredPlaylists) { playlist in
                         playlistTile(playlist)
                     }
 
-                    newPlaylistTile
+                    if !isSearching {
+                        newPlaylistTile
+                    }
                 }
                 .padding(.horizontal, 2)
             }

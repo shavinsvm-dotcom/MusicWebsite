@@ -459,6 +459,61 @@ enum SearchText {
         parsePlayCount(text) != nil
     }
 
+    /// `5000` is easier to scan as `5K`, and `5000000` as `5M`.
+    static func abbreviatedCount(_ value: Int) -> String {
+        let amount = abs(value)
+        let sign = value < 0 ? "-" : ""
+        if amount >= 1_000_000_000 {
+            return sign + compact(Double(amount) / 1_000_000_000) + "B"
+        }
+        if amount >= 1_000_000 {
+            return sign + compact(Double(amount) / 1_000_000) + "M"
+        }
+        if amount >= 1_000 {
+            return sign + compact(Double(amount) / 1_000) + "K"
+        }
+        return "\(value)"
+    }
+
+    /// Rewrites full follower/listener/subscriber counts inside an existing
+    /// subtitle while leaving already-abbreviated values untouched.
+    static func abbreviatingCounts(in text: String) -> String {
+        let pattern = #"(\d[\d,]*)\s*(followers|monthly listeners|subscribers)"#
+        guard let regex = try? NSRegularExpression(
+            pattern: pattern,
+            options: [.caseInsensitive]
+        ) else { return text }
+
+        let source = text as NSString
+        let matches = regex.matches(
+            in: text,
+            range: NSRange(location: 0, length: source.length)
+        )
+        guard !matches.isEmpty else { return text }
+
+        let output = NSMutableString(string: text)
+        for match in matches.reversed() {
+            guard match.numberOfRanges >= 3 else { continue }
+            let number = source.substring(with: match.range(at: 1))
+                .replacingOccurrences(of: ",", with: "")
+            guard let value = Int(number) else { continue }
+            let unit = source.substring(with: match.range(at: 2))
+            output.replaceCharacters(
+                in: match.range,
+                with: "\(abbreviatedCount(value)) \(unit)"
+            )
+        }
+        return output as String
+    }
+
+    private static func compact(_ value: Double) -> String {
+        let rounded = (value * 10).rounded() / 10
+        if rounded == rounded.rounded() {
+            return String(Int(rounded))
+        }
+        return String(format: "%.1f", rounded)
+    }
+
     static func parseMonthlyListenersCount(_ value: String?) -> Int? {
         guard let value else { return nil }
         let compact = value.replacingOccurrences(of: #"[\s\u{00A0}\u{202F}]"#, with: "", options: .regularExpression)
