@@ -42,7 +42,7 @@ struct DownloadManagerView: View {
                             .foregroundStyle(.tertiary)
                         Text("No downloads yet")
                             .font(.headline)
-                        Text("Cloud songs you download will appear here with their progress.")
+                        Text("Songs you download will appear here with their progress.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)

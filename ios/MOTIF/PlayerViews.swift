@@ -543,7 +543,7 @@ struct NowPlayingView: View {
 
                     Menu {
                         Section("This Song") {
-                            if track.isCloud {
+                            if track.isDownloadable {
                                 if library.isDownloaded(track) {
                                     Button(role: .destructive) {
                                         library.removeDownload(track)

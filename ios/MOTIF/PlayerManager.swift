@@ -235,6 +235,10 @@ final class PlayerManager: ObservableObject {
         // adopt that playlist's queue instead of silently keeping the old one.
         if current?.id == track.id {
             currentIndex = queue.firstIndex(where: { $0.id == track.id }) ?? currentIndex
+            if current?.mediaURL != track.mediaURL || (track.isProvider && !track.mediaURL.isFileURL) {
+                load(track)
+                return
+            }
             prepareAutomixAnalysis()
             prepareNextTrack()
             if !isPlaying { resume() }
@@ -530,6 +534,17 @@ final class PlayerManager: ObservableObject {
     }
 
     private func load(_ track: Track) {
+        if track.isProvider && !track.mediaURL.isFileURL {
+            cancelCrossfade()
+            player.pause()
+            current = track
+            progress.elapsed = 0
+            duration = max(track.duration, 0)
+            isPlaying = false
+            playbackError = "Download this track first to play it offline."
+            return
+        }
+
         cancelCrossfade()
         automixNextIndex = nil
         playbackError = nil
@@ -744,6 +759,8 @@ final class PlayerManager: ObservableObject {
 
         let next = queue[nextIndex]
         guard next.id != current.id,
+              !next.isProvider,
+              !current.isProvider,
               next.mediaURL.isFileURL,
               current.mediaURL.isFileURL,
               let nextGrid = automixAnalysis.grid(for: next),
@@ -795,7 +812,7 @@ final class PlayerManager: ObservableObject {
             tracks.append(queue[nextIndex])
         }
 
-        for track in tracks where track.mediaURL.isFileURL {
+        for track in tracks where track.mediaURL.isFileURL && !track.isProvider {
             Task {
                 _ = await automixAnalysis.analyze(track)
             }
@@ -814,6 +831,11 @@ final class PlayerManager: ObservableObject {
 
         let next = queue[nextIndex]
         guard next.id != current?.id else { return }
+        guard !next.isProvider else {
+            preloadedNextID = nil
+            preloadedItem = nil
+            return
+        }
 
         if preloadedNextID != next.id {
             let item = makeFreshPlayerItem(for: next)
@@ -839,7 +861,12 @@ final class PlayerManager: ObservableObject {
     }
 
     private func makeFreshPlayerItem(for track: Track) -> AVPlayerItem {
-        let item = AVPlayerItem(url: track.mediaURL)
+        let item: AVPlayerItem
+        if track.mediaURL.pathExtension.lowercased() == "movpkg" {
+            item = AVPlayerItem(asset: AVURLAsset(url: track.mediaURL))
+        } else {
+            item = AVPlayerItem(url: track.mediaURL)
+        }
         item.preferredForwardBufferDuration = playbackQuality.forwardBufferDuration
         if !track.mediaURL.isFileURL {
             item.preferredPeakBitRate = playbackQuality.peakBitRate
@@ -867,6 +894,7 @@ final class PlayerManager: ObservableObject {
         guard nextIndex >= 0, nextIndex < queue.count else { return }
         let next = queue[nextIndex]
         guard next.id != current?.id else { return }
+        guard !next.isProvider else { return }
 
         resetPlaybackTempo()
         isCrossfading = true

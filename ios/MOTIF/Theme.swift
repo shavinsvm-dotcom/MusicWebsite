@@ -1585,8 +1585,8 @@ struct TrackRow: View {
     }
 
     var body: some View {
-        let isDownloaded = track.isCloud && library.isDownloaded(track)
-        let isDownloading = track.isCloud && library.isDownloading(track)
+        let isDownloaded = track.isDownloadable && library.isDownloaded(track)
+        let isDownloading = track.isDownloadable && library.isDownloading(track)
         let isFavorite = library.isFavorite(track)
         let isUploaded = track.isUploadedToCloud
         let isUploading = library.isUploading(track)
@@ -1682,7 +1682,7 @@ struct TrackRow: View {
             }
 
             HStack(spacing: 2) {
-            if track.isCloud {
+            if track.isDownloadable {
                 Button {
                     guard !isDownloaded, !isDownloading else { return }
                     downloadPulse += 1
@@ -1757,7 +1757,7 @@ struct TrackRow: View {
                     }
                 }
 
-                if track.isCloud {
+                if track.isDownloadable {
                     if library.isDownloaded(track) {
                         Button(role: .destructive) {
                             library.removeDownload(track)

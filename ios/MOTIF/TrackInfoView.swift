@@ -14,7 +14,7 @@ struct TrackInfoView: View {
     }
 
     private var isDownloaded: Bool {
-        liveTrack.isCloud && liveTrack.mediaURL.isFileURL && library.isDownloaded(liveTrack)
+        library.isDownloaded(liveTrack)
     }
 
     private var isStreaming: Bool {
@@ -27,18 +27,32 @@ struct TrackInfoView: View {
             return liveTrack.isUploadedToCloud ? "This device · uploaded" : "This device"
         case .cloud:
             return isDownloaded ? "Cloud · downloaded" : "Cloud"
+        case .soundcloud:
+            return isDownloaded ? "SoundCloud · downloaded" : "SoundCloud"
+        case .youtube:
+            return isDownloaded ? "YouTube · downloaded" : "YouTube"
         case .preview:
             return "Preview"
         }
     }
 
     private var formatText: String {
+        if let codec = library.cachedCodec(for: liveTrack) {
+            if liveTrack.isProvider && library.cachedIsHLS(for: liveTrack) {
+                return "HLS \(codec.uppercased())"
+            }
+            return codec.uppercased()
+        }
+        if liveTrack.isProvider { return "Stream" }
         let extensionName = (isStreaming ? liveTrack.streamURL?.pathExtension : nil)
             ?? liveTrack.mediaURL.pathExtension
         return extensionName.isEmpty ? "Unknown" : extensionName.uppercased()
     }
 
     private var sizeText: String {
+        if let bytes = library.cachedByteSize(for: liveTrack) {
+            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
         if isStreaming { return "Streamed" }
         guard let fileSize else { return "—" }
         return ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
@@ -107,7 +121,7 @@ struct TrackInfoView: View {
                 }
             }
             .task(id: liveTrack.mediaURL) {
-                guard liveTrack.mediaURL.isFileURL else {
+                guard liveTrack.mediaURL.isFileURL, !liveTrack.isProvider else {
                     fileSize = nil
                     return
                 }

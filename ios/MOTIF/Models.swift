@@ -13,6 +13,9 @@ struct Track: Identifiable, Codable, Hashable {
         /// saved rows are dropped when the library loads.
         case preview
         case cloud
+        /// A provider row is downloaded before playback in phase 1.
+        case soundcloud
+        case youtube
     }
 
     var id: UUID = UUID()
@@ -35,8 +38,13 @@ struct Track: Identifiable, Codable, Hashable {
     var lyricsSource: LyricsSource? = nil
     /// "tags", "filename", or "ai". Optional so older library.json files decode.
     var metadataSource: String? = nil
+    /// Namespaced provider id (`sc:<trackID>` or `yt:<videoID>`). Kept separate
+    /// from `remoteID`, which belongs to the Tigris cloud library.
+    var providerTrackID: String? = nil
 
     var isCloud: Bool { source == .cloud }
+    var isProvider: Bool { source == .soundcloud || source == .youtube }
+    var isDownloadable: Bool { isCloud || isProvider }
     var isOffline: Bool { mediaURL.isFileURL }
     var isUploadedToCloud: Bool { source == .local && remoteID != nil }
 

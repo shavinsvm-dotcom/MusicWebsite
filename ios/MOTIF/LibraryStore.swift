@@ -41,6 +41,9 @@ final class LibraryStore: ObservableObject {
     private var isPumpingDownloads = false
     private var trackIndex: [UUID: Track] = [:]
     private var trackByRemoteID: [String: Track] = [:]
+    private var trackByProviderID: [String: Track] = [:]
+    let mediaCache = MediaCache.shared
+    private var cacheObserver: AnyCancellable? = nil
     private var playlistTrackCache: [UUID: [Track]] = [:]
     /// False from the moment a mutation schedules a save until the deferred
     /// writer rebuilds the indexes off the main thread. Playlist resolution
@@ -77,6 +80,9 @@ final class LibraryStore: ObservableObject {
         try? fileManager.createDirectory(at: downloadsURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
         load()
+        cacheObserver = mediaCache.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
 #if DEBUG
         if DemoMode.isEnabled {
             seedDemoLibraryIfNeeded()
@@ -306,7 +312,22 @@ final class LibraryStore: ObservableObject {
     }
 
     func isDownloaded(_ track: Track) -> Bool {
-        track.mediaURL.isFileURL && fileManager.fileExists(atPath: track.mediaURL.path)
+        if track.isProvider {
+            return mediaCache.isDownloaded(track)
+        }
+        return track.mediaURL.isFileURL && fileManager.fileExists(atPath: track.mediaURL.path)
+    }
+
+    func cachedByteSize(for track: Track) -> Int64? {
+        mediaCache.cachedByteSize(for: track)
+    }
+
+    func cachedCodec(for track: Track) -> String? {
+        mediaCache.cachedCodec(for: track)
+    }
+
+    func cachedIsHLS(for track: Track) -> Bool {
+        mediaCache.cachedIsHLS(for: track)
     }
 
     func isDownloading(_ track: Track) -> Bool {
@@ -445,7 +466,7 @@ final class LibraryStore: ObservableObject {
 
     func enqueueDownload(_ track: Track) {
         guard let existing = canonicalTrack(for: track),
-              existing.isCloud,
+              existing.isDownloadable,
               !isDownloaded(existing),
               !downloadJobs.contains(where: {
                   $0.trackID == existing.id
@@ -473,7 +494,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func downloadAll(_ candidates: [Track]) async {
-        for track in candidates where track.isCloud {
+        for track in candidates where track.isDownloadable {
             enqueueDownload(track)
         }
     }
@@ -554,9 +575,17 @@ final class LibraryStore: ObservableObject {
     }
 
     private func performDownload(_ track: Track, jobID: UUID) async {
-        guard let existing = canonicalTrack(for: track),
-              let remoteURL = existing.streamURL ?? (existing.isCloud ? existing.mediaURL : nil)
-        else {
+        guard let existing = canonicalTrack(for: track) else {
+            updateDownloadJob(jobID, state: .failed, detail: "Song is no longer in the library.")
+            return
+        }
+
+        if existing.isProvider {
+            await performProviderDownload(existing, jobID: jobID)
+            return
+        }
+
+        guard let remoteURL = existing.streamURL ?? (existing.isCloud ? existing.mediaURL : nil) else {
             updateDownloadJob(jobID, state: .failed, detail: "The cloud file is unavailable.")
             return
         }
@@ -565,7 +594,11 @@ final class LibraryStore: ObservableObject {
         defer { downloadingIDs.remove(existing.id) }
 
         do {
-            let (temporaryURL, response) = try await URLSession.shared.download(from: remoteURL)
+            let downloadConfiguration = URLSessionConfiguration.default
+            downloadConfiguration.allowsCellularAccess = false
+            let downloadSession = URLSession(configuration: downloadConfiguration)
+            defer { downloadSession.finishTasksAndInvalidate() }
+            let (temporaryURL, response) = try await downloadSession.download(from: remoteURL)
             guard !Task.isCancelled else { throw CancellationError() }
             guard let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode) else {
@@ -581,7 +614,7 @@ final class LibraryStore: ObservableObject {
 
             var localArtwork: URL?
             if let remoteArtwork = existing.artworkURL, !remoteArtwork.isFileURL,
-               let (artworkData, _) = try? await URLSession.shared.data(from: remoteArtwork) {
+               let (artworkData, _) = try? await downloadSession.data(from: remoteArtwork) {
                 let artworkDestination = artworkDirectory
                     .appendingPathComponent(filename + "-cover")
                 if (try? artworkData.write(to: artworkDestination, options: .atomic)) != nil {
@@ -642,6 +675,92 @@ final class LibraryStore: ObservableObject {
             updateDownloadJob(jobID, state: .failed, detail: error.localizedDescription)
             errorMessage = "Couldn’t download \(existing.title): \(error.localizedDescription)"
         }
+    }
+
+    private func performProviderDownload(_ track: Track, jobID: UUID) async {
+        downloadingIDs.insert(track.id)
+        defer { downloadingIDs.remove(track.id) }
+
+        do {
+            if mediaCache.isDownloaded(track),
+               let local = mediaCache.localURL(for: track),
+               let index = tracks.firstIndex(where: { $0.id == track.id }) {
+                tracks[index].mediaURL = local
+                save()
+                updateDownloadJob(jobID, state: .completed)
+                return
+            }
+
+            updateDownloadJob(jobID, state: .downloading, detail: "Resolving…")
+            let stream = try await ProviderResolver.shared.stream(for: track)
+            guard !Task.isCancelled else { throw CancellationError() }
+
+            updateDownloadJob(jobID, state: .downloading, detail: "Downloading…")
+            let temporaryURL: URL
+            if stream.isHLS {
+                temporaryURL = try await ProviderHLSDownloader.shared.download(
+                    url: stream.url,
+                    title: track.title
+                )
+            } else {
+                temporaryURL = try await Self.downloadProviderFile(from: stream.url)
+            }
+
+            guard !Task.isCancelled else { throw CancellationError() }
+            try mediaCache.store(
+                track: track,
+                fileURL: temporaryURL,
+                codec: stream.codec,
+                isHLS: stream.isHLS
+            )
+
+            guard let local = mediaCache.localURL(for: track),
+                  let index = tracks.firstIndex(where: { $0.id == track.id })
+            else {
+                throw ProviderError.unavailable("The download finished but could not be stored.")
+            }
+
+            if tracks[index].streamURL == nil {
+                tracks[index].streamURL = tracks[index].mediaURL
+            }
+            tracks[index].mediaURL = local
+            save()
+            updateDownloadJob(jobID, state: .completed)
+        } catch is CancellationError {
+            updateDownloadJob(jobID, state: .cancelled)
+        } catch {
+            if Task.isCancelled {
+                updateDownloadJob(jobID, state: .cancelled)
+            } else {
+                updateDownloadJob(jobID, state: .failed, detail: error.localizedDescription)
+                errorMessage = "Couldn’t download \(track.title): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private nonisolated static func downloadProviderFile(from url: URL) async throws -> URL {
+        let configuration = URLSessionConfiguration.default
+        configuration.allowsCellularAccess = false
+        configuration.waitsForConnectivity = false
+        configuration.timeoutIntervalForRequest = 45
+        configuration.timeoutIntervalForResource = 300
+
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (temporaryURL, response) = try await session.download(from: url)
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode)
+        else {
+            throw ProviderError.unavailable(
+                "The provider returned HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)."
+            )
+        }
+
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("provider-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: temporaryURL, to: destination)
+        return destination
     }
 
     func uploadToCloud(_ track: Track) async {
@@ -913,13 +1032,17 @@ final class LibraryStore: ObservableObject {
     }
 
     func removeDownload(_ track: Track) {
-        guard
-            let existing = canonicalTrack(for: track),
-            isDownloaded(existing),
-            let remoteURL = existing.streamURL
+        guard let existing = canonicalTrack(for: track),
+              (isDownloaded(existing) || existing.isProvider),
+              let remoteURL = existing.streamURL
         else { return }
 
-        try? fileManager.removeItem(at: existing.mediaURL)
+        if existing.isProvider {
+            // MediaCache owns provider files; do not delete the same path twice.
+            mediaCache.remove(existing)
+        } else if existing.mediaURL.isFileURL {
+            try? fileManager.removeItem(at: existing.mediaURL)
+        }
         if let index = tracks.firstIndex(where: { $0.id == existing.id }) {
             tracks[index].mediaURL = remoteURL
         }
@@ -927,16 +1050,19 @@ final class LibraryStore: ObservableObject {
     }
 
     func removeAllDownloads() {
+        mediaCache.removeAll()
         var changed = false
 
         for index in tracks.indices {
             guard
-                tracks[index].isCloud,
+                tracks[index].isDownloadable,
                 tracks[index].mediaURL.isFileURL,
                 let remoteURL = tracks[index].streamURL
             else { continue }
 
-            try? fileManager.removeItem(at: tracks[index].mediaURL)
+            if !tracks[index].isProvider {
+                try? fileManager.removeItem(at: tracks[index].mediaURL)
+            }
             tracks[index].mediaURL = remoteURL
             changed = true
         }
@@ -948,9 +1074,13 @@ final class LibraryStore: ObservableObject {
     func storageUsage() async -> (library: Int64, downloads: Int64) {
         let imports = importsURL
         let downloads = downloadsURL
+        let externalDownloads = mediaCache.externalByteSize
 
         return await Task.detached(priority: .utility) {
-            (Self.directoryBytes(at: imports), Self.directoryBytes(at: downloads))
+            (
+                Self.directoryBytes(at: imports),
+                Self.directoryBytes(at: downloads) + externalDownloads
+            )
         }.value
     }
 
@@ -972,10 +1102,14 @@ final class LibraryStore: ObservableObject {
 
     func add(_ incoming: [Track]) {
         var knownRemoteIDs = Set(tracks.compactMap(\.remoteID))
+        var knownProviderIDs = Set(tracks.compactMap(\.providerTrackID))
         var changed = false
 
         for var track in incoming {
             if let remoteID = track.remoteID, knownRemoteIDs.contains(remoteID) {
+                continue
+            }
+            if let providerID = track.providerTrackID, knownProviderIDs.contains(providerID) {
                 continue
             }
             if tracks.contains(where: { $0.id == track.id }) {
@@ -986,10 +1120,26 @@ final class LibraryStore: ObservableObject {
             if let remoteID = track.remoteID {
                 knownRemoteIDs.insert(remoteID)
             }
+            if let providerID = track.providerTrackID {
+                knownProviderIDs.insert(providerID)
+            }
             changed = true
         }
 
         if changed { save() }
+    }
+
+    @discardableResult
+    func addProviderTrack(_ providerTrack: ProviderTrack) -> Bool {
+        guard !tracks.contains(where: { $0.providerTrackID == providerTrack.providerTrackID }) else {
+            return false
+        }
+        add([providerTrack.track])
+        return true
+    }
+
+    func containsProviderTrack(_ providerTrackID: String) -> Bool {
+        tracks.contains { $0.providerTrackID == providerTrackID }
     }
 
     func setLyrics(
@@ -1028,15 +1178,17 @@ final class LibraryStore: ObservableObject {
 
     func delete(_ track: Track) {
         guard let existing = canonicalTrack(for: track) else { return }
+        if existing.isProvider {
+            mediaCache.remove(existing)
+        } else if existing.mediaURL.isFileURL {
+            try? fileManager.removeItem(at: existing.mediaURL)
+        }
         tracks.removeAll { $0.id == existing.id }
         favoriteIDs.remove(existing.id)
         playCounts.removeValue(forKey: existing.id)
         recentTrackIDs.removeAll { $0 == existing.id }
         for index in playlists.indices {
             playlists[index].trackIDs.removeAll { $0 == existing.id }
-        }
-        if existing.mediaURL.isFileURL {
-            try? fileManager.removeItem(at: existing.mediaURL)
         }
         if let artworkURL = existing.artworkURL, artworkURL.isFileURL {
             try? fileManager.removeItem(at: artworkURL)
@@ -1346,6 +1498,12 @@ final class LibraryStore: ObservableObject {
 
     private func canonicalTrack(for track: Track) -> Track? {
         if let exact = trackIndex[track.id] { return exact }
+        // Provider and cloud ids are separate namespaces. A provider lookup
+        // must never resolve to a cloud row that happens to share a string.
+        if let providerID = track.providerTrackID,
+           let indexed = trackByProviderID[providerID] {
+            return indexed
+        }
         // A remote-ID hit is a dictionary lookup; scanning the whole library
         // first made every cloud-row resolution walk thousands of songs.
         if let remoteID = track.remoteID,
@@ -1355,6 +1513,9 @@ final class LibraryStore: ObservableObject {
         // Last resort while a deferred save is rebuilding the indexes: a
         // just-added row is only present in the live array.
         if let scanned = tracks.first(where: { $0.id == track.id }) { return scanned }
+        if let providerID = track.providerTrackID {
+            return tracks.first { $0.providerTrackID == providerID }
+        }
         guard let remoteID = track.remoteID else { return nil }
         return tracks.first { $0.remoteID == remoteID }
     }
@@ -1362,11 +1523,15 @@ final class LibraryStore: ObservableObject {
     private func rebuildIndexes() {
         trackIndex.removeAll(keepingCapacity: true)
         trackByRemoteID.removeAll(keepingCapacity: true)
+        trackByProviderID.removeAll(keepingCapacity: true)
 
         for track in tracks {
             trackIndex[track.id] = track
             if let remoteID = track.remoteID, trackByRemoteID[remoteID] == nil {
                 trackByRemoteID[remoteID] = track
+            }
+            if let providerID = track.providerTrackID, trackByProviderID[providerID] == nil {
+                trackByProviderID[providerID] = track
             }
         }
 
@@ -1398,22 +1563,30 @@ final class LibraryStore: ObservableObject {
             // container even though the file moved with the app. Recover it
             // by filename from the current directory before giving up.
             if isMissingLocalFile(track.mediaURL) {
-                let directory = track.source == .local ? importsURL : downloadsURL
-                if let relocated = existingFile(
-                    named: track.mediaURL.lastPathComponent,
-                    in: directory
-                ) {
-                    track.mediaURL = relocated
-                    migrated = true
-                } else if track.source == .local {
-                    migrated = true
-                    return nil
-                } else if let streamURL = track.streamURL {
-                    track.mediaURL = streamURL
+                // The cache index is authoritative for provider files. It
+                // survives container-path changes and also covers a crash
+                // between storing the file and writing library.json.
+                if track.isProvider, let cached = mediaCache.localURL(for: track) {
+                    track.mediaURL = cached
                     migrated = true
                 } else {
-                    migrated = true
-                    return nil
+                    let directory = track.source == .local ? importsURL : downloadsURL
+                    if let relocated = existingFile(
+                        named: track.mediaURL.lastPathComponent,
+                        in: directory
+                    ) {
+                        track.mediaURL = relocated
+                        migrated = true
+                    } else if track.source == .local {
+                        migrated = true
+                        return nil
+                    } else if let streamURL = track.streamURL {
+                        track.mediaURL = streamURL
+                        migrated = true
+                    } else {
+                        migrated = true
+                        return nil
+                    }
                 }
             }
 
@@ -1508,6 +1681,7 @@ final class LibraryStore: ObservableObject {
     private func applyIndexes(_ indexes: LibraryIndexes) {
         trackIndex = indexes.byID
         trackByRemoteID = indexes.byRemoteID
+        trackByProviderID = indexes.byProviderID
         playlistTrackCache.removeAll(keepingCapacity: true)
         indexesAreCurrent = true
     }
@@ -1519,6 +1693,9 @@ final class LibraryStore: ObservableObject {
             indexes.byID[track.id] = track
             if let remoteID = track.remoteID, indexes.byRemoteID[remoteID] == nil {
                 indexes.byRemoteID[remoteID] = track
+            }
+            if let providerID = track.providerTrackID, indexes.byProviderID[providerID] == nil {
+                indexes.byProviderID[providerID] = track
             }
         }
         return indexes
@@ -1651,6 +1828,7 @@ final class LibraryStore: ObservableObject {
 private struct LibraryIndexes {
     var byID: [UUID: Track] = [:]
     var byRemoteID: [String: Track] = [:]
+    var byProviderID: [String: Track] = [:]
 }
 
 private struct SaveOutcome {

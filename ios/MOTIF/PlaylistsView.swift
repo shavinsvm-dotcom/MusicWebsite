@@ -110,11 +110,11 @@ struct PlaylistsView: View {
                 Label("Play", systemImage: "play.fill")
             }
 
-            if tracks.contains(where: { $0.isCloud && !library.isDownloaded($0) }) {
+            if tracks.contains(where: { $0.isDownloadable && !library.isDownloaded($0) }) {
                 Button {
                     Task {
                         await library.downloadAll(
-                            tracks.filter { $0.isCloud && !library.isDownloaded($0) }
+                            tracks.filter { $0.isDownloadable && !library.isDownloaded($0) }
                         )
                     }
                 } label: {

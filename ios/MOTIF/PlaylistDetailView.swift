@@ -24,7 +24,7 @@ struct PlaylistDetailView: View {
     }
 
     private var downloadable: [Track] {
-        tracks.filter { $0.isCloud && !library.isDownloaded($0) }
+        tracks.filter { $0.isDownloadable && !library.isDownloaded($0) }
     }
 
     private var isDownloading: Bool {
@@ -202,7 +202,7 @@ struct PlaylistDetailView: View {
                     showAddSongs = true
                 }
 
-                if tracks.contains(where: { $0.isCloud }) {
+                if tracks.contains(where: { $0.isDownloadable }) {
                     Button {
                         Task { await library.downloadAll(downloadable) }
                     } label: {
@@ -595,7 +595,7 @@ private struct PlaylistTrackRow: View {
                 )
             }
 
-            if track.isCloud {
+            if track.isDownloadable {
                 if library.isDownloaded(track) {
                     Button(role: .destructive) {
                         library.removeDownload(track)

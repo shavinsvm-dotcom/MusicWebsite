@@ -42,6 +42,7 @@ struct SettingsView: View {
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
 
     @State private var showEqualizer = false
+    @State private var showProviderImport = false
     @State private var storageUsage: (library: Int64, downloads: Int64)?
     @State private var confirmRemoveDownloads = false
     @State private var confirmClearSavedCovers = false
@@ -315,7 +316,20 @@ struct SettingsView: View {
                 } header: {
                     Label("Storage", systemImage: "internaldrive")
                 } footer: {
-                    Text("Downloads are offline copies of cloud songs. Removing them frees space; the songs stay in your library and stream again when played.")
+                    Text("Downloads are offline copies of cloud songs and provider tracks. Removing them frees space; cloud songs stream again, and provider tracks can be downloaded again.")
+                }
+
+                Section {
+                    Button {
+                        showProviderImport = true
+                    } label: {
+                        Label("Add from Link", systemImage: "link.badge.plus")
+                    }
+                    .accessibilityLabel("Add a track from a link")
+                } header: {
+                    Label("Providers", systemImage: "link")
+                } footer: {
+                    Text("SoundCloud links are the reliable path. YouTube extraction is experimental and may fail when YouTube requires a browser session. Tracks download for personal offline listening.")
                 }
 
                 Section {
@@ -417,7 +431,7 @@ struct SettingsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("The songs stay in your library and will stream from the cloud.")
+                Text("The songs stay in your library. Cloud songs will stream again; provider tracks can be downloaded again.")
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -429,6 +443,10 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showEqualizer) {
                 EqualizerView()
+            }
+            .sheet(isPresented: $showProviderImport) {
+                ProviderImportView()
+                    .environmentObject(library)
             }
         }
         .tint(.primary)
