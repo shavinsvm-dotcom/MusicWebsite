@@ -69,4 +69,9 @@ struct SharedLibrarySnapshot: Codable, Equatable {
         else { return nil }
         return try? JSONDecoder().decode(SharedLibrarySnapshot.self, from: data)
     }
+
+    static func clear() {
+        guard let defaults = UserDefaults(suiteName: appGroup) else { return }
+        defaults.removeObject(forKey: storageKey)
+    }
 }

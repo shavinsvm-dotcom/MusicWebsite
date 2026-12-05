@@ -61,7 +61,6 @@ struct CatalogView: View {
     @State private var startedPrefetch = false
     @State private var showProfile = false
     @State private var showShazam = false
-    @State private var showPodcasts = false
 
     private var columns: [GridItem] {
         [
@@ -122,13 +121,6 @@ struct CatalogView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 16) {
                         Button {
-                            showPodcasts = true
-                        } label: {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                        }
-                        .accessibilityLabel("Podcasts")
-
-                        Button {
                             showShazam = true
                         } label: {
                             Image(systemName: "waveform")
@@ -148,9 +140,6 @@ struct CatalogView: View {
             }
             .sheet(isPresented: $showShazam) {
                 ShazamView(showNowPlaying: $showNowPlaying)
-            }
-            .sheet(isPresented: $showPodcasts) {
-                PodcastsView(showNowPlaying: $showNowPlaying)
             }
         }
     }

@@ -51,6 +51,9 @@ struct CatalogTrack: Identifiable, Hashable {
     /// A row YouTube Music lists but cannot play (upcoming album, greyed out).
     var unavailable: Bool = false
     var trackNumber: Int? = nil
+    /// Official catalog music, or a verified SoundCloud uploader. Used by the
+    /// "Verified only" search filter.
+    var verified: Bool = true
 
     init(
         id: String,
@@ -68,7 +71,8 @@ struct CatalogTrack: Identifiable, Hashable {
         explicit: Bool = false,
         audioVariant: String? = nil,
         unavailable: Bool = false,
-        trackNumber: Int? = nil
+        trackNumber: Int? = nil,
+        verified: Bool = true
     ) {
         self.id = id
         self.source = source
@@ -86,6 +90,7 @@ struct CatalogTrack: Identifiable, Hashable {
         self.audioVariant = audioVariant
         self.unavailable = unavailable
         self.trackNumber = trackNumber
+        self.verified = verified
     }
 
     func withAlbum(_ value: String) -> CatalogTrack {
@@ -162,6 +167,14 @@ struct CatalogCollection: Identifiable, Hashable {
     var year: Int? = nil
 
     var isArtist: Bool { kind == .artist }
+
+    /// An artist with enough listeners or followers to count as established,
+    /// using the same threshold as the Liner catalog matcher.
+    var isVerifiedArtist: Bool {
+        guard isArtist else { return true }
+        if source == .youtube { return true }
+        return SearchText.isVerifiedArtist(monthlyListeners: subtitle)
+    }
 }
 
 struct CatalogSearchResults {

@@ -1033,6 +1033,63 @@ final class LibraryStore: ObservableObject {
         if changed { save() }
     }
 
+    /// Deletes saved music, playlists, favorites, play history and every file
+    /// this store owns. Callers also clear settings, podcasts, profile and the
+    /// provider song cache.
+    func resetAllData() {
+        saveTask?.cancel()
+        saveTask = nil
+        pendingSave = nil
+
+        for task in downloadTasks.values {
+            task.cancel()
+        }
+        downloadTasks.removeAll()
+        mediaCache.removeAll()
+
+        tracks = []
+        favoriteIDs = []
+        playlists = []
+        recentTrackIDs = []
+        playCounts = [:]
+        downloadingIDs = []
+        downloadJobs = []
+        enrichingIDs = []
+        enrichmentMessage = nil
+        errorMessage = nil
+
+        trackIndex.removeAll()
+        trackByRemoteID.removeAll()
+        trackByProviderID.removeAll()
+        playlistTrackCache.removeAll(keepingCapacity: true)
+        indexesAreCurrent = true
+
+        for directory in [importsURL, downloadsURL, artworkDirectory] {
+            try? fileManager.removeItem(at: directory)
+            try? fileManager.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+        }
+
+        // Overwrite the snapshot with an empty library instead of only deleting
+        // it, so a write that was already in flight cannot bring songs back.
+        let empty = LibrarySnapshot(
+            tracks: [],
+            favoriteIDs: [],
+            playlists: [],
+            recentTrackIDs: [],
+            playCounts: [:]
+        )
+        if let data = try? JSONEncoder().encode(empty) {
+            try? data.write(to: libraryURL, options: .atomic)
+        }
+
+        SharedLibrarySnapshot.clear()
+        SharedNowPlaying.clear()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     /// Imported audio and downloaded copies, measured off the main actor.
     func storageUsage() async -> (library: Int64, downloads: Int64) {
         let imports = importsURL

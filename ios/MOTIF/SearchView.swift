@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 final class CatalogSearchModel: ObservableObject {
@@ -51,6 +52,7 @@ struct SearchView: View {
     @StateObject private var model = CatalogSearchModel()
     @FocusState private var searchFocused: Bool
     @State private var query = ""
+    @AppStorage("motif.search.verifiedOnly") private var verifiedOnly = false
     @State private var recentSearches: [String] =
         UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
 
@@ -70,6 +72,10 @@ struct SearchView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
                     searchField
+
+                    if !trimmedQuery.isEmpty {
+                        verifiedFilter
+                    }
 
                     if trimmedQuery.isEmpty {
                         recentSection
@@ -215,9 +221,14 @@ struct SearchView: View {
 
     private var results: some View {
         let saved = libraryMatches
-        let artists = model.results.collections.filter { $0.kind == .artist }
+        let artists = model.results.collections.filter {
+            $0.kind == .artist && (!verifiedOnly || $0.isVerifiedArtist)
+        }
         let albums = model.results.collections.filter { $0.kind == .album }
         let playlists = model.results.collections.filter { $0.kind == .playlist }
+        let catalogTracks = model.results.tracks.filter {
+            !verifiedOnly || $0.verified
+        }
 
         return VStack(alignment: .leading, spacing: 26) {
             if !saved.isEmpty {
@@ -244,23 +255,23 @@ struct SearchView: View {
                 }
             }
 
-            if !model.results.tracks.isEmpty {
+            if !catalogTracks.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: "Songs") {
-                        Text("\(model.results.tracks.count)")
+                        Text("\(catalogTracks.count)")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
 
                     LazyVStack(spacing: 0) {
-                        ForEach(model.results.tracks) { track in
+                        ForEach(catalogTracks) { track in
                             CatalogTrackRow(
                                 track: track,
-                                queue: model.results.tracks,
+                                queue: catalogTracks,
                                 player: player,
                                 showNowPlaying: $showNowPlaying
                             )
-                            if track.id != model.results.tracks.last?.id {
+                            if track.id != catalogTracks.last?.id {
                                 Divider().opacity(0.35)
                             }
                         }
@@ -282,6 +293,30 @@ struct SearchView: View {
                 emptyResults
             }
         }
+    }
+
+    private var verifiedFilter: some View {
+        Button {
+            verifiedOnly.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
+                Text("Verified only")
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                Capsule().fill(
+                    verifiedOnly ? Color.primary.opacity(0.9) : Color.primary.opacity(0.06)
+                )
+            )
+            .foregroundStyle(verifiedOnly ? Color(uiColor: .systemBackground) : .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Verified only")
+        .accessibilityValue(verifiedOnly ? "On" : "Off")
+        .accessibilityHint("Shows official music and established artists only")
     }
 
     private func collectionSection(

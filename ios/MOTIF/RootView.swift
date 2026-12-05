@@ -4,6 +4,7 @@ import UIKit
 enum AppTab: String, Hashable {
     case forYou
     case newReleases
+    case podcasts
     case search
     case library
 }
@@ -268,6 +269,10 @@ struct RootView: View {
                     newReleasesTab
                 }
 
+                Tab("Podcasts", systemImage: "dot.radiowaves.left.and.right", value: AppTab.podcasts) {
+                    podcastsTab
+                }
+
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
                     libraryTab
                 }
@@ -292,6 +297,10 @@ struct RootView: View {
                 newReleasesTab
                     .tabItem { Label("New", systemImage: "sparkles.rectangle.stack") }
                     .tag(AppTab.newReleases)
+
+                podcastsTab
+                    .tabItem { Label("Podcasts", systemImage: "dot.radiowaves.left.and.right") }
+                    .tag(AppTab.podcasts)
 
                 libraryTab
                     .tabItem { Label("Library", systemImage: "square.stack") }
@@ -338,6 +347,19 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             currentID: player.current?.id,
             transitionSourceID: "now-playing-\(AppTab.newReleases.rawValue)",
+            transitionNamespace: playerTransition
+        ))
+    }
+
+    private var podcastsTab: some View {
+        PodcastsView(
+            showNowPlaying: playerPresented,
+            showsDoneButton: false
+        )
+        .modifier(MiniPlayerInset(
+            showNowPlaying: playerPresented,
+            currentID: player.current?.id,
+            transitionSourceID: "now-playing-\(AppTab.podcasts.rawValue)",
             transitionNamespace: playerTransition
         ))
     }

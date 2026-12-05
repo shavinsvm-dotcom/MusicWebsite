@@ -50,6 +50,7 @@ struct PodcastsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @Binding var showNowPlaying: Bool
+    var showsDoneButton = true
 
     @ObservedObject private var podcastLibrary = PodcastLibrary.shared
     @StateObject private var model = PodcastSearchModel()
@@ -97,9 +98,11 @@ struct PodcastsView: View {
                 model.search(value)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
+                if showsDoneButton {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { dismiss() }
+                            .fontWeight(.semibold)
+                    }
                 }
             }
         }

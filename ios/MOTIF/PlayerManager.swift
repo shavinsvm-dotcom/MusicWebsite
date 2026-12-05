@@ -446,6 +446,45 @@ final class PlayerManager: ObservableObject {
         updateNowPlaying()
     }
 
+    /// Stops playback and forgets the current song and queue. Used when the
+    /// listener resets all app data, so no row points at a deleted library.
+    func resetPlayback() {
+        pause()
+        streamResolutionTask?.cancel()
+        streamResolutionTask = nil
+        crossfadeTask?.cancel()
+        crossfadeTask = nil
+        tempoRestoreTask?.cancel()
+        tempoRestoreTask = nil
+        artworkPrefetchTask?.cancel()
+        artworkPrefetchTask = nil
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimerEnd = nil
+
+        player.replaceCurrentItem(with: nil)
+        fadePlayer.replaceCurrentItem(with: nil)
+        current = nil
+        queue = []
+        currentIndex = 0
+        navigationHistory.removeAll()
+        shuffleBag.removeAll()
+        preloadedNextID = nil
+        preloadedItem = nil
+        automixNextIndex = nil
+        isShuffled = false
+        repeatMode = .off
+        isDurationLoaded = false
+        duration = 0
+        progress.elapsed = 0
+        playbackError = nil
+
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        SharedNowPlaying.clear()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     func next() {
         advance(by: 1)
     }

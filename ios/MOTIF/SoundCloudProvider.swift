@@ -379,7 +379,8 @@ actor SoundCloudProvider {
             pageURL: pageURL,
             year: year(from: raw),
             plays: number(raw["playback_count"]),
-            explicit: (publisher?["explicit"] as? Bool) ?? false
+            explicit: (publisher?["explicit"] as? Bool) ?? false,
+            verified: (user?["verified"] as? Bool) ?? false
         )
     }
 

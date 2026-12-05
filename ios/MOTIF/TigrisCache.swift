@@ -16,6 +16,13 @@ actor TigrisCache {
         index = (UserDefaults.standard.dictionary(forKey: Self.indexKey) as? [String: String]) ?? [:]
     }
 
+    /// Forgets every cached provider recording. The stored copies belong to
+    /// the backend cache; playbacks simply resolve and store them again.
+    func reset() {
+        index.removeAll()
+        UserDefaults.standard.removeObject(forKey: Self.indexKey)
+    }
+
     /// The stored copy of this recording, when one exists.
     func storedURL(for track: Track) -> URL? {
         guard let id = Self.identifier(for: track),

@@ -282,6 +282,11 @@ final class PodcastLibrary: ObservableObject {
         }
     }
 
+    func reset() {
+        followed = []
+        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+    }
+
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: Self.storageKey),
               let decoded = try? JSONDecoder().decode([Podcast].self, from: data)

@@ -46,6 +46,7 @@ struct SettingsView: View {
     @State private var storageUsage: (library: Int64, downloads: Int64)?
     @State private var confirmRemoveDownloads = false
     @State private var confirmClearSavedCovers = false
+    @State private var confirmReset = false
     @State private var widgetRefreshNote: String?
     @State private var appGroupCopied = false
     @StateObject private var maintenance = LibraryMaintenance()
@@ -110,6 +111,24 @@ struct SettingsView: View {
             await maintenance.run(library: library, playingTrackID: playing)
             storageUsage = await library.storageUsage()
         }
+    }
+
+    private func resetAppData() {
+        player.resetPlayback()
+        library.resetAllData()
+        motionArtwork.clearSavedCovers()
+        PodcastLibrary.shared.reset()
+        ProfileStore.shared.signOut()
+        Task { await TigrisCache.shared.reset() }
+
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("motif.") {
+            defaults.removeObject(forKey: key)
+        }
+
+        storageUsage = (0, 0)
+        widgetRefreshNote = nil
+        dismiss()
     }
 
     private func findAnimatedCovers() {
@@ -390,6 +409,19 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button(role: .destructive) {
+                        confirmReset = true
+                    } label: {
+                        Label("Reset App Data", systemImage: "trash")
+                    }
+                    .accessibilityHint("Deletes your library, playlists, downloads and settings")
+                } header: {
+                    Label("Reset", systemImage: "arrow.counterclockwise")
+                } footer: {
+                    Text("Deletes every song, playlist, download, followed podcast, saved cover and setting on this device. This cannot be undone.")
+                }
+
+                Section {
                     LabeledContent("Version") {
                         Text(appVersion)
                             .foregroundStyle(.secondary)
@@ -432,6 +464,16 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("The songs stay in your library. Cloud songs will stream again; provider tracks can be downloaded again.")
+            }
+            .confirmationDialog(
+                "Reset all app data?",
+                isPresented: $confirmReset,
+                titleVisibility: .visible
+            ) {
+                Button("Reset Everything", role: .destructive, action: resetAppData)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your library, playlists, downloads, followed podcasts, saved covers and settings will be deleted. This cannot be undone.")
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
