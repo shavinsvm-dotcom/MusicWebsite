@@ -54,6 +54,10 @@ actor TigrisCache {
             }
             defer { try? FileManager.default.removeItem(at: fileURL) }
 
+            // Songs that end in minutes of dead air are trimmed once here, so
+            // every later play comes from a copy that ends with the music.
+            _ = await SilenceTrimmer.trimTrailingSilence(at: fileURL)
+
             let key = "cache/\(Self.key(for: id)).\(Self.fileExtension(for: resolved))"
             let remote = try await TigrisAPI.uploadAudio(
                 fileURL: fileURL,

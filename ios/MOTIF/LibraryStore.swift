@@ -658,6 +658,9 @@ final class LibraryStore: ObservableObject {
             }
 
             guard !Task.isCancelled else { throw CancellationError() }
+            if !stream.isHLS {
+                _ = await SilenceTrimmer.trimTrailingSilence(at: temporaryURL)
+            }
             try mediaCache.store(
                 track: track,
                 fileURL: temporaryURL,

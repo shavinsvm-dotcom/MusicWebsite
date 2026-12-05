@@ -605,6 +605,7 @@ struct CatalogCollectionView: View {
     @Binding var showNowPlaying: Bool
 
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var library: LibraryStore
     @StateObject private var model = CatalogCollectionModel()
     @State private var artworkURL: URL?
 
@@ -725,18 +726,36 @@ struct CatalogCollectionView: View {
                 .padding(.horizontal, 20)
 
             if let details = model.details, !details.tracks.isEmpty {
-                LiltPrimaryButton(
-                    title: "Play",
-                    systemImage: "play.fill",
-                    expands: false,
-                    accessibilityLabel: "Play \(collection.title)"
-                ) {
-                    guard let first = details.tracks.first else { return }
-                    player.play(
-                        first.track,
-                        queue: details.tracks.map(\.track)
-                    )
-                    showNowPlaying = true
+                HStack(spacing: 10) {
+                    LiltPrimaryButton(
+                        title: "Play",
+                        systemImage: "play.fill",
+                        expands: false,
+                        accessibilityLabel: "Play \(collection.title)"
+                    ) {
+                        guard let first = details.tracks.first else { return }
+                        player.play(
+                            first.track,
+                            queue: details.tracks.map(\.track)
+                        )
+                        showNowPlaying = true
+                    }
+
+                    if collection.kind == .album || collection.kind == .playlist {
+                        GlassActionButton(
+                            title: albumDownloadTitle(details.tracks),
+                            systemImage: albumIsDownloaded(details.tracks)
+                                ? "checkmark.circle"
+                                : "arrow.down.circle",
+                            accessibilityLabel: "Download \(collection.title) for offline"
+                        ) {
+                            downloadAlbum(details.tracks)
+                        }
+                        .disabled(
+                            albumIsDownloaded(details.tracks)
+                                || albumIsDownloading(details.tracks)
+                        )
+                    }
                 }
                 .padding(.top, 6)
             }
@@ -744,6 +763,29 @@ struct CatalogCollectionView: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
         .padding(.bottom, 22)
+    }
+
+    private func albumIsDownloaded(_ tracks: [CatalogTrack]) -> Bool {
+        let downloadables = tracks.map(\.track).filter(\.isDownloadable)
+        guard !downloadables.isEmpty else { return false }
+        return downloadables.allSatisfy { library.isDownloaded($0) }
+    }
+
+    private func albumIsDownloading(_ tracks: [CatalogTrack]) -> Bool {
+        tracks.map(\.track).contains { library.isDownloading($0) }
+    }
+
+    private func albumDownloadTitle(_ tracks: [CatalogTrack]) -> String {
+        if albumIsDownloaded(tracks) { return "Downloaded" }
+        if albumIsDownloading(tracks) { return "Downloading" }
+        return "Download"
+    }
+
+    private func downloadAlbum(_ tracks: [CatalogTrack]) {
+        let songs = tracks.map(\.track).filter(\.isDownloadable)
+        guard !songs.isEmpty else { return }
+        library.add(songs)
+        Task { await library.downloadAll(songs) }
     }
 
     private var headerSubtitle: String {
