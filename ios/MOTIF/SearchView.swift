@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Which slice of the catalog a search shows. The chips sit in one row so a
+/// Which slice of the catalog a search shows. The tabs sit in one row so a
 /// query never has to be retyped to look at another kind of result.
 enum SearchCategory: String, CaseIterable, Identifiable {
     case all
@@ -17,15 +17,6 @@ enum SearchCategory: String, CaseIterable, Identifiable {
         case .artists: return "Artists"
         case .albums: return "Albums"
         case .songs: return "Songs"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .all: return "square.grid.2x2"
-        case .artists: return "music.mic"
-        case .albums: return "square.stack"
-        case .songs: return "music.note"
         }
     }
 
@@ -121,10 +112,25 @@ final class CatalogSearchModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
-    private var searchTask: Task<Void, Never>?
+    private struct CacheEntry {
+        let results: CatalogSearchResults
+        let verifiedArtists: Set<String>
+        let storedAt: Date
+    }
 
+    private var searchTask: Task<Void, Never>?
+    private var cache: [String: CacheEntry] = [:]
+    private var cacheOrder: [String] = []
+    private let cacheLifetime: TimeInterval = 300
+    private let cacheLimit = 24
+
+    /// The catalog fans out to both providers at once, so the wait is already
+    /// one round trip. A shorter debounce makes typing feel immediate, and the
+    /// result cache resolves backspacing, re-typing and recent terms without
+    /// touching the network again.
     func search(_ rawQuery: String) {
         searchTask?.cancel()
+
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count >= 2 else {
             results = CatalogSearchResults()
@@ -134,11 +140,24 @@ final class CatalogSearchModel: ObservableObject {
             return
         }
 
+        let key = query.lowercased()
+        if let cached = cache[key],
+           Date().timeIntervalSince(cached.storedAt) < cacheLifetime {
+            results = cached.results
+            verifiedArtists = cached.verifiedArtists
+            isLoading = false
+            errorMessage = nil
+            touchCache(key)
+            return
+        }
+
         isLoading = true
         errorMessage = nil
+
         searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
+
             do {
                 let next = try await CatalogClient.shared.search(query)
                 guard !Task.isCancelled else { return }
@@ -148,11 +167,15 @@ final class CatalogSearchModel: ObservableObject {
                 let names = next.collections
                     .filter { $0.kind == .artist }
                     .map(\.title)
-                if !names.isEmpty {
-                    let verified = await ArtistVerifier.shared.verifiedArtists(names)
-                    guard !Task.isCancelled else { return }
-                    self?.verifiedArtists = verified
+                let verified: Set<String>
+                if names.isEmpty {
+                    verified = []
+                } else {
+                    verified = await ArtistVerifier.shared.verifiedArtists(names)
                 }
+                guard !Task.isCancelled else { return }
+                self?.verifiedArtists = verified
+                self?.store(next, verifiedArtists: verified, for: key)
             } catch is CancellationError {
                 return
             } catch {
@@ -162,6 +185,28 @@ final class CatalogSearchModel: ObservableObject {
                 self?.isLoading = false
             }
         }
+    }
+
+    private func store(
+        _ results: CatalogSearchResults,
+        verifiedArtists: Set<String>,
+        for key: String
+    ) {
+        cache[key] = CacheEntry(
+            results: results,
+            verifiedArtists: verifiedArtists,
+            storedAt: Date()
+        )
+        touchCache(key)
+
+        while cacheOrder.count > cacheLimit {
+            cache.removeValue(forKey: cacheOrder.removeFirst())
+        }
+    }
+
+    private func touchCache(_ key: String) {
+        cacheOrder.removeAll { $0 == key }
+        cacheOrder.append(key)
     }
 }
 
@@ -198,16 +243,20 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    filterBar
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if !trimmedQuery.isEmpty {
+                        filterBar
+                    }
 
                     if trimmedQuery.isEmpty {
                         recentSection
                         hint
-                    } else if model.isLoading {
-                        CatalogLoadingView()
+                    } else if trimmedQuery.count < 2 {
+                        keepTyping
                     } else if let error = model.errorMessage {
                         catalogError(error)
+                    } else if model.isLoading && model.results.isEmpty {
+                        loading
                     } else {
                         results
                     }
@@ -247,31 +296,54 @@ struct SearchView: View {
         guard let pending = pendingQuery, !pending.isEmpty else { return }
         pendingQuery = nil
         query = pending
-        model.search(pending)
     }
 
-    /// One row of filters above the results: the three catalog kinds plus the
-    /// verified-only switch that used to live inside the search field.
+    /// A quiet, Podcasts-style filter row: plain words with an underline for
+    /// the selected kind instead of a row of glass pills.
     private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(SearchCategory.allCases) { option in
-                    categoryChip(option)
-                }
-
-                Rectangle()
-                    .fill(Color.primary.opacity(0.10))
-                    .frame(width: 1, height: 18)
-                    .padding(.horizontal, 2)
-                    .accessibilityHidden(true)
-
-                verifiedChip
+        HStack(alignment: .bottom, spacing: 16) {
+            ForEach(SearchCategory.allCases) { option in
+                categoryTab(option)
             }
-            .padding(.vertical, 1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(MotifMotion.control) {
+                    verifiedOnly.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Verified")
+                        .font(.system(size: 13, weight: verifiedOnly ? .semibold : .regular))
+                }
+                .foregroundStyle(verifiedOnly ? Color.primary : Color.secondary)
+                .padding(.bottom, 7)
+                .frame(minHeight: 44, alignment: .bottom)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Verified only")
+            .accessibilityValue(verifiedOnly ? "On" : "Off")
+            .accessibilityHint("Shows official music and established artists only")
+        }
+        .padding(.bottom, 3)
+        .overlay(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                Divider().opacity(0.35)
+                if model.isLoading {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(.primary)
+                        .accessibilityLabel("Updating results")
+                }
+            }
         }
     }
 
-    private func categoryChip(_ option: SearchCategory) -> some View {
+    private func categoryTab(_ option: SearchCategory) -> some View {
         let isActive = category == option
 
         return Button {
@@ -279,95 +351,80 @@ struct SearchView: View {
                 categoryRaw = option.rawValue
             }
         } label: {
-            filterChipLabel(
-                title: option.title,
-                systemImage: option.systemImage,
-                isOn: isActive
-            )
+            VStack(spacing: 5) {
+                Text(option.title)
+                    .font(.system(size: 14, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                Capsule()
+                    .fill(isActive ? Color.primary : Color.clear)
+                    .frame(height: 2)
+            }
+            .frame(minHeight: 44, alignment: .bottom)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(MotifPressStyle(scale: 0.95, opacity: 0.92))
+        .buttonStyle(.plain)
         .accessibilityLabel(option.title)
         .accessibilityValue(isActive ? "Selected" : "Not selected")
-    }
-
-    private var verifiedChip: some View {
-        Button {
-            withAnimation(MotifMotion.control) {
-                verifiedOnly.toggle()
-            }
-        } label: {
-            filterChipLabel(
-                title: "Verified",
-                systemImage: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal",
-                isOn: verifiedOnly
-            )
-        }
-        .buttonStyle(MotifPressStyle(scale: 0.95, opacity: 0.92))
-        .accessibilityLabel("Verified only")
-        .accessibilityValue(verifiedOnly ? "On" : "Off")
-        .accessibilityHint("Shows official music and established artists only")
-    }
-
-    /// One glass capsule for every filter. `isOn` adds the filled tint and
-    /// full-strength text that marks an active filter.
-    private func filterChipLabel(
-        title: String,
-        systemImage: String,
-        isOn: Bool
-    ) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-        }
-        .foregroundStyle(isOn ? Color.primary : Color.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background {
-            if isOn {
-                Capsule().fill(Color.primary.opacity(0.12))
-            }
-        }
-        .nativeGlass(Capsule(), interactive: true)
-        .contentShape(Capsule())
     }
 
     @ViewBuilder
     private var recentSection: some View {
         if !recentSearches.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionHeader(title: "Recent") {
-                    GlassActionButton(
-                        title: "Clear",
-                        systemImage: "xmark",
-                        accessibilityLabel: "Clear recent searches"
-                    ) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    SectionTitle(title: "Recent")
+                    Spacer(minLength: 0)
+                    Button("Clear") {
                         recentSearches = []
                         UserDefaults.standard.removeObject(
                             forKey: "motif.catalog.recentSearches"
                         )
                     }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Clear recent searches")
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(recentSearches, id: \.self) { term in
-                            Button {
-                                query = term
-                            } label: {
+                VStack(spacing: 0) {
+                    ForEach(recentSearches, id: \.self) { term in
+                        Button {
+                            query = term
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 30, height: 30)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+
                                 Text(term)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: 16, weight: .medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .nativeGlass(Capsule(), interactive: true)
+
+                                Spacer(minLength: 8)
+
+                                Image(systemName: "arrow.up.left")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
                             }
-                            .buttonStyle(MotifPressStyle(scale: 0.95))
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if term != recentSearches.last {
+                            Divider()
+                                .opacity(0.3)
+                                .padding(.leading, 42)
                         }
                     }
-                    .padding(.vertical, 2)
                 }
             }
         }
@@ -375,16 +432,34 @@ struct SearchView: View {
 
     private var hint: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Find anything.")
-                .font(.system(size: 24, weight: .semibold))
-                .tracking(-0.5)
+            Text("Search Lilt")
+                .font(.system(size: 17, weight: .semibold))
 
-            Text("Your saved songs, and the whole catalog.")
-                .font(.subheadline)
+            Text("Artists, albums, songs and playlists from YouTube Music and SoundCloud, plus your saved tracks.")
+                .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, recentSearches.isEmpty ? 12 : 4)
+    }
+
+    private var keepTyping: some View {
+        Text("Keep typing to search the catalog.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.top, 2)
+    }
+
+    private var loading: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Searching the catalog…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 4)
     }
 
     private var libraryMatches: [Track] {

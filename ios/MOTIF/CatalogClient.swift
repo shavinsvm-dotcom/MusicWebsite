@@ -16,9 +16,18 @@ actor CatalogClient {
         guard query.count >= 2 else { return CatalogSearchResults() }
 
         async let youtubeResult = youtube.search(query)
-        async let soundCloudHits = soundcloud.searchHits(query)
-        async let soundCloudArtists = soundcloud.searchArtists(query)
-        async let soundCloudPlaylists = soundcloud.searchPlaylists(query)
+
+        // Supplementary SoundCloud rows are time-boxed so a slow endpoint can
+        // never hold the YouTube results hostage. All three still start now.
+        async let soundCloudHits = timed(seconds: 3) {
+            try await self.soundcloud.searchHits(query)
+        }
+        async let soundCloudArtists = timed(seconds: 3) {
+            try await self.soundcloud.searchArtists(query)
+        }
+        async let soundCloudPlaylists = timed(seconds: 3) {
+            try await self.soundcloud.searchPlaylists(query)
+        }
 
         var results = CatalogSearchResults()
         var youtubeError: Error?
@@ -33,12 +42,16 @@ actor CatalogClient {
             youtubeError = error
         }
 
-        let hits = (try? await soundCloudHits) ?? []
-        if let artists = try? await soundCloudArtists {
-            collections.append(contentsOf: artists)
+        let hits = (await soundCloudHits) ?? []
+
+        let artistCollections = await soundCloudArtists
+        if let artistCollections {
+            collections.append(contentsOf: artistCollections)
         }
-        if let playlists = try? await soundCloudPlaylists {
-            collections.append(contentsOf: playlists)
+
+        let playlistCollections = await soundCloudPlaylists
+        if let playlistCollections {
+            collections.append(contentsOf: playlistCollections)
         }
 
         if youtubeTracks.isEmpty, hits.isEmpty, collections.isEmpty, let youtubeError {

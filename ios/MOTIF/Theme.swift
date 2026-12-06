@@ -377,10 +377,10 @@ extension View {
         modifier(ScreenEntrance())
     }
 
-    /// TabView swaps pages without animating them. Each page settles in with a
-    /// short fade and rise when it becomes the selected tab.
-    func pageArrival(isSelected: Bool) -> some View {
-        modifier(PageArrival(isSelected: isSelected))
+    /// TabView swaps pages without animating them. Each page pulls into focus
+    /// from a soft blur when it becomes the selected tab.
+    func pageBlur(isSelected: Bool) -> some View {
+        modifier(PageBlur(isSelected: isSelected))
     }
 
     @ViewBuilder
@@ -457,28 +457,28 @@ private struct ScreenEntrance: ViewModifier {
     }
 }
 
-/// The incoming tab fades in and rises a few points. Only the selected page
-/// animates, so leaving a tab stays instant and the tab bar keeps its own
-/// system transition. Reduce Motion swaps pages immediately.
-private struct PageArrival: ViewModifier {
+/// The incoming tab focuses in from a blur. Only the selected page animates,
+/// so leaving a tab stays instant and the tab bar keeps its own system
+/// transition. Reduce Motion swaps pages immediately.
+private struct PageBlur: ViewModifier {
     let isSelected: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var visible = false
+    @State private var focused = false
     @State private var run = 0
 
     func body(content: Content) -> some View {
         content
-            .opacity(visible ? 1 : 0)
-            .offset(y: visible ? 0 : 8)
+            .blur(radius: isSelected && !focused ? 12 : 0)
+            .scaleEffect(isSelected && !focused ? 1.012 : 1)
             .onChange(of: isSelected) { selected in
                 if selected {
                     arrive()
                 } else {
                     // Reset while the page is offscreen so returning never
-                    // leaks a frame of the finished page before the arrival.
+                    // leaks a frame of the finished page before the focus pull.
                     run += 1
-                    visible = false
+                    focused = false
                 }
             }
             .onAppear {
@@ -489,20 +489,20 @@ private struct PageArrival: ViewModifier {
 
     private func arrive() {
         guard !reduceMotion else {
-            visible = true
+            focused = true
             return
         }
 
         run += 1
         let currentRun = run
-        visible = false
+        focused = false
 
         Task { @MainActor in
-            // Let the swap commit first, then play the arrival from zero.
+            // Let the swap commit first, then pull focus from the blur.
             await Task.yield()
             guard currentRun == run else { return }
             withAnimation(MotifMotion.page) {
-                visible = true
+                focused = true
             }
         }
     }
@@ -528,8 +528,8 @@ enum MotifMotion {
         }
     }
 
-    /// Tab pages arrive a little quicker than a full settle so switching never
-    /// feels like waiting for an animation.
+    /// Tab pages focus in a little quicker than a full settle so switching
+    /// never feels like waiting for an animation.
     static var page: Animation {
         if #available(iOS 17.0, *) {
             return .smooth(duration: 0.26)

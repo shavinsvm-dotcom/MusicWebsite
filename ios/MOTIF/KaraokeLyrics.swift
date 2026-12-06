@@ -1,9 +1,9 @@
 import Foundation
 import SwiftUI
 
-/// The active line built from one view per timed word. Each word's bright copy
-/// is revealed left to right as its own start/end window passes, so held
-/// syllables sweep instead of snapping from grey to white.
+/// The active line built from one view per timed word, and one view per letter
+/// inside each word. Letters fill, grow and glow as they are sung, so the line
+/// moves like Apple Music's karaoke instead of switching whole words on.
 struct KaraokeLine: View {
     @EnvironmentObject private var progress: PlaybackProgress
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -30,7 +30,9 @@ struct KaraokeLine: View {
             ForEach(pieces) { piece in
                 KaraokeWord(
                     text: piece.text,
-                    fill: fill(for: piece, at: time),
+                    start: piece.start,
+                    end: piece.end,
+                    time: time,
                     fontSize: fontSize,
                     weight: weight,
                     reducesMotion: reduceMotion
@@ -60,36 +62,223 @@ struct KaraokeLine: View {
             )
         }
     }
+}
 
-    private func fill(for piece: Piece, at time: TimeInterval) -> Double {
-        if time >= piece.end { return 1 }
-        if time <= piece.start { return 0 }
-        return min(max((time - piece.start) / max(piece.end - piece.start, 0.08), 0), 1)
+/// One word split into letters. Every letter owns a slice of the word's
+/// timing, so a long syllable fills across its letters instead of jumping at
+/// the word boundary. Letters being sung, or sung a moment ago, grow and glow;
+/// the tail keeps several letters lit through fast passages.
+struct KaraokeWord: View {
+    let text: String
+    let start: TimeInterval
+    let end: TimeInterval
+    let time: TimeInterval
+    let fontSize: CGFloat
+    let weight: Font.Weight
+    let reducesMotion: Bool
+
+    private struct Letter: Identifiable {
+        let id: Int
+        let character: String
+        let start: TimeInterval
+        let end: TimeInterval
+    }
+
+    var body: some View {
+        if complexScript {
+            KaraokeWholeWord(
+                text: text,
+                fill: wordFill,
+                glow: wordGlow,
+                fontSize: fontSize,
+                weight: weight,
+                reducesMotion: reducesMotion,
+                isRightToLeft: isRightToLeft
+            )
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: -0.35) {
+                ForEach(letters) { letter in
+                    KaraokeLetter(
+                        character: letter.character,
+                        fill: fill(for: letter),
+                        glow: glows(letter) ? glow(for: letter) : 0,
+                        fontSize: fontSize,
+                        weight: weight,
+                        reducesMotion: reducesMotion
+                    )
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private var letters: [Letter] {
+        let characters = Array(text)
+        guard !characters.isEmpty else { return [] }
+
+        let span = max(end - start, 0.08)
+        let step = span / Double(characters.count)
+
+        return characters.enumerated().map { index, character in
+            Letter(
+                id: index,
+                character: String(character),
+                start: start + step * Double(index),
+                end: start + step * Double(index + 1)
+            )
+        }
+    }
+
+    private func fill(for letter: Letter) -> Double {
+        if time >= letter.end { return 1 }
+        if time <= letter.start { return 0 }
+        return min(max((time - letter.start) / max(letter.end - letter.start, 0.04), 0), 1)
+    }
+
+    private func glow(for letter: Letter) -> Double {
+        guard time >= letter.start else { return 0 }
+
+        let sung = min(
+            max((time - letter.start) / max(letter.end - letter.start, 0.04), 0),
+            1
+        )
+        let singing = time <= letter.end ? 1.0 : 0.0
+        let tail = max(0, min(1, 1 - (time - letter.end) / 0.42))
+        return max(singing * (0.35 + 0.65 * sung), tail)
+    }
+
+    /// Punctuation still fills with the word, but only letters and numbers grow
+    /// and glow; a comma should not pulse like a syllable.
+    private func glows(_ letter: Letter) -> Bool {
+        guard let first = letter.character.first else { return false }
+        return first.isLetter || first.isNumber
+    }
+
+    /// Splitting scripts that join or reorder glyphs into one Text per letter
+    /// breaks their shaping. Those words keep the whole-word sweep instead.
+    private var complexScript: Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x0590...0x08FF,   // Hebrew, Arabic, Syriac, Thaana, NKo
+                 0x0900...0x0DFF,   // Devanagari through Sinhala
+                 0x0E00...0x0EFF,   // Thai and Lao
+                 0x0F00...0x0FFF,   // Tibetan
+                 0x1000...0x109F,   // Myanmar
+                 0x1780...0x17FF,   // Khmer
+                 0x1800...0x18AF,   // Mongolian
+                 0x1B00...0x1B7F,   // Balinese
+                 0xFB1D...0xFDFF,   // Hebrew and Arabic presentation forms
+                 0xFE70...0xFEFF:   // Arabic presentation forms
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private var isRightToLeft: Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x0590...0x05FF,
+                 0x0600...0x08FF,
+                 0xFB1D...0xFDFF,
+                 0xFE70...0xFEFF:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private var wordFill: Double {
+        if time >= end { return 1 }
+        if time <= start { return 0 }
+        return min(max((time - start) / max(end - start, 0.08), 0), 1)
+    }
+
+    private var wordGlow: Double {
+        guard time >= start else { return 0 }
+        if time <= end {
+            return 0.35 + 0.65 * wordFill
+        }
+        return max(0, min(1, 1 - (time - end) / 0.42))
     }
 }
 
-/// One word drawn twice: a dim base and a bright copy revealed by a leading
-/// mask. The mask is the only thing that moves, so the fill reads like ink
-/// being painted into the letters.
-struct KaraokeWord: View {
-    let text: String
+/// One letter drawn twice: a dim base and a bright copy revealed by a leading
+/// mask. The active letter also scales up and carries two soft shadows, which
+/// is the glow that travels along the line.
+struct KaraokeLetter: View {
+    let character: String
     let fill: Double
+    let glow: Double
     let fontSize: CGFloat
     let weight: Font.Weight
     let reducesMotion: Bool
 
     var body: some View {
+        let energy = CGFloat(glow)
+
         ZStack(alignment: .leading) {
-            word.opacity(0.38)
-            word.mask(alignment: .leading) {
+            glyph.opacity(0.38)
+            glyph.mask(alignment: .leading) {
                 Rectangle()
                     .scaleEffect(x: max(fill, 0.001), anchor: .leading)
                     .animation(
-                        reducesMotion ? nil : .linear(duration: 0.24),
+                        reducesMotion ? nil : .linear(duration: 0.2),
                         value: fill
                     )
             }
         }
+        .scaleEffect(1 + 0.14 * energy, anchor: .center)
+        .modifier(KaraokeGlow(intensity: glow))
+        .animation(
+            reducesMotion ? nil : .easeOut(duration: 0.18),
+            value: glow
+        )
+        .fixedSize()
+    }
+
+    private var glyph: some View {
+        Text(character)
+            .font(.system(size: fontSize, weight: weight, design: .serif))
+            .foregroundStyle(.white)
+    }
+}
+
+/// A word that must stay one Text so the system can shape and join its glyphs.
+/// It keeps a word-level fill and glow instead of the per-letter effects.
+private struct KaraokeWholeWord: View {
+    let text: String
+    let fill: Double
+    let glow: Double
+    let fontSize: CGFloat
+    let weight: Font.Weight
+    let reducesMotion: Bool
+    let isRightToLeft: Bool
+
+    var body: some View {
+        let alignment: Alignment = isRightToLeft ? .trailing : .leading
+        let anchor: UnitPoint = isRightToLeft ? .trailing : .leading
+        let energy = CGFloat(glow)
+
+        ZStack(alignment: alignment) {
+            word.opacity(0.38)
+            word.mask(alignment: alignment) {
+                Rectangle()
+                    .scaleEffect(x: max(fill, 0.001), anchor: anchor)
+                    .animation(
+                        reducesMotion ? nil : .linear(duration: 0.2),
+                        value: fill
+                    )
+            }
+        }
+        .scaleEffect(1 + 0.12 * energy, anchor: .center)
+        .modifier(KaraokeGlow(intensity: glow))
+        .animation(
+            reducesMotion ? nil : .easeOut(duration: 0.18),
+            value: glow
+        )
         .fixedSize()
     }
 
@@ -98,7 +287,30 @@ struct KaraokeWord: View {
             .font(.system(size: fontSize, weight: weight, design: .serif))
             .tracking(-0.35)
             .foregroundStyle(.white)
-            .fixedSize()
+    }
+}
+
+/// Shadows are only attached while a glyph is actually glowing. Dozens of
+/// letter views sit on the active line, and dark glyphs must not pay for a
+/// blur pass they cannot show.
+private struct KaraokeGlow: ViewModifier {
+    let intensity: Double
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if intensity > 0.001 {
+            content
+                .shadow(
+                    color: .white.opacity(0.55 * intensity),
+                    radius: 7 * CGFloat(intensity)
+                )
+                .shadow(
+                    color: .white.opacity(0.26 * intensity),
+                    radius: 16 * CGFloat(intensity)
+                )
+        } else {
+            content
+        }
     }
 }
 
