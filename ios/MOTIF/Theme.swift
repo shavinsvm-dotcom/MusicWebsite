@@ -377,6 +377,12 @@ extension View {
         modifier(ScreenEntrance())
     }
 
+    /// TabView swaps pages without animating them. Each page settles in with a
+    /// short fade and rise when it becomes the selected tab.
+    func pageArrival(isSelected: Bool) -> some View {
+        modifier(PageArrival(isSelected: isSelected))
+    }
+
     @ViewBuilder
     func motifReplace() -> some View {
         if #available(iOS 17.0, *) {
@@ -451,6 +457,57 @@ private struct ScreenEntrance: ViewModifier {
     }
 }
 
+/// The incoming tab fades in and rises a few points. Only the selected page
+/// animates, so leaving a tab stays instant and the tab bar keeps its own
+/// system transition. Reduce Motion swaps pages immediately.
+private struct PageArrival: ViewModifier {
+    let isSelected: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    @State private var run = 0
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 8)
+            .onChange(of: isSelected) { selected in
+                if selected {
+                    arrive()
+                } else {
+                    // Reset while the page is offscreen so returning never
+                    // leaks a frame of the finished page before the arrival.
+                    run += 1
+                    visible = false
+                }
+            }
+            .onAppear {
+                guard isSelected else { return }
+                arrive()
+            }
+    }
+
+    private func arrive() {
+        guard !reduceMotion else {
+            visible = true
+            return
+        }
+
+        run += 1
+        let currentRun = run
+        visible = false
+
+        Task { @MainActor in
+            // Let the swap commit first, then play the arrival from zero.
+            await Task.yield()
+            guard currentRun == run else { return }
+            withAnimation(MotifMotion.page) {
+                visible = true
+            }
+        }
+    }
+}
+
 /// Motion tokens shared by the player and controls. Apple's spring presets
 /// settle predictably without the visible overshoot that makes a control feel
 /// jerky; the hand-tuned springs are only a fallback for iOS 16.
@@ -468,6 +525,16 @@ enum MotifMotion {
             return .smooth(duration: 0.32)
         } else {
             return .easeInOut(duration: 0.28)
+        }
+    }
+
+    /// Tab pages arrive a little quicker than a full settle so switching never
+    /// feels like waiting for an animation.
+    static var page: Animation {
+        if #available(iOS 17.0, *) {
+            return .smooth(duration: 0.26)
+        } else {
+            return .easeOut(duration: 0.22)
         }
     }
 

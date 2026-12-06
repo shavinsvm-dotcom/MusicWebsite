@@ -1,6 +1,49 @@
 import SwiftUI
 import UIKit
 
+/// Which slice of the catalog a search shows. The chips sit in one row so a
+/// query never has to be retyped to look at another kind of result.
+enum SearchCategory: String, CaseIterable, Identifiable {
+    case all
+    case artists
+    case albums
+    case songs
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .artists: return "Artists"
+        case .albums: return "Albums"
+        case .songs: return "Songs"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .artists: return "music.mic"
+        case .albums: return "square.stack"
+        case .songs: return "music.note"
+        }
+    }
+
+    var emptyNoun: String {
+        switch self {
+        case .artists: return "artists"
+        case .albums: return "albums"
+        case .songs: return "songs"
+        case .all: return "results"
+        }
+    }
+
+    var showsArtists: Bool { self == .all || self == .artists }
+    var showsAlbums: Bool { self == .all || self == .albums }
+    var showsSongs: Bool { self == .all || self == .songs }
+    var showsPlaylists: Bool { self == .all }
+}
+
 /// YouTube search rows do not carry a verified badge, so artist names are
 /// cross-checked against Deezer's public artist directory. A cached exact-name
 /// match is the only thing that lets a YouTube artist through the filter.
@@ -131,14 +174,18 @@ struct SearchView: View {
     @Binding var pendingQuery: String?
 
     @StateObject private var model = CatalogSearchModel()
-    @FocusState private var searchFocused: Bool
     @State private var query = ""
     @AppStorage("motif.search.verifiedOnly.v2") private var verifiedOnly = true
+    @AppStorage("motif.search.category.v1") private var categoryRaw = SearchCategory.all.rawValue
     @State private var recentSearches: [String] =
         UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var category: SearchCategory {
+        SearchCategory(rawValue: categoryRaw) ?? .all
     }
 
     private var columns: [GridItem] {
@@ -152,7 +199,7 @@ struct SearchView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    searchField
+                    filterBar
 
                     if trimmedQuery.isEmpty {
                         recentSection
@@ -185,6 +232,13 @@ struct SearchView: View {
                 applyPendingSearch()
             }
         }
+        // The search tab's own stack owns the field. On iOS 26 the isolated
+        // search circle expands into this field and the tab bar collapses;
+        // earlier versions keep the field pinned to the navigation drawer.
+        .modifier(CatalogSearchField(query: $query))
+        .onSubmit(of: .search) {
+            remember(trimmedQuery)
+        }
     }
 
     /// "New releases" hands its album to the search tab, which opens with the
@@ -196,48 +250,87 @@ struct SearchView: View {
         model.search(pending)
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            TextField("Artists, songs, albums, playlists", text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($searchFocused)
-                .onSubmit {
-                    remember(trimmedQuery)
+    /// One row of filters above the results: the three catalog kinds plus the
+    /// verified-only switch that used to live inside the search field.
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SearchCategory.allCases) { option in
+                    categoryChip(option)
                 }
 
-            Button {
-                verifiedOnly.toggle()
-            } label: {
-                Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(verifiedOnly ? .primary : .tertiary)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(width: 1, height: 18)
+                    .padding(.horizontal, 2)
+                    .accessibilityHidden(true)
+
+                verifiedChip
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Verified only")
-            .accessibilityValue(verifiedOnly ? "On" : "Off")
-            .accessibilityHint("Shows official music and established artists only")
+            .padding(.vertical, 1)
+        }
+    }
 
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+    private func categoryChip(_ option: SearchCategory) -> some View {
+        let isActive = category == option
+
+        return Button {
+            withAnimation(MotifMotion.control) {
+                categoryRaw = option.rawValue
+            }
+        } label: {
+            filterChipLabel(
+                title: option.title,
+                systemImage: option.systemImage,
+                isOn: isActive
+            )
+        }
+        .buttonStyle(MotifPressStyle(scale: 0.95, opacity: 0.92))
+        .accessibilityLabel(option.title)
+        .accessibilityValue(isActive ? "Selected" : "Not selected")
+    }
+
+    private var verifiedChip: some View {
+        Button {
+            withAnimation(MotifMotion.control) {
+                verifiedOnly.toggle()
+            }
+        } label: {
+            filterChipLabel(
+                title: "Verified",
+                systemImage: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal",
+                isOn: verifiedOnly
+            )
+        }
+        .buttonStyle(MotifPressStyle(scale: 0.95, opacity: 0.92))
+        .accessibilityLabel("Verified only")
+        .accessibilityValue(verifiedOnly ? "On" : "Off")
+        .accessibilityHint("Shows official music and established artists only")
+    }
+
+    /// One glass capsule for every filter. `isOn` adds the filled tint and
+    /// full-strength text that marks an active filter.
+    private func filterChipLabel(
+        title: String,
+        systemImage: String,
+        isOn: Bool
+    ) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(isOn ? Color.primary : Color.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background {
+            if isOn {
+                Capsule().fill(Color.primary.opacity(0.12))
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .nativeGlass(Capsule())
+        .nativeGlass(Capsule(), interactive: true)
+        .contentShape(Capsule())
     }
 
     @ViewBuilder
@@ -309,19 +402,25 @@ struct SearchView: View {
     }
 
     private var results: some View {
-        let saved = libraryMatches
-        let artists = model.results.collections.filter {
+        let saved: [Track] = category.showsSongs ? libraryMatches : []
+        let artists: [CatalogCollection] = category.showsArtists ? model.results.collections.filter {
             $0.kind == .artist && (!verifiedOnly || isVerifiedArtist($0))
-        }
-        let albums = model.results.collections.filter {
+        } : []
+        let albums: [CatalogCollection] = category.showsAlbums ? model.results.collections.filter {
             $0.kind == .album && (!verifiedOnly || $0.isVerified)
-        }
-        let playlists = model.results.collections.filter {
+        } : []
+        let playlists: [CatalogCollection] = category.showsPlaylists ? model.results.collections.filter {
             $0.kind == .playlist && (!verifiedOnly || $0.isVerified)
-        }
-        let catalogTracks = model.results.tracks.filter {
+        } : []
+        let catalogTracks: [CatalogTrack] = category.showsSongs ? model.results.tracks.filter {
             !verifiedOnly || $0.verified
-        }
+        } : []
+
+        let hasVisibleResults = !saved.isEmpty
+            || !artists.isEmpty
+            || !albums.isEmpty
+            || !playlists.isEmpty
+            || !catalogTracks.isEmpty
 
         return VStack(alignment: .leading, spacing: 26) {
             if !saved.isEmpty {
@@ -382,8 +481,12 @@ struct SearchView: View {
                 collectionSection(title: "Playlists", collections: playlists)
             }
 
-            if saved.isEmpty && model.results.isEmpty {
-                emptyResults
+            if !hasVisibleResults {
+                if model.results.isEmpty {
+                    emptyResults
+                } else {
+                    filteredEmptyResults
+                }
             }
         }
     }
@@ -463,6 +566,53 @@ struct SearchView: View {
         .padding(.top, 4)
     }
 
+    /// The catalog answered, but the active filter leaves nothing to show.
+    /// Offer the one tap that brings the other matches back.
+    private var filteredEmptyResults: some View {
+        let onlyVerifiedHidEverything = category == .all && verifiedOnly
+
+        let title: String
+        let detail: String
+        if onlyVerifiedHidEverything {
+            title = "No verified matches for “\(trimmedQuery)”."
+            detail = "Turn off Verified to include every upload."
+        } else if category == .all {
+            title = "Nothing to show for “\(trimmedQuery)”."
+            detail = "Try another filter."
+        } else {
+            title = "No \(category.emptyNoun) for “\(trimmedQuery)”."
+            detail = "Try another filter, or turn off Verified."
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            if onlyVerifiedHidEverything {
+                Button("Show everything") {
+                    withAnimation(MotifMotion.control) {
+                        verifiedOnly = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 2)
+            } else if category != .all {
+                Button("Show all results") {
+                    withAnimation(MotifMotion.control) {
+                        categoryRaw = SearchCategory.all.rawValue
+                    }
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 2)
+            }
+        }
+        .padding(.top, 4)
+    }
+
     private func catalogError(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("The catalog is unavailable.")
@@ -491,5 +641,36 @@ struct SearchView: View {
             recentSearches,
             forKey: "motif.catalog.recentSearches"
         )
+    }
+}
+
+/// Before iOS 26 the field belongs in the navigation drawer, where it is
+/// visible as soon as the tab opens. On iOS 26 the search tab owns the field so
+/// selecting the isolated search circle morphs the tab bar into it and the
+/// other tabs collapse, then restoring them when search is dismissed.
+private struct CatalogSearchField: ViewModifier {
+    @Binding var query: String
+
+    private static let prompt = "Artists, songs, albums, playlists"
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.searchable(text: $query, prompt: Self.prompt)
+        } else {
+            content.searchable(
+                text: $query,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: Self.prompt
+            )
+        }
+        #else
+        content.searchable(
+            text: $query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: Self.prompt
+        )
+        #endif
     }
 }

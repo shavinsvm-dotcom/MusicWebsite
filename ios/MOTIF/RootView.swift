@@ -357,6 +357,7 @@ struct RootView: View {
 
     private var forYouTab: some View {
         CatalogView(showNowPlaying: playerPresented)
+            .pageArrival(isSelected: selectedTab == .forYou)
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
@@ -367,6 +368,7 @@ struct RootView: View {
 
     private var newReleasesTab: some View {
         NewReleasesView(showNowPlaying: playerPresented)
+        .pageArrival(isSelected: selectedTab == .newReleases)
         .modifier(MiniPlayerInset(
             showNowPlaying: playerPresented,
             currentID: player.current?.id,
@@ -380,6 +382,7 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             showsDoneButton: false
         )
+        .pageArrival(isSelected: selectedTab == .podcasts)
         .modifier(MiniPlayerInset(
             showNowPlaying: playerPresented,
             currentID: player.current?.id,
@@ -393,6 +396,7 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             pendingQuery: $pendingSearch
         )
+            .pageArrival(isSelected: selectedTab == .search)
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,
@@ -403,6 +407,7 @@ struct RootView: View {
 
     private var libraryTab: some View {
         LibraryView(showNowPlaying: playerPresented)
+            .pageArrival(isSelected: selectedTab == .library)
             .modifier(MiniPlayerInset(
                 showNowPlaying: playerPresented,
                 currentID: player.current?.id,

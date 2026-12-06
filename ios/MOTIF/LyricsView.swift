@@ -198,9 +198,8 @@ enum LyricsParser {
 
 private struct LyricPlayheadState: Equatable {
     var line: Int?
-    var word: Int?
 
-    static let none = LyricPlayheadState(line: nil, word: nil)
+    static let none = LyricPlayheadState(line: nil)
 }
 
 struct LyricsView: View {
@@ -434,12 +433,12 @@ struct LyricsView: View {
         if document.isWordSynced { return "WORD SYNC" }
         if document.isSynced { return "SYNCED" }
         if !document.lines.isEmpty { return "PLAIN" }
-        return nil
+        return "NO LYRICS"
     }
 
     private var lyricsStatus: String {
         if document.isWordSynced {
-            return "Word-synced to this recording"
+            return "Word-synced · each word fills as it is sung"
         }
         if document.isSynced {
             return "Timed lyrics matched to this recording"
@@ -447,7 +446,7 @@ struct LyricsView: View {
         if !document.lines.isEmpty {
             return "Plain lyrics · timing unavailable"
         }
-        return "No lyrics matched yet"
+        return "No lyrics found · instrumental view"
     }
 
     private func glassBadge(_ text: String) -> some View {
@@ -481,25 +480,14 @@ struct LyricsView: View {
                             .frame(width: 2, height: isActive ? 25 : 0)
                             .padding(.top, 4)
 
-                        lyricText(
-                            for: line,
-                            isActive: isActive,
-                            activeWord: isActive ? playhead.word : nil
-                        )
-                        .font(.system(
-                            size: isActive ? 29 : 25,
-                            weight: isActive ? .bold : .semibold,
-                            design: .serif
-                        ))
-                        .tracking(-0.35)
-                        .lineSpacing(isActive ? 8 : 6)
-                        .scaleEffect(isActive ? 1 : 0.985, anchor: .leading)
-                        .shadow(
-                            color: isActive ? .white.opacity(0.22) : .clear,
-                            radius: isActive ? 7 : 0
-                        )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isActive)
+                        lyricLineView(line, isActive: isActive)
+                            .scaleEffect(isActive ? 1 : 0.985, anchor: .leading)
+                            .shadow(
+                                color: isActive ? .white.opacity(0.22) : .clear,
+                                radius: isActive ? 7 : 0
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isActive)
                     }
                     .padding(.vertical, isActive ? 12 : 8)
                     .background {
@@ -546,29 +534,28 @@ struct LyricsView: View {
         player.seek(to: max(0, timestamp))
     }
 
-    private func lyricText(for line: LyricLine, isActive: Bool, activeWord: Int?) -> Text {
-        guard isActive, !line.words.isEmpty else {
-            return Text(line.text)
-                .foregroundColor(isActive ? .white : .white.opacity(0.38))
-        }
-        guard let activeWord else {
-            return Text(line.text)
-                .foregroundColor(.white.opacity(0.38))
-        }
+    /// The active word-synced line is drawn one word at a time so every word
+    /// fills from left to right on its own timing. Untimed and inactive lines
+    /// stay a single Text.
+    @ViewBuilder
+    private func lyricLineView(_ line: LyricLine, isActive: Bool) -> some View {
+        let fontSize: CGFloat = isActive ? 29 : 25
+        let weight: Font.Weight = isActive ? .bold : .semibold
 
-        var result = Text("")
-        for (index, word) in line.words.enumerated() {
-            var part = Text(word.text)
-            if index < activeWord {
-                part = part.foregroundColor(.white)
-            } else if index == activeWord {
-                part = part.foregroundColor(.white).fontWeight(.bold)
-            } else {
-                part = part.foregroundColor(.white.opacity(0.38))
-            }
-            result = result + part
+        if isActive, !line.words.isEmpty {
+            KaraokeLine(
+                line: line,
+                delay: timingDelay,
+                fontSize: fontSize,
+                weight: weight
+            )
+        } else {
+            Text(line.text)
+                .font(.system(size: fontSize, weight: weight, design: .serif))
+                .tracking(-0.35)
+                .lineSpacing(isActive ? 8 : 6)
+                .foregroundColor(.white.opacity(isActive ? 0.98 : 0.38))
         }
-        return result
     }
 
     private var plainLyrics: some View {
@@ -591,20 +578,24 @@ struct LyricsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "quote.bubble")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+        VStack(spacing: 18) {
+            InstrumentalSleeve(
+                duration: playbackDuration,
+                seed: currentTrack.title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+                    &+ currentTrack.artist.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+            )
 
-            Text("Lyrics aren’t available for this track.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 6) {
+                Text("Instrumental view")
+                    .font(.system(size: 21, weight: .semibold, design: .serif))
+                    .foregroundStyle(.white.opacity(0.95))
 
-            Text("Lilt checks automatically when a track starts, preferring word-synced lyrics that fit the recording.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
+                Text("No timed lyrics were found for this recording. The sleeve fills as the track plays, and Lilt keeps checking.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Button {
                 showFinder = true
@@ -614,19 +605,28 @@ struct LyricsView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .nativeGlass(Capsule(), interactive: true)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.white)
             }
             .buttonStyle(MotifPressStyle(scale: 0.94))
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 40)
-        .nativeGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 20)
+        .nativeGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
         }
         .padding(.top, 4)
+    }
+
+    /// The sleeve follows the player once it reports a real duration, so a
+    /// provider stream that differs from the metadata still fills correctly.
+    private var playbackDuration: Double {
+        if player.isDurationLoaded, player.duration.isFinite, player.duration > 1 {
+            return player.duration
+        }
+        return currentTrack.duration
     }
 
     private func scrollToActive(proxy: ScrollViewProxy, animated: Bool) {
@@ -647,7 +647,8 @@ struct LyricsView: View {
 }
 
 /// Small invisible observer so the large lyric list does not redraw on every
-/// playback-progress tick. It publishes only when the active line or word changes.
+/// playback-progress tick. It publishes only when the active line changes; the
+/// active line observes progress itself for its word fill.
 private struct LyricsPlayhead: View {
     @EnvironmentObject private var progress: PlaybackProgress
 
@@ -656,7 +657,6 @@ private struct LyricsPlayhead: View {
     let onChange: (LyricPlayheadState) -> Void
 
     @State private var lastLine: Int?
-    @State private var lastWord: Int?
 
     var body: some View {
         Color.clear
@@ -669,36 +669,25 @@ private struct LyricsPlayhead: View {
             }
             .onChange(of: lines) { _ in
                 lastLine = nil
-                lastWord = nil
                 emit(progress.elapsed)
             }
             .onChange(of: delay) { _ in
                 lastLine = nil
-                lastWord = nil
                 emit(progress.elapsed)
             }
     }
 
     private func emit(_ elapsed: Double) {
         let next = state(for: elapsed)
-        guard next.line != lastLine || next.word != lastWord else { return }
+        guard next.line != lastLine else { return }
         lastLine = next.line
-        lastWord = next.word
         onChange(next)
     }
 
     private func state(for elapsed: Double) -> LyricPlayheadState {
         let time = elapsed + 0.06 - delay
         guard let lineIndex = lineIndex(at: time) else { return .none }
-
-        let words = lines[lineIndex].words
-        guard !words.isEmpty else {
-            return LyricPlayheadState(line: lineIndex, word: nil)
-        }
-        return LyricPlayheadState(
-            line: lineIndex,
-            word: wordIndex(in: words, at: time)
-        )
+        return LyricPlayheadState(line: lineIndex)
     }
 
     private func lineIndex(at time: Double) -> Int? {
@@ -709,24 +698,6 @@ private struct LyricsPlayhead: View {
         while low <= high {
             let middle = (low + high) / 2
             if let timestamp = lines[middle].timestamp, timestamp <= time {
-                result = middle
-                low = middle + 1
-            } else {
-                high = middle - 1
-            }
-        }
-
-        return result
-    }
-
-    private func wordIndex(in words: [LyricWord], at time: Double) -> Int? {
-        var low = 0
-        var high = words.count - 1
-        var result: Int?
-
-        while low <= high {
-            let middle = (low + high) / 2
-            if words[middle].start <= time {
                 result = middle
                 low = middle + 1
             } else {
