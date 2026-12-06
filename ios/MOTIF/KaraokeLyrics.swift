@@ -12,6 +12,7 @@ struct KaraokeLine: View {
     let delay: Double
     let fontSize: CGFloat
     let weight: Font.Weight
+    let isPlaying: Bool
 
     private struct Piece: Identifiable {
         let id: Int
@@ -22,22 +23,24 @@ struct KaraokeLine: View {
     }
 
     var body: some View {
-        let time = progress.elapsed + 0.06 - delay
-        let space = fontSize * 0.26
-        let pieces = makePieces()
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let time = progress.lyricTime(at: context.date, isPlaying: isPlaying, delay: delay)
+            let space = fontSize * 0.26
+            let pieces = makePieces()
 
-        WordFlowLayout(verticalSpacing: 8) {
-            ForEach(pieces) { piece in
-                KaraokeWord(
-                    text: piece.text,
-                    start: piece.start,
-                    end: piece.end,
-                    time: time,
-                    fontSize: fontSize,
-                    weight: weight,
-                    reducesMotion: reduceMotion
-                )
-                .padding(.trailing, piece.spaceAfter ? space : 0)
+            WordFlowLayout(verticalSpacing: 8) {
+                ForEach(pieces) { piece in
+                    KaraokeWord(
+                        text: piece.text,
+                        start: piece.start,
+                        end: piece.end,
+                        time: time,
+                        fontSize: fontSize,
+                        weight: weight,
+                        reducesMotion: reduceMotion
+                    )
+                    .padding(.trailing, piece.spaceAfter ? space : 0)
+                }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -143,7 +146,7 @@ struct KaraokeWord: View {
             1
         )
         let singing = time <= letter.end ? 1.0 : 0.0
-        let tail = max(0, min(1, 1 - (time - letter.end) / 0.42))
+        let tail = max(0, min(1, 1 - (time - letter.end) / 0.30))
         return max(singing * (0.35 + 0.65 * sung), tail)
     }
 
@@ -201,7 +204,7 @@ struct KaraokeWord: View {
         if time <= end {
             return 0.35 + 0.65 * wordFill
         }
-        return max(0, min(1, 1 - (time - end) / 0.42))
+        return max(0, min(1, 1 - (time - end) / 0.30))
     }
 }
 
@@ -217,25 +220,17 @@ struct KaraokeLetter: View {
     let reducesMotion: Bool
 
     var body: some View {
-        let energy = CGFloat(glow)
+        let energy = reducesMotion ? 0 : CGFloat(glow)
 
         ZStack(alignment: .leading) {
             glyph.opacity(0.38)
             glyph.mask(alignment: .leading) {
                 Rectangle()
                     .scaleEffect(x: max(fill, 0.001), anchor: .leading)
-                    .animation(
-                        reducesMotion ? nil : .linear(duration: 0.2),
-                        value: fill
-                    )
             }
         }
-        .scaleEffect(1 + 0.14 * energy, anchor: .center)
-        .modifier(KaraokeGlow(intensity: glow))
-        .animation(
-            reducesMotion ? nil : .easeOut(duration: 0.18),
-            value: glow
-        )
+        .scaleEffect(1 + 0.08 * energy, anchor: .bottom)
+        .modifier(KaraokeGlow(intensity: reducesMotion ? 0 : glow))
         .fixedSize()
     }
 
@@ -260,25 +255,17 @@ private struct KaraokeWholeWord: View {
     var body: some View {
         let alignment: Alignment = isRightToLeft ? .trailing : .leading
         let anchor: UnitPoint = isRightToLeft ? .trailing : .leading
-        let energy = CGFloat(glow)
+        let energy = reducesMotion ? 0 : CGFloat(glow)
 
         ZStack(alignment: alignment) {
             word.opacity(0.38)
             word.mask(alignment: alignment) {
                 Rectangle()
                     .scaleEffect(x: max(fill, 0.001), anchor: anchor)
-                    .animation(
-                        reducesMotion ? nil : .linear(duration: 0.2),
-                        value: fill
-                    )
             }
         }
-        .scaleEffect(1 + 0.12 * energy, anchor: .center)
-        .modifier(KaraokeGlow(intensity: glow))
-        .animation(
-            reducesMotion ? nil : .easeOut(duration: 0.18),
-            value: glow
-        )
+        .scaleEffect(1 + 0.05 * energy, anchor: .bottom)
+        .modifier(KaraokeGlow(intensity: reducesMotion ? 0 : glow))
         .fixedSize()
     }
 

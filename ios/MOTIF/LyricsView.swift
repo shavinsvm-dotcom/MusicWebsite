@@ -465,9 +465,15 @@ struct LyricsView: View {
 
     private var syncedLyrics: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LyricsPlayhead(lines: document.lines, delay: timingDelay) { next in
+            LyricsPlayhead(
+                lines: document.lines,
+                delay: timingDelay,
+                isPlaying: player.isPlaying
+            ) { next in
                 guard next != playhead else { return }
-                playhead = next
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
+                    playhead = next
+                }
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -481,13 +487,12 @@ struct LyricsView: View {
                             .padding(.top, 4)
 
                         lyricLineView(line, isActive: isActive)
-                            .scaleEffect(isActive ? 1 : 0.985, anchor: .leading)
+                            .scaleEffect(isActive ? 1 : 0.90, anchor: .leading)
                             .shadow(
                                 color: isActive ? .white.opacity(0.22) : .clear,
                                 radius: isActive ? 7 : 0
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isActive)
                     }
                     .padding(.vertical, isActive ? 12 : 8)
                     .background {
@@ -539,15 +544,18 @@ struct LyricsView: View {
     /// stay a single Text.
     @ViewBuilder
     private func lyricLineView(_ line: LyricLine, isActive: Bool) -> some View {
-        let fontSize: CGFloat = isActive ? 29 : 25
-        let weight: Font.Weight = isActive ? .bold : .semibold
+        // One size and weight for every line: the active emphasis is a live
+        // scale on the row, so a line change cannot snap the glyphs larger.
+        let fontSize: CGFloat = 28
+        let weight: Font.Weight = .semibold
 
         if isActive, !line.words.isEmpty {
             KaraokeLine(
                 line: line,
                 delay: timingDelay,
                 fontSize: fontSize,
-                weight: weight
+                weight: weight,
+                isPlaying: player.isPlaying
             )
         } else {
             Text(line.text)
@@ -654,39 +662,56 @@ private struct LyricsPlayhead: View {
 
     let lines: [LyricLine]
     let delay: Double
+    let isPlaying: Bool
     let onChange: (LyricPlayheadState) -> Void
 
     @State private var lastLine: Int?
 
     var body: some View {
-        Color.clear
-            .frame(height: 1)
-            .onAppear {
-                emit(progress.elapsed)
-            }
-            .onChange(of: progress.elapsed) { elapsed in
-                emit(elapsed)
-            }
-            .onChange(of: lines) { _ in
-                lastLine = nil
-                emit(progress.elapsed)
-            }
-            .onChange(of: delay) { _ in
-                lastLine = nil
-                emit(progress.elapsed)
-            }
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !isPlaying)) { context in
+            Color.clear
+                .frame(height: 1)
+                .onChange(of: context.date) { date in
+                    emit(progress.lyricTime(at: date, isPlaying: isPlaying, delay: delay))
+                }
+        }
+        .onAppear {
+            emit(currentLyricTime)
+        }
+        .onChange(of: progress.elapsed) { elapsed in
+            // The timeline is finer, but raw samples keep line selection alive
+            // if SwiftUI pauses an off-screen timeline and make seeks instant.
+            emit(progress.lyricTime(for: elapsed, delay: delay))
+        }
+        .onChange(of: isPlaying) { playing in
+            let time = playing
+                ? currentLyricTime
+                : progress.lyricTime(for: progress.elapsed, delay: delay)
+            emit(time)
+        }
+        .onChange(of: lines) { _ in
+            lastLine = nil
+            emit(currentLyricTime)
+        }
+        .onChange(of: delay) { _ in
+            lastLine = nil
+            emit(currentLyricTime)
+        }
     }
 
-    private func emit(_ elapsed: Double) {
-        let next = state(for: elapsed)
+    private var currentLyricTime: Double {
+        progress.lyricTime(at: Date(), isPlaying: isPlaying, delay: delay)
+    }
+
+    private func emit(_ lyricTime: Double) {
+        let next = state(for: lyricTime)
         guard next.line != lastLine else { return }
         lastLine = next.line
         onChange(next)
     }
 
-    private func state(for elapsed: Double) -> LyricPlayheadState {
-        let time = elapsed + 0.06 - delay
-        guard let lineIndex = lineIndex(at: time) else { return .none }
+    private func state(for lyricTime: Double) -> LyricPlayheadState {
+        guard let lineIndex = lineIndex(at: lyricTime) else { return .none }
         return LyricPlayheadState(line: lineIndex)
     }
 

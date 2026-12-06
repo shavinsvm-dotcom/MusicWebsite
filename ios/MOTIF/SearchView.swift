@@ -20,6 +20,15 @@ enum SearchCategory: String, CaseIterable, Identifiable {
         }
     }
 
+    var systemImage: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .artists: return "music.mic"
+        case .albums: return "square.stack"
+        case .songs: return "music.note"
+        }
+    }
+
     var emptyNoun: String {
         switch self {
         case .artists: return "artists"
@@ -298,8 +307,8 @@ struct SearchView: View {
         query = pending
     }
 
-    /// A quiet, Podcasts-style filter row: plain words with an underline for
-    /// the selected kind instead of a row of glass pills.
+    /// A quiet, Podcasts-style filter row: a small glyph over each word, with
+    /// an underline for the selected kind instead of a row of glass pills.
     private var filterBar: some View {
         HStack(alignment: .bottom, spacing: 16) {
             ForEach(SearchCategory.allCases) { option in
@@ -351,13 +360,19 @@ struct SearchView: View {
                 categoryRaw = option.rawValue
             }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
+                Image(systemName: option.systemImage)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+
                 Text(option.title)
                     .font(.system(size: 14, weight: isActive ? .semibold : .regular))
                     .foregroundStyle(isActive ? Color.primary : Color.secondary)
+
                 Capsule()
                     .fill(isActive ? Color.primary : Color.clear)
                     .frame(height: 2)
+                    .padding(.top, 1)
             }
             .frame(minHeight: 44, alignment: .bottom)
             .contentShape(Rectangle())

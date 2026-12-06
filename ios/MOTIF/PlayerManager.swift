@@ -7,7 +7,64 @@ import WidgetKit
 
 @MainActor
 final class PlaybackProgress: ObservableObject {
-    @Published var elapsed: Double = 0
+    @Published var elapsed: Double = 0 {
+        didSet {
+            if elapsed != oldValue {
+                sampledAt = Date()
+                hasFreshSample = true
+            }
+        }
+    }
+
+    /// Wall-clock moment the current `elapsed` value arrived. The lyrics view
+    /// extrapolates from this between the player's quarter-second updates so
+    /// the karaoke fill and glow run at display rate instead of stepping.
+    private(set) var sampledAt = Date()
+
+    /// False until the player reports a time since playback started, so a
+    /// stream that is still opening cannot run the lyrics ahead of the audio.
+    private var hasFreshSample = false
+
+    fileprivate static let lyricLead: Double = 0.06
+    fileprivate static let maxExtrapolation: Double = 0.28
+    fileprivate static let maxSampleAge: Double = 0.5
+
+    /// Playback starts from a time that was not advancing while paused, so
+    /// extrapolation must not count the paused interval as music.
+    func resetSampleClock() {
+        sampledAt = Date()
+        hasFreshSample = false
+    }
+
+    /// Playback resumed at a known position. Keep the sample fresh so the
+    /// lyrics move at once instead of waiting for the next player tick.
+    func restartSampleClock() {
+        sampledAt = Date()
+    }
+}
+
+extension PlaybackProgress {
+    /// Extrapolates from the last player sample, capped so a stalled stream
+    /// cannot run away from the music. Seeks reset the sample immediately.
+    func interpolatedElapsed(at date: Date, isPlaying: Bool) -> Double {
+        guard isPlaying, hasFreshSample else { return elapsed }
+        let age = date.timeIntervalSince(sampledAt)
+        // A sample older than half a second means the player or the view was
+        // stopped; wait for the next real sample instead of guessing.
+        guard age >= 0, age <= Self.maxSampleAge else { return elapsed }
+        return elapsed + min(age, Self.maxExtrapolation)
+    }
+
+    /// The complete lyric clock: extrapolated playback time plus the lyric
+    /// lead and the listener's per-song nudge.
+    func lyricTime(at date: Date, isPlaying: Bool, delay: Double) -> Double {
+        interpolatedElapsed(at: date, isPlaying: isPlaying) + Self.lyricLead - delay
+    }
+
+    /// Same lyric clock for a raw player sample.
+    func lyricTime(for elapsed: Double, delay: Double) -> Double {
+        elapsed + Self.lyricLead - delay
+    }
 }
 
 /// The only playback facts a song row draws from. Rows observe this small
@@ -73,7 +130,12 @@ final class PlayerManager: ObservableObject {
     }
     @Published private(set) var queue: [Track] = []
     @Published private(set) var isPlaying = false {
-        didSet { syncMarker() }
+        didSet {
+            if isPlaying && !oldValue {
+                progress.restartSampleClock()
+            }
+            syncMarker()
+        }
     }
     @Published private(set) var duration: Double = 0
     /// True once the current item reports its own duration, rather than the
@@ -449,6 +511,10 @@ final class PlayerManager: ObservableObject {
         streamResolutionTask = nil
         cancelCrossfade()
         player.pause()
+        let seconds = CMTimeGetSeconds(player.currentTime())
+        if seconds.isFinite {
+            progress.elapsed = max(0, seconds)
+        }
         isPlaying = false
         updateNowPlaying()
     }
@@ -619,6 +685,7 @@ final class PlayerManager: ObservableObject {
         current = track
         shuffleBag.removeAll { $0 == track.id }
         progress.elapsed = 0
+        progress.resetSampleClock()
         duration = max(track.duration, 0)
         isDurationLoaded = false
         isPlaying = false
@@ -665,6 +732,7 @@ final class PlayerManager: ObservableObject {
         current = track
         shuffleBag.removeAll { $0 == track.id }
         progress.elapsed = 0
+        progress.resetSampleClock()
         duration = max(track.duration, 0)
         isDurationLoaded = false
         isPlaying = false

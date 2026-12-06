@@ -470,7 +470,6 @@ private struct PageBlur: ViewModifier {
     func body(content: Content) -> some View {
         content
             .blur(radius: isSelected && !focused ? 12 : 0)
-            .scaleEffect(isSelected && !focused ? 1.012 : 1)
             .onChange(of: isSelected) { selected in
                 if selected {
                     arrive()
