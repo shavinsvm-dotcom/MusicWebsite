@@ -46,6 +46,12 @@ struct Track: Identifiable, Codable, Hashable {
     var isPodcast: Bool? = nil
     var episodeSummary: String? = nil
     var episodePublishedAt: Date? = nil
+    /// Stable, show-qualified key for a podcast episode. `id` is regenerated
+    /// each time a row is built, so resume state keys off this instead.
+    var podcastEpisodeID: String? = nil
+    /// Feed of the show this episode belongs to. Persisted by the progress
+    /// store so Continue Listening can recover a show that is not followed.
+    var podcastFeedURL: URL? = nil
 
     var isPodcastEpisode: Bool { isPodcast == true }
 

@@ -419,6 +419,16 @@ struct LyricsView: View {
             }
 
             Spacer(minLength: 0)
+
+            ShareLink(item: shareText) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .frame(width: 44, height: 44)
+                    .nativeGlass(Circle(), interactive: true)
+            }
+            .buttonStyle(MotifPressStyle(scale: 0.94))
+            .accessibilityLabel("Share lyrics")
         }
         .padding(14)
         .nativeGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -427,6 +437,18 @@ struct LyricsView: View {
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
         }
         .padding(.bottom, 24)
+    }
+
+    private var shareText: String {
+        let title = currentTrack.title
+        let artist = currentTrack.artist
+        let header = artist.isEmpty ? title : "\(title) — \(artist)"
+        let lyrics = document.lines
+            .map(\.text)
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lyrics.isEmpty else { return header }
+        return "\(header)\n\n\(lyrics)\n\nShared from Lilt"
     }
 
     private var syncBadge: String? {

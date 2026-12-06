@@ -318,6 +318,7 @@ struct SearchView: View {
             Spacer(minLength: 4)
 
             Button {
+                MotifHaptics.play(.selection)
                 withAnimation(MotifMotion.control) {
                     verifiedOnly.toggle()
                 }
@@ -356,6 +357,8 @@ struct SearchView: View {
         let isActive = category == option
 
         return Button {
+            guard !isActive else { return }
+            MotifHaptics.play(.selection)
             withAnimation(MotifMotion.control) {
                 categoryRaw = option.rawValue
             }

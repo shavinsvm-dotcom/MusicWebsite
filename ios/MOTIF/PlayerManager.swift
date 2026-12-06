@@ -117,6 +117,27 @@ enum PlaybackQuality: String, CaseIterable, Identifiable {
     }
 }
 
+/// Spoken-word playback speeds. Podcasts keep their own remembered pace;
+/// songs always play at 1x.
+enum PodcastSpeed: Double, CaseIterable, Identifiable {
+    case slow = 0.8
+    case normal = 1
+    case quick = 1.25
+    case fast = 1.5
+    case faster = 1.75
+    case fastest = 2
+
+    var id: Double { rawValue }
+
+    var title: String {
+        String(format: "%g×", rawValue)
+    }
+
+    static func resolved(_ value: Double) -> PodcastSpeed {
+        allCases.min(by: { abs($0.rawValue - value) < abs($1.rawValue - value) }) ?? .normal
+    }
+}
+
 @MainActor
 final class PlayerManager: ObservableObject {
     enum RepeatMode {
@@ -128,6 +149,9 @@ final class PlayerManager: ObservableObject {
     @Published private(set) var current: Track? {
         didSet { syncMarker() }
     }
+    /// One-shot hint for the scrubber while a saved podcast position is being
+    /// restored, before the time observer publishes the first tick.
+    private(set) var pendingPodcastResume: Double?
     @Published private(set) var queue: [Track] = []
     @Published private(set) var isPlaying = false {
         didSet {
@@ -155,6 +179,10 @@ final class PlayerManager: ObservableObject {
         }
         return true
     }()
+    @Published private(set) var podcastSpeed: PodcastSpeed = {
+        let stored = UserDefaults.standard.object(forKey: "motif.podcast.speed") as? Double ?? 1
+        return PodcastSpeed.resolved(stored)
+    }()
     @Published private(set) var sleepTimerEnd: Date?
     @Published private(set) var playbackError: String?
 
@@ -163,6 +191,7 @@ final class PlayerManager: ObservableObject {
 
     let progress = PlaybackProgress()
     let nowPlaying = NowPlayingMarker()
+    let podcastProgress = PodcastProgressStore()
 
     var elapsed: Double { progress.elapsed }
 
@@ -244,6 +273,9 @@ final class PlayerManager: ObservableObject {
     private var preloadedNextID: UUID?
     private var preloadedItem: AVPlayerItem?
     private var isCrossfading = false
+    private(set) var isRestoringPodcastResume = false
+    private var podcastResumeGeneration = 0
+    private var lastPodcastProgressSave = Date.distantPast
     private var sleepTask: Task<Void, Never>?
     private let automixAnalysis = AutomixAnalysisService.shared
 
@@ -290,6 +322,13 @@ final class PlayerManager: ObservableObject {
         }
         preloadedNextID = nil
         preloadedItem = nil
+    }
+
+    /// Consumes the restored podcast position for the scrubber, if any.
+    func consumePendingPodcastResume() -> Double? {
+        let resume = pendingPodcastResume
+        pendingPodcastResume = nil
+        return resume
     }
 
     func play(_ track: Track, queue newQueue: [Track]? = nil) {
@@ -424,6 +463,46 @@ final class PlayerManager: ObservableObject {
         }
     }
 
+    func setPodcastSpeed(_ speed: PodcastSpeed) {
+        guard speed != podcastSpeed else { return }
+        podcastSpeed = speed
+        UserDefaults.standard.set(speed.rawValue, forKey: "motif.podcast.speed")
+        applyPlaybackRate()
+        updateNowPlaying()
+    }
+
+    /// Songs always play at 1x; spoken-word episodes follow their saved pace.
+    private func playbackRate(for track: Track?) -> Float {
+        track?.isPodcastEpisode == true ? Float(podcastSpeed.rawValue) : 1
+    }
+
+    /// AVPlayer.play() always starts at 1x, so every path that begins or
+    /// resumes playback reapplies the episode pace. Crossfades own the rate
+    /// until they hand the new player over.
+    private func applyPlaybackRate() {
+        guard isPlaying, !isCrossfading else { return }
+        player.rate = playbackRate(for: current)
+    }
+
+    /// Persists spoken-word position every few seconds and on deliberate
+    /// pauses/seeks. Songs never enter this store.
+    private func savePodcastProgress(at seconds: Double? = nil, markPlayed: Bool = false) {
+        guard let current, current.isPodcastEpisode else { return }
+        guard !isRestoringPodcastResume || markPlayed else { return }
+        // A finished episode stays finished until playback deliberately
+        // restarts. Pauses, loads, and auto-advance must not undo the mark.
+        guard markPlayed || !podcastProgress.isPlayed(current) else { return }
+        let length = duration > 1 ? duration : current.duration
+        guard length.isFinite, length > 1 else { return }
+        podcastProgress.record(
+            track: current,
+            position: seconds ?? progress.elapsed,
+            duration: length,
+            markPlayed: markPlayed
+        )
+        lastPodcastProgressSave = Date()
+    }
+
     private var effectiveTransitionDuration: TimeInterval {
         automixEnabled ? max(crossfadeDuration, 6) : crossfadeDuration
     }
@@ -486,6 +565,14 @@ final class PlayerManager: ObservableObject {
             if let first = queue.first { play(first) }
             return
         }
+        // Starting a finished episode again should begin at the top, not sit
+        // at the end. Seeking also clears the completed mark.
+        if current.isPodcastEpisode {
+            let finished = duration > 1 && progress.elapsed >= duration - 1
+            if podcastProgress.isPlayed(current) || finished {
+                seek(to: 0)
+            }
+        }
         // A provider row still holds its page URL when it was paused during
         // stream resolution. Resolve it again rather than resuming whatever
         // item the AVPlayer happened to have loaded before.
@@ -499,6 +586,7 @@ final class PlayerManager: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
         isPlaying = true
+        applyPlaybackRate()
         updateNowPlaying()
     }
 
@@ -513,7 +601,9 @@ final class PlayerManager: ObservableObject {
         player.pause()
         let seconds = CMTimeGetSeconds(player.currentTime())
         if seconds.isFinite {
-            progress.elapsed = max(0, seconds)
+            let position = max(0, seconds)
+            progress.elapsed = position
+            savePodcastProgress(at: position)
         }
         isPlaying = false
         updateNowPlaying()
@@ -523,6 +613,9 @@ final class PlayerManager: ObservableObject {
     /// listener resets all app data, so no row points at a deleted library.
     func resetPlayback() {
         pause()
+        podcastResumeGeneration &+= 1
+        isRestoringPodcastResume = false
+        pendingPodcastResume = nil
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
         crossfadeTask?.cancel()
@@ -649,8 +742,21 @@ final class PlayerManager: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        seek(to: seconds, recordPodcastProgress: true)
+    }
+
+    /// Internal rewind to the start of the current item must not erase a
+    /// finished episode's played state. Only user seeks and deliberate replays
+    /// reset saved podcast progress.
+    private func seek(to seconds: Double, recordPodcastProgress: Bool) {
         guard duration > 0 || seconds == 0 else { return }
         cancelCrossfade()
+        podcastResumeGeneration &+= 1
+        isRestoringPodcastResume = false
+        pendingPodcastResume = nil
+        if recordPodcastProgress, let current, current.isPodcastEpisode {
+            podcastProgress.clear(current)
+        }
         let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
         player.seek(
             to: CMTime(seconds: clamped, preferredTimescale: 600),
@@ -658,10 +764,14 @@ final class PlayerManager: ObservableObject {
             toleranceAfter: .zero
         )
         progress.elapsed = clamped
+        if recordPodcastProgress {
+            savePodcastProgress(at: clamped)
+        }
         updateNowPlaying()
     }
 
     private func load(_ track: Track) {
+        savePodcastProgress()
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
         hasLoadedCurrentItem = false
@@ -727,12 +837,23 @@ final class PlayerManager: ObservableObject {
 
     private func loadResolved(_ track: Track) {
         cancelCrossfade()
+        podcastResumeGeneration &+= 1
+        let resumeGeneration = podcastResumeGeneration
+        isRestoringPodcastResume = false
+        let resumeAt = track.isPodcastEpisode
+            ? podcastProgress.resumePosition(for: track)
+            : nil
+        pendingPodcastResume = resumeAt
         automixNextIndex = nil
         playbackError = nil
+        if track.isPodcastEpisode, podcastProgress.isPlayed(track) {
+            podcastProgress.clear(track)
+        }
         current = track
         shuffleBag.removeAll { $0 == track.id }
         progress.elapsed = 0
         progress.resetSampleClock()
+        lastPodcastProgressSave = Date()
         duration = max(track.duration, 0)
         isDurationLoaded = false
         isPlaying = false
@@ -748,9 +869,29 @@ final class PlayerManager: ObservableObject {
         installEndObserver(for: item)
         observeItemStatus(item)
 
+        if let resumeAt {
+            isRestoringPodcastResume = true
+            player.seek(
+                to: CMTime(seconds: resumeAt, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self,
+                          self.podcastResumeGeneration == resumeGeneration
+                    else { return }
+                    self.isRestoringPodcastResume = false
+                    self.pendingPodcastResume = nil
+                    self.lastPodcastProgressSave = Date()
+                }
+            }
+            progress.elapsed = resumeAt
+        }
+
         try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
         isPlaying = true
+        applyPlaybackRate()
         onTrackStarted?(track)
         prepareAutomixAnalysis()
         prepareNextTrack()
@@ -771,6 +912,9 @@ final class PlayerManager: ObservableObject {
 
     private func handleTrackEnded() {
         if isCrossfading { return }
+        if repeatMode != .one {
+            savePodcastProgress(at: duration, markPlayed: true)
+        }
         if repeatMode == .one {
             seek(to: 0)
             resume()
@@ -796,7 +940,7 @@ final class PlayerManager: ObservableObject {
             // Every song in the queue has played once and repeat is off.
             if repeatMode != .all {
                 pause()
-                seek(to: 0)
+                seek(to: 0, recordPodcastProgress: false)
                 return
             }
         }
@@ -809,6 +953,7 @@ final class PlayerManager: ObservableObject {
                 load(queue[0])
             } else if automixEnabled,
                       let current,
+                      !current.isPodcastEpisode,
                       let next = automixContinuationProvider?(
                           current,
                           Set(queue.map(\.id))
@@ -818,7 +963,7 @@ final class PlayerManager: ObservableObject {
                 load(next)
             } else {
                 pause()
-                seek(to: 0)
+                seek(to: 0, recordPodcastProgress: false)
             }
             return
         }
@@ -873,6 +1018,14 @@ final class PlayerManager: ObservableObject {
                     }
                 }
 
+                if self.current?.isPodcastEpisode == true,
+                   self.isPlaying,
+                   !self.isRestoringPodcastResume,
+                   self.duration > 1,
+                   Date().timeIntervalSince(self.lastPodcastProgressSave) >= 5 {
+                    self.savePodcastProgress(at: self.progress.elapsed)
+                }
+
                 self.maybeBeginCrossfade()
             }
         }
@@ -917,6 +1070,7 @@ final class PlayerManager: ObservableObject {
               !isCrossfading,
               sleepTimerEnd == nil,
               repeatMode != .one,
+              current?.isPodcastEpisode != true,
               duration > 0
         else { return }
 
@@ -945,6 +1099,7 @@ final class PlayerManager: ObservableObject {
     private func automixPlan() -> AutomixPlan? {
         guard automixEnabled,
               let current,
+              !current.isPodcastEpisode,
               let currentGrid = automixAnalysis.grid(for: current),
               currentGrid.confidence >= 0.18,
               let nextIndex = automixNextIndex ?? upcomingIndex(),
@@ -953,6 +1108,7 @@ final class PlayerManager: ObservableObject {
 
         let next = queue[nextIndex]
         guard next.id != current.id,
+              !next.isPodcastEpisode,
               !next.isProvider,
               !current.isProvider,
               next.mediaURL.isFileURL,
@@ -997,7 +1153,7 @@ final class PlayerManager: ObservableObject {
     }
 
     private func prepareAutomixAnalysis() {
-        guard automixEnabled, let current else { return }
+        guard automixEnabled, let current, !current.isPodcastEpisode else { return }
 
         var tracks = [current]
         let nextIndex = automixNextIndex ?? upcomingIndex()
@@ -1106,7 +1262,8 @@ final class PlayerManager: ObservableObject {
         guard nextIndex >= 0, nextIndex < queue.count else { return }
         let next = queue[nextIndex]
         guard next.id != current?.id else { return }
-        guard !next.isProvider else { return }
+        guard current?.isPodcastEpisode != true else { return }
+        guard !next.isProvider, !next.isPodcastEpisode else { return }
 
         resetPlaybackTempo()
         isCrossfading = true
@@ -1114,8 +1271,13 @@ final class PlayerManager: ObservableObject {
         fadePlayer.replaceCurrentItem(with: item)
         fadePlayer.volume = 0
         fadePlayer.play()
+        fadePlayer.rate = playbackRate(for: next)
 
-        let total = max(effectiveTransitionDuration, 0.5)
+        // The trigger window is measured in media time, but the fade runs on
+        // the wall clock. A 2x episode reaches that window twice as fast, so
+        // the fade must run for half as long (and longer at 0.8x).
+        let outgoingRate = max(Double(playbackRate(for: current)), 0.1)
+        let total = max(effectiveTransitionDuration / outgoingRate, 0.5)
         let steps = max(Int(total * 12), 1)
         let stepSeconds = total / Double(steps)
 
@@ -1152,6 +1314,7 @@ final class PlayerManager: ObservableObject {
 
         navigationHistory.append(currentIndex)
         currentIndex = nextIndex
+        pendingPodcastResume = nil
         current = next
         shuffleBag.removeAll { $0 == next.id }
         playbackError = nil
@@ -1165,7 +1328,7 @@ final class PlayerManager: ObservableObject {
 
         try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
-        player.rate = 1
+        applyPlaybackRate()
         onTrackStarted?(next)
         prepareAutomixAnalysis()
         prepareNextTrack()
@@ -1246,6 +1409,7 @@ final class PlayerManager: ObservableObject {
 
         navigationHistory.append(currentIndex)
         currentIndex = plan.nextIndex
+        pendingPodcastResume = nil
         current = next
         shuffleBag.removeAll { $0 == next.id }
         playbackError = nil
@@ -1296,7 +1460,7 @@ final class PlayerManager: ObservableObject {
             guard !Task.isCancelled, let self,
                   self.isPlaying, !self.isCrossfading
             else { return }
-            self.player.rate = 1
+            self.applyPlaybackRate()
             self.tempoRestoreTask = nil
         }
     }
@@ -1304,9 +1468,7 @@ final class PlayerManager: ObservableObject {
     private func resetPlaybackTempo() {
         tempoRestoreTask?.cancel()
         tempoRestoreTask = nil
-        if isPlaying {
-            player.rate = 1
-        }
+        applyPlaybackRate()
     }
 
     private func cancelCrossfade() {
@@ -1318,9 +1480,7 @@ final class PlayerManager: ObservableObject {
         fadePlayer.pause()
         fadePlayer.replaceCurrentItem(with: nil)
         player.volume = 1
-        if isPlaying {
-            player.rate = 1
-        }
+        applyPlaybackRate()
     }
 
     private func configureAudioSession() {
@@ -1486,6 +1646,7 @@ final class PlayerManager: ObservableObject {
             Task { await resolveNowPlayingArtwork(for: track) }
         }
 
+        let nowPlayingRate = Double(playbackRate(for: track))
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
@@ -1493,8 +1654,8 @@ final class PlayerManager: ObservableObject {
             MPMediaItemPropertyAlbumArtist: track.artist,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? nowPlayingRate : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: nowPlayingRate,
             MPNowPlayingInfoPropertyIsLiveStream: false,
             MPNowPlayingInfoPropertyExternalContentIdentifier: "motif:\(track.id.uuidString)",
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue

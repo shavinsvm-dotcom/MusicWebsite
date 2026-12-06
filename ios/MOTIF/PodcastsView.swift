@@ -49,10 +49,248 @@ final class PodcastSearchModel: ObservableObject {
     }
 }
 
+struct PodcastContinueItem: Identifiable {
+    let podcast: Podcast
+    let episode: PodcastEpisode
+    let track: Track
+    let queue: [Track]
+    let fraction: Double
+    let remaining: String
+    let lastListenedAt: Date?
+
+    var id: String {
+        track.podcastEpisodeID
+            ?? "\(podcast.feedURL.absoluteString)#\(episode.id)"
+    }
+}
+
+/// Builds Continue Listening from shows with in-progress entries. A persisted
+/// key is shown only when its episode still exists in the loaded feed, so
+/// stale keys disappear quietly.
+@MainActor
+final class PodcastContinueListeningModel: ObservableObject {
+    @Published private(set) var items: [PodcastContinueItem] = []
+
+    private var shows: [Podcast] = []
+    private var episodesByFeed: [String: [PodcastEpisode]] = [:]
+    private var failedFeeds: Set<String> = []
+    private var checkedUnmatchedKeys: Set<String> = []
+    private var loadTask: Task<Void, Never>?
+    private var isLoading = false
+    private var pendingRefresh = false
+    private var generation = 0
+
+    func load(
+        shows followed: [Podcast],
+        progress: PodcastProgressStore,
+        force: Bool = false,
+        bypassCache: Bool = false
+    ) async {
+        generation += 1
+        let loadGeneration = generation
+        isLoading = true
+        defer {
+            if loadGeneration == generation {
+                isLoading = false
+                if pendingRefresh {
+                    pendingRefresh = false
+                    Task {
+                        await load(
+                            shows: followed,
+                            progress: progress,
+                            force: true
+                        )
+                    }
+                }
+            }
+        }
+
+        let relevantFollowed = followed.filter {
+            progress.hasInProgress(feedURL: $0.feedURL)
+        }
+        let candidates = Self.merged(
+            followed: relevantFollowed,
+            recent: progress.continueListeningShows()
+        )
+
+        if candidates != shows {
+            shows = candidates
+            episodesByFeed = [:]
+            failedFeeds = []
+            checkedUnmatchedKeys = []
+            items = []
+        }
+
+        guard !shows.isEmpty else {
+            items = []
+            return
+        }
+
+        if !force, !episodesByFeed.isEmpty, failedFeeds.isEmpty {
+            rebuild(progress: progress)
+            return
+        }
+
+        let feeds = shows.map { $0.feedURL.absoluteString }
+        let results = await withTaskGroup(
+            of: (String, [PodcastEpisode]?).self
+        ) { group in
+            for show in shows {
+                group.addTask {
+                    let episodes = try? await PodcastStore.shared.episodes(
+                        for: show,
+                        bypassCache: bypassCache
+                    )
+                    return (show.feedURL.absoluteString, episodes)
+                }
+            }
+
+            var found: [String: [PodcastEpisode]] = [:]
+            for await (feed, episodes) in group {
+                if let episodes {
+                    found[feed] = episodes
+                }
+            }
+            return found
+        }
+
+        guard loadGeneration == generation, !Task.isCancelled else { return }
+        episodesByFeed = results
+        failedFeeds = Set(feeds).subtracting(results.keys)
+        rebuild(progress: progress)
+        checkedUnmatchedKeys.formUnion(unmatchedInProgressKeys(progress: progress))
+    }
+
+    /// Reacts to progress saves without refetching on every tick. A new entry
+    /// whose episode is missing from the loaded snapshot triggers one refresh.
+    func refresh(
+        shows followed: [Podcast],
+        progress: PodcastProgressStore,
+        retryFailures: Bool = false,
+        revalidate: Bool = false
+    ) {
+        let relevantFollowed = followed.filter {
+            progress.hasInProgress(feedURL: $0.feedURL)
+        }
+        let candidates = Self.merged(
+            followed: relevantFollowed,
+            recent: progress.continueListeningShows()
+        )
+        let candidateFeeds = Set(candidates.map { $0.feedURL.absoluteString })
+        let currentFeeds = Set(shows.map { $0.feedURL.absoluteString })
+        let newUnmatched = unmatchedInProgressKeys(progress: progress)
+            .subtracting(checkedUnmatchedKeys)
+        let needsRefresh = revalidate
+            || candidateFeeds != currentFeeds
+            || !newUnmatched.isEmpty
+            || (retryFailures && !failedFeeds.isEmpty)
+
+        guard !isLoading else {
+            // Keep one coalesced follow-up for changes that arrive while a
+            // slow feed request is in flight; do not cancel that request.
+            if needsRefresh {
+                pendingRefresh = true
+            }
+            rebuild(progress: progress)
+            return
+        }
+
+        pendingRefresh = false
+        if needsRefresh {
+            loadTask?.cancel()
+            loadTask = Task {
+                await load(
+                    shows: followed,
+                    progress: progress,
+                    force: true,
+                    bypassCache: revalidate
+                )
+            }
+        } else {
+            rebuild(progress: progress)
+        }
+    }
+
+    func rebuild(progress: PodcastProgressStore) {
+        guard !shows.isEmpty else {
+            items = []
+            return
+        }
+
+        var next: [PodcastContinueItem] = []
+        for show in shows {
+            guard let episodes = episodesByFeed[show.feedURL.absoluteString] else {
+                continue
+            }
+            let queue = episodes.map { show.episodeTrack($0) }
+            for index in episodes.indices {
+                let track = queue[index]
+                guard progress.resumePosition(for: track) != nil,
+                      let fraction = progress.fraction(for: track),
+                      let remaining = progress.remainingText(for: track)
+                else { continue }
+
+                next.append(
+                    PodcastContinueItem(
+                        podcast: show,
+                        episode: episodes[index],
+                        track: track,
+                        queue: queue,
+                        fraction: fraction,
+                        remaining: remaining,
+                        lastListenedAt: progress.lastListenedAt(for: track)
+                    )
+                )
+            }
+        }
+
+        items = next.sorted {
+            ($0.lastListenedAt ?? .distantPast) > ($1.lastListenedAt ?? .distantPast)
+        }
+    }
+
+    private func unmatchedInProgressKeys(
+        progress: PodcastProgressStore
+    ) -> Set<String> {
+        var loaded = Set<String>()
+        for show in shows {
+            guard let episodes = episodesByFeed[show.feedURL.absoluteString] else {
+                continue
+            }
+            for episode in episodes {
+                loaded.insert(
+                    PodcastProgressStore.episodeKey(
+                        feedURL: show.feedURL,
+                        episodeID: episode.id
+                    )
+                )
+            }
+        }
+
+        return progress.inProgressEpisodeKeys().subtracting(loaded)
+    }
+
+    private static func merged(
+        followed: [Podcast],
+        recent: [Podcast]
+    ) -> [Podcast] {
+        var seen = Set<String>()
+        var result: [Podcast] = []
+        for show in followed + recent {
+            let key = show.feedURL.absoluteString
+            if seen.insert(key).inserted {
+                result.append(show)
+            }
+        }
+        return result
+    }
+}
+
 /// A quiet podcast section: find a show, follow it if you like it, play an
 /// episode through the same player as the rest of the library.
 struct PodcastsView: View {
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var podcastProgress: PodcastProgressStore
     @Environment(\.dismiss) private var dismiss
 
     @Binding var showNowPlaying: Bool
@@ -60,6 +298,7 @@ struct PodcastsView: View {
 
     @ObservedObject private var podcastLibrary = PodcastLibrary.shared
     @StateObject private var model = PodcastSearchModel()
+    @StateObject private var listening = PodcastContinueListeningModel()
     @FocusState private var searchFocused: Bool
     @State private var query = ""
 
@@ -83,6 +322,9 @@ struct PodcastsView: View {
                     searchField
 
                     if trimmedQuery.isEmpty {
+                        if !listening.items.isEmpty {
+                            continueListeningSection
+                        }
                         if !podcastLibrary.followed.isEmpty {
                             followingSection
                         }
@@ -109,6 +351,28 @@ struct PodcastsView: View {
             .nativeScrollHeader()
             .onChange(of: query) { value in
                 model.search(value)
+            }
+            .onAppear {
+                listening.refresh(
+                    shows: podcastLibrary.followed,
+                    progress: podcastProgress,
+                    retryFailures: true,
+                    revalidate: true
+                )
+            }
+            .onChange(of: podcastLibrary.followed) { _ in
+                Task {
+                    await listening.load(
+                        shows: podcastLibrary.followed,
+                        progress: podcastProgress
+                    )
+                }
+            }
+            .onReceive(podcastProgress.$entries) { _ in
+                listening.refresh(
+                    shows: podcastLibrary.followed,
+                    progress: podcastProgress
+                )
             }
             .toolbar {
                 if showsDoneButton {
@@ -154,6 +418,74 @@ struct PodcastsView: View {
     }
 
     // MARK: - Sections
+
+    private var continueListeningSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: "Continue Listening")
+
+            VStack(spacing: 0) {
+                ForEach(listening.items) { item in
+                    Button {
+                        playContinueListening(item)
+                    } label: {
+                        continueListeningRow(item)
+                    }
+                    .buttonStyle(MotifPressStyle(scale: 0.99, opacity: 0.9))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(
+                        "Resume \(item.episode.title) from \(item.podcast.title)"
+                    )
+                    .accessibilityValue(item.remaining)
+
+                    if item.id != listening.items.last?.id {
+                        Divider().opacity(0.3)
+                    }
+                }
+            }
+        }
+    }
+
+    private func playContinueListening(_ item: PodcastContinueItem) {
+        // Always go through play so a restored/edited up-next list is replaced
+        // by this show's queue, even when the episode is already current.
+        player.play(item.track, queue: item.queue)
+        showNowPlaying = true
+    }
+
+    private func continueListeningRow(_ item: PodcastContinueItem) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            PodcastArtwork(podcast: item.podcast, size: 56, cornerRadius: 9)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.podcast.title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Text(item.episode.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                PodcastProgressBar(fraction: item.fraction)
+
+                Text(item.remaining)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "play.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.primary.opacity(0.06)))
+        }
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
+    }
 
     private var followingSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -394,6 +726,24 @@ private struct PodcastArtwork: View {
     }
 }
 
+private struct PodcastProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.12))
+                Capsule()
+                    .fill(Color.primary.opacity(0.62))
+                    .frame(width: max(geometry.size.width * CGFloat(fraction), 2))
+            }
+        }
+        .frame(height: 2)
+        .animation(.linear(duration: 0.35), value: fraction)
+    }
+}
+
 // MARK: - Detail
 
 struct PodcastDetailView: View {
@@ -401,6 +751,7 @@ struct PodcastDetailView: View {
     @Binding var showNowPlaying: Bool
 
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var podcastProgress: PodcastProgressStore
     @ObservedObject private var podcastLibrary = PodcastLibrary.shared
 
     @State private var episodes: [PodcastEpisode] = []
@@ -515,7 +866,12 @@ struct PodcastDetailView: View {
     }
 
     private func episodeRow(_ episode: PodcastEpisode) -> some View {
-        Button {
+        let episodeTrack = track(for: episode)
+        let isPlayed = podcastProgress.isPlayed(episodeTrack)
+        let fraction = podcastProgress.fraction(for: episodeTrack)
+        let remaining = podcastProgress.remainingText(for: episodeTrack)
+
+        return Button {
             play(episode)
         } label: {
             HStack(alignment: .top, spacing: 12) {
@@ -531,6 +887,24 @@ struct PodcastDetailView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+
+                    if let fraction {
+                        VStack(alignment: .leading, spacing: 4) {
+                            PodcastProgressBar(fraction: fraction)
+
+                            if let remaining {
+                                Text(remaining)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, 1)
+                    } else if isPlayed {
+                        Label("Played", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 1)
+                    }
 
                     if !episode.summary.isEmpty {
                         Text(episode.summary)
@@ -551,7 +925,42 @@ struct PodcastDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(MotifPressStyle(scale: 0.99, opacity: 0.9))
-        .accessibilityLabel("Play \(episode.title)")
+        .accessibilityLabel(
+            isPlayed
+                ? "Play \(episode.title) again"
+                : (fraction == nil ? "Play \(episode.title)" : "Resume \(episode.title)")
+        )
+        .accessibilityValue(
+            isPlayed ? "Played" : (remaining.map { "\($0) remaining" } ?? "")
+        )
+        .contextMenu {
+            Button {
+                if let episodeID = episodeTrack.podcastEpisodeID,
+                   player.current?.podcastEpisodeID == episodeID {
+                    player.pause()
+                }
+                podcastProgress.setPlayed(episodeTrack, played: !isPlayed)
+                MotifHaptics.play(isPlayed ? .selection : .success)
+            } label: {
+                Label(
+                    isPlayed ? "Mark as Unplayed" : "Mark as Played",
+                    systemImage: isPlayed ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                )
+            }
+
+            if isPlayed || fraction != nil {
+                Button {
+                    if let episodeID = episodeTrack.podcastEpisodeID,
+                       player.current?.podcastEpisodeID == episodeID {
+                        player.seek(to: 0)
+                    }
+                    podcastProgress.clear(episodeTrack)
+                    MotifHaptics.play(.light)
+                } label: {
+                    Label("Start Over", systemImage: "arrow.counterclockwise")
+                }
+            }
+        }
     }
 
     private func metadata(for episode: PodcastEpisode) -> String {
@@ -573,18 +982,7 @@ struct PodcastDetailView: View {
     }
 
     private func track(for episode: PodcastEpisode) -> Track {
-        Track(
-            title: episode.title,
-            artist: podcast.author,
-            album: podcast.title,
-            artworkURL: podcast.artworkURL,
-            mediaURL: episode.audioURL,
-            duration: episode.duration,
-            source: .local,
-            isPodcast: true,
-            episodeSummary: episode.summary.isEmpty ? nil : episode.summary,
-            episodePublishedAt: episode.publishedAt
-        )
+        podcast.episodeTrack(episode)
     }
 
     private func load() async {

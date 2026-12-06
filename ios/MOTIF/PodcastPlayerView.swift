@@ -28,7 +28,6 @@ enum PodcastPlayerBackground: String, CaseIterable, Identifiable {
 /// controls a spoken-word listener reaches for most: back 15, play, forward 30.
 struct PodcastNowPlayingView: View {
     @EnvironmentObject private var player: PlayerManager
-    @EnvironmentObject private var progress: PlaybackProgress
 
     let backdropImage: UIImage?
     let onClose: () -> Void
@@ -111,7 +110,7 @@ struct PodcastNowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             UpNextView()
                 .environmentObject(player)
-                .environmentObject(progress)
+                .environmentObject(player.progress)
         }
     }
 
@@ -157,6 +156,10 @@ struct PodcastNowPlayingView: View {
                     }
                 }
 
+                Section("Playback Speed") {
+                    speedOptions
+                }
+
                 Section("Sleep Timer") {
                     if player.isSleepTimerActive {
                         Button {
@@ -186,10 +189,8 @@ struct PodcastNowPlayingView: View {
         .padding(.horizontal, 20)
         .frame(height: 54)
         .overlay(alignment: .top) {
-            if let remaining = player.sleepTimerRemainingText {
-                Text("Sleep timer · \(remaining)")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.52))
+            if player.isSleepTimerActive {
+                PodcastSleepCountdown(player: player)
                     .offset(y: 44)
             }
         }
@@ -345,21 +346,33 @@ struct PodcastNowPlayingView: View {
             .buttonStyle(MotifPressStyle(scale: 0.95))
             .accessibilityLabel("Up Next")
 
-            if player.sleepTimerRemainingText != nil {
-                Label("Sleep timer on", systemImage: "moon.zzz")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.48))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .playerGlass(Capsule())
-            }
-
             Spacer(minLength: 0)
 
             Text(track.durationText)
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.38))
         }
+    }
+
+    @ViewBuilder
+    private var speedOptions: some View {
+        ForEach(PodcastSpeed.allCases) { speed in
+            Button {
+                selectSpeed(speed)
+            } label: {
+                if player.podcastSpeed == speed {
+                    Label(speed.title, systemImage: "checkmark")
+                } else {
+                    Text(speed.title)
+                }
+            }
+        }
+    }
+
+    private func selectSpeed(_ speed: PodcastSpeed) {
+        guard player.podcastSpeed != speed else { return }
+        MotifHaptics.play(.selection)
+        player.setPodcastSpeed(speed)
     }
 
     private func metadata(_ track: Track) -> String {
@@ -378,8 +391,22 @@ struct PodcastNowPlayingView: View {
             ? player.duration
             : max(player.current?.duration ?? 0, 0)
         guard length > 0 else { return }
-        let target = min(max(progress.elapsed + offset, 0), length)
+        let target = min(max(player.elapsed + offset, 0), length)
         player.seek(to: target)
+    }
+}
+
+private struct PodcastSleepCountdown: View {
+    @ObservedObject var player: PlayerManager
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if let remaining = player.sleepTimerRemainingText {
+                Text("Sleep timer · \(remaining)")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+        }
     }
 }
 

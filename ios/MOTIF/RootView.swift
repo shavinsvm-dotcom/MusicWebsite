@@ -34,6 +34,9 @@ struct RootView: View {
 
     var body: some View {
         tabs
+            .onChange(of: selectedTab) { _ in
+                MotifHaptics.play(.selection)
+            }
             .transaction { transaction in
                 if DemoMode.isEnabled {
                     transaction.disablesAnimations = true
@@ -61,6 +64,7 @@ struct RootView: View {
             }
             .environmentObject(library)
             .environmentObject(player)
+            .environmentObject(player.podcastProgress)
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
             .overlay {

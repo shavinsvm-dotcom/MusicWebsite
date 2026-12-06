@@ -120,6 +120,7 @@ struct SettingsView: View {
 
     private func resetAppData() {
         player.resetPlayback()
+        player.podcastProgress.clearAll()
         library.resetAllData()
         motionArtwork.clearSavedCovers()
         PodcastLibrary.shared.reset()

@@ -1026,28 +1026,43 @@ struct NowPlayingScrubber: View {
             .padding(.horizontal, 2)
         }
         .onAppear {
-            sliderValue = clamped(progress.elapsed)
+            if let resume = player.consumePendingPodcastResume() {
+                sliderValue = clamped(resume)
+                lastSeekAt = Date()
+            } else {
+                sliderValue = clamped(progress.elapsed)
+            }
         }
         .onChange(of: player.current?.id) { _ in
-            // A new track starts at zero; never animate the old position
-            // rewinding across the slider.
+            // A new track normally starts at zero, but a podcast can begin at
+            // its saved resume position. Take whichever value is already
+            // loaded and never animate the old position across the slider.
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                sliderValue = 0
+                if let resume = player.consumePendingPodcastResume() {
+                    sliderValue = clamped(resume)
+                } else if !player.isRestoringPodcastResume {
+                    sliderValue = clamped(progress.elapsed)
+                }
             }
             lastSeekAt = Date()
         }
         .onChange(of: progress.elapsed) { elapsed in
             guard !isScrubbing,
-                  Date().timeIntervalSince(lastSeekAt) > 0.35
+                  !player.isRestoringPodcastResume
             else { return }
             let next = clamped(elapsed)
             guard abs(next - sliderValue) > 0.02 else { return }
+
+            // Ignore the small stale ticks that trail a hand-off or the
+            // user's own seek.
+            guard Date().timeIntervalSince(lastSeekAt) > 0.35 else { return }
             sliderValue = next
         }
         .onChange(of: duration) { _ in
             guard !isScrubbing,
+                  !player.isRestoringPodcastResume,
                   Date().timeIntervalSince(lastSeekAt) > 0.35
             else { return }
             sliderValue = clamped(progress.elapsed)
