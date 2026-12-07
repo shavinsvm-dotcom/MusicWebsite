@@ -485,11 +485,11 @@ struct LyricsView: View {
 
                     lyricLineView(line, isActive: isActive)
                         // Every line keeps one layout size, so emphasis never
-                        // re-flows the column. The active line is pulled into
-                        // place through a damped spring and settles with the
-                        // small downward overshoot Apple's lyrics have.
+                        // re-flows the column. The line itself carries the
+                        // bounce: it drops into place, overshoots and settles
+                        // as if pulled by a spring with friction.
                         .scaleEffect(isActive ? 1 : 0.87, anchor: .leading)
-                        .offset(y: isActive ? 0 : 3)
+                        .offset(y: isActive ? 0 : 4)
                         .shadow(
                             color: .white.opacity(isActive ? 0.18 : 0),
                             radius: isActive ? 8 : 0
@@ -498,12 +498,6 @@ struct LyricsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 10)
-                .background {
-                    ZStack {
-                        activeLineGlow(isActive)
-                    }
-                    .animation(reduceMotion ? nil : followSpring, value: isActive)
-                }
                 .opacity(contentRevealed ? 1 : 0)
                 .offset(y: contentRevealed ? 0 : 9)
                 .animation(
@@ -522,47 +516,21 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
-    /// Mass–spring–damper rather than an eased curve: the incoming line is
-    /// pulled into place, overshoots, then settles as if against friction.
+    /// Mass–spring–damper underdamped on purpose: the line swings past its
+    /// resting size and position, then settles, so the bounce is in the words
+    /// rather than in the list's scroll.
     private var lineSpring: Animation {
         reduceMotion
             ? .easeOut(duration: 0.2)
-            : .interpolatingSpring(mass: 1, stiffness: 240, damping: 16, initialVelocity: 0)
+            : .interpolatingSpring(mass: 1, stiffness: 260, damping: 12, initialVelocity: 0)
     }
 
+    /// The scroll itself just glides to the new line; all of the bounce comes
+    /// from the line, so the page never rocks.
     private var followSpring: Animation {
         reduceMotion
             ? .easeOut(duration: 0.3)
-            : .interpolatingSpring(mass: 1, stiffness: 90, damping: 11, initialVelocity: 0)
-    }
-
-    /// A halo instead of live glass behind the moving line. Glass re-blurs the
-    /// lyrics scrolling underneath it every frame; a fixed gradient with a
-    /// soft spring keeps the highlight glued to the audio and cheap to draw.
-    @ViewBuilder
-    private func activeLineGlow(_ isActive: Bool) -> some View {
-        if isActive {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.11), Color.white.opacity(0.035)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-                }
-                .shadow(color: .white.opacity(0.10), radius: 22)
-                .padding(.horizontal, -12)
-                .padding(.vertical, -4)
-                .scaleEffect(x: 1, y: 0.92, anchor: .center)
-                .transition(
-                    .opacity.combined(with: .scale(scale: 0.96, anchor: .center))
-                )
-                .allowsHitTesting(false)
-        }
+            : .spring(response: 0.45, dampingFraction: 1)
     }
 
     private func seek(to line: LyricLine) {

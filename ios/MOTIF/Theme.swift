@@ -7,6 +7,9 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
     case paper
     case gradient
     case grain
+    case whiteToBlack
+    case ember
+    case aurora
 
     var id: String { rawValue }
 
@@ -15,6 +18,9 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
         case .paper: return "Paper"
         case .gradient: return "Gradient"
         case .grain: return "Grain"
+        case .whiteToBlack: return "White to Black"
+        case .ember: return "Ember"
+        case .aurora: return "Aurora"
         }
     }
 }
@@ -36,6 +42,12 @@ struct AppBackground: View {
                 GradientCanvasBackground()
             case .grain:
                 GrainCanvasBackground()
+            case .whiteToBlack:
+                WhiteToBlackCanvasBackground()
+            case .ember:
+                EmberCanvasBackground()
+            case .aurora:
+                AuroraCanvasBackground()
             }
         }
         .ignoresSafeArea()
@@ -195,6 +207,155 @@ private struct GrainCanvasBackground: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
+        }
+    }
+}
+
+/// A bright top edge falling all the way to black, like light from above a
+/// stage. The scrim keeps the large title and first rows readable while the
+/// gradient itself stays genuinely white at the top.
+private struct WhiteToBlackCanvasBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if colorScheme == .dark {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(white: 0.93), location: 0),
+                        .init(color: Color(white: 0.80), location: 0.05),
+                        .init(color: Color(white: 0.34), location: 0.18),
+                        .init(color: Color(white: 0.07), location: 0.36),
+                        .init(color: .black, location: 0.55)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.50), location: 0),
+                        .init(color: .black.opacity(0.20), location: 0.10),
+                        .init(color: .clear, location: 0.24)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(white: 0.99),
+                        Color(white: 0.94),
+                        Color(white: 0.86)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+    }
+}
+
+/// A warm low sun over black, with the heat sitting at the top edge.
+private struct EmberCanvasBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if colorScheme == .dark {
+                Color.black
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 1.0, green: 0.68, blue: 0.36).opacity(0.50),
+                        .clear
+                    ],
+                    center: .top,
+                    startRadius: 0,
+                    endRadius: 620
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.40, green: 0.09, blue: 0.02).opacity(0.42),
+                        .clear
+                    ],
+                    center: .bottomTrailing,
+                    startRadius: 0,
+                    endRadius: 540
+                )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.42), location: 0),
+                        .init(color: .clear, location: 0.22)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.995, green: 0.955, blue: 0.905),
+                        Color(red: 0.975, green: 0.900, blue: 0.840),
+                        Color(red: 0.950, green: 0.930, blue: 0.915)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+    }
+}
+
+/// Cool light over near-black, mint above and violet below.
+private struct AuroraCanvasBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if colorScheme == .dark {
+                Color(red: 0.020, green: 0.030, blue: 0.050)
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.24, green: 0.78, blue: 0.66).opacity(0.34),
+                        .clear
+                    ],
+                    center: .topLeading,
+                    startRadius: 0,
+                    endRadius: 640
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.48, green: 0.36, blue: 0.92).opacity(0.32),
+                        .clear
+                    ],
+                    center: .bottomTrailing,
+                    startRadius: 0,
+                    endRadius: 680
+                )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.30), location: 0),
+                        .init(color: .clear, location: 0.20)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.930, green: 0.975, blue: 0.970),
+                        Color(red: 0.945, green: 0.950, blue: 0.990),
+                        Color(red: 0.975, green: 0.955, blue: 0.985)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
         }
     }
 }

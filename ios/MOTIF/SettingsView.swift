@@ -216,12 +216,12 @@ struct SettingsView: View {
                             Text(option.title).tag(option.rawValue)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .accessibilityHint("Changes the background behind the whole app")
                 } header: {
                     Label("Background", systemImage: "paintpalette")
                 } footer: {
-                    Text("Choose the canvas behind the whole app. Paper is the quiet option; Gradient adds a soft wash; Grain adds a fine film texture.")
+                    Text("Choose the canvas behind the whole app. Paper is the quiet option; Gradient and Aurora add a soft wash; Grain adds a fine film texture; White to Black and Ember fade from a bright top edge into black.")
                 }
 
                 Section {
