@@ -252,6 +252,14 @@ struct LyricsView: View {
                 }
                 .scrollIndicators(.hidden)
                 .background(lyricsBackdrop)
+                // Live outside the scrolling content so the clock keeps
+                // sampling even when the active line is far from the top.
+                .overlay(alignment: .topLeading) {
+                    LyricsPlayhead(lines: document.lines, delay: timingDelay) { next in
+                        guard next != playhead else { return }
+                        playhead = next
+                    }
+                }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 8)
                         .onChanged { _ in
@@ -466,76 +474,98 @@ struct LyricsView: View {
 
     private var syncedLyrics: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LyricsPlayhead(lines: document.lines, delay: timingDelay) { next in
-                guard next != playhead else { return }
-                playhead = next
-            }
+            ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                let isActive = index == playhead.line
 
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
-                    let isActive = index == playhead.line
+                HStack(alignment: .top, spacing: 12) {
+                    Capsule()
+                        .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
+                        .frame(width: 2, height: isActive ? 25 : 0)
+                        .padding(.top, 4)
+                        .animation(reduceMotion ? nil : lineSpring, value: isActive)
 
-                    HStack(alignment: .top, spacing: 12) {
-                        Capsule()
-                            .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
-                            .frame(width: 2, height: isActive ? 25 : 0)
-                            .padding(.top, 4)
-
-                        lyricText(
-                            for: line,
-                            isActive: isActive,
-                            activeWord: isActive ? playhead.word : nil
-                        )
-                        .font(.system(
-                            size: isActive ? 29 : 25,
-                            weight: isActive ? .bold : .semibold,
-                            design: .serif
-                        ))
-                        .tracking(-0.35)
-                        .lineSpacing(isActive ? 8 : 6)
-                        .scaleEffect(isActive ? 1 : 0.985, anchor: .leading)
-                        .shadow(
-                            color: isActive ? .white.opacity(0.22) : .clear,
-                            radius: isActive ? 7 : 0
-                        )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isActive)
-                    }
-                    .padding(.vertical, isActive ? 12 : 8)
-                    .background {
-                        activeLineGlass(isActive)
-                    }
-                    .opacity(contentRevealed ? 1 : 0)
-                    .offset(y: contentRevealed ? 0 : 9)
-                    .animation(
-                        reduceMotion
-                            ? nil
-                            : .easeOut(duration: 0.45).delay(min(Double(index) * 0.015, 0.45)),
-                        value: contentRevealed
+                    lyricText(
+                        for: line,
+                        isActive: isActive,
+                        activeWord: isActive ? playhead.word : nil
                     )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        seek(to: line)
-                    }
-                    .id(line.id)
+                    // Every line lays out at the active size and the others
+                    // shrink through a transform, so emphasis never re-flows
+                    // the column mid-scroll and the render server can spring it.
+                    .font(.system(size: 29, weight: .semibold, design: .serif))
+                    .tracking(-0.35)
+                    .lineSpacing(6)
+                    .scaleEffect(isActive ? 1 : 0.87, anchor: .leading)
+                    .shadow(color: .white.opacity(isActive ? 0.26 : 0), radius: isActive ? 8 : 0)
+                    .shadow(color: .white.opacity(isActive ? 0.10 : 0), radius: isActive ? 22 : 0)
+                    .animation(reduceMotion ? nil : lineSpring, value: isActive)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.vertical, 10)
+                .background {
+                    ZStack {
+                        activeLineGlow(isActive)
+                    }
+                    .animation(reduceMotion ? nil : followSpring, value: isActive)
+                }
+                .opacity(contentRevealed ? 1 : 0)
+                .offset(y: contentRevealed ? 0 : 9)
+                .animation(
+                    reduceMotion
+                        ? nil
+                        : .easeOut(duration: 0.45).delay(min(Double(index) * 0.015, 0.45)),
+                    value: contentRevealed
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    seek(to: line)
+                }
+                .id(line.id)
             }
         }
         .padding(.top, 4)
     }
 
+    /// Apple Music leans into a lively spring: the active line overshoots a
+    /// touch as it grows and settles instead of cross-fading in place.
+    private var lineSpring: Animation {
+        reduceMotion
+            ? .easeOut(duration: 0.2)
+            : .spring(response: 0.42, dampingFraction: 0.62, blendDuration: 0.12)
+    }
+
+    private var followSpring: Animation {
+        reduceMotion
+            ? .easeOut(duration: 0.3)
+            : .spring(response: 0.52, dampingFraction: 0.78, blendDuration: 0.14)
+    }
+
+    /// A halo instead of live glass behind the moving line. Glass re-blurs the
+    /// lyrics scrolling underneath it every frame; a fixed gradient with a
+    /// soft spring keeps the highlight glued to the audio and cheap to draw.
     @ViewBuilder
-    private func activeLineGlass(_ isActive: Bool) -> some View {
+    private func activeLineGlow(_ isActive: Bool) -> some View {
         if isActive {
-            Color.clear
-                .nativeGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.11), Color.white.opacity(0.035)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
                 }
-                .shadow(color: .white.opacity(0.06), radius: 18)
-                .padding(.horizontal, -10)
-                .padding(.vertical, -5)
+                .shadow(color: .white.opacity(0.10), radius: 22)
+                .padding(.horizontal, -12)
+                .padding(.vertical, -4)
+                .scaleEffect(x: 1, y: 0.92, anchor: .center)
+                .transition(
+                    .opacity.combined(with: .scale(scale: 0.96, anchor: .center))
+                )
+                .allowsHitTesting(false)
         }
     }
 
@@ -556,17 +586,20 @@ struct LyricsView: View {
                 .foregroundColor(.white.opacity(0.38))
         }
 
+        // Words only change colour, never weight: re-weighting the current word
+        // re-measures the whole line and shifts every later word each time it
+        // advances. Colour-only keeps the glyphs still while it lights up.
         var result = Text("")
         for (index, word) in line.words.enumerated() {
-            var part = Text(word.text)
+            let opacity: Double
             if index < activeWord {
-                part = part.foregroundColor(.white)
+                opacity = 0.94
             } else if index == activeWord {
-                part = part.foregroundColor(.white).fontWeight(.bold)
+                opacity = 1
             } else {
-                part = part.foregroundColor(.white.opacity(0.38))
+                opacity = 0.36
             }
-            result = result + part
+            result = result + Text(word.text).foregroundColor(.white.opacity(opacity))
         }
         return result
     }
@@ -637,7 +670,9 @@ struct LyricsView: View {
 
         let id = document.lines[line].id
         if animated && !reduceMotion {
-            withAnimation(.easeInOut(duration: 0.38)) {
+            // A spring lets the scroll settle onto the new line with the small
+            // amount of overshoot that makes Apple's lyrics feel alive.
+            withAnimation(followSpring) {
                 proxy.scrollTo(id, anchor: .center)
             }
         } else {
@@ -647,48 +682,33 @@ struct LyricsView: View {
 }
 
 /// Small invisible observer so the large lyric list does not redraw on every
-/// playback-progress tick. It publishes only when the active line or word changes.
+/// playback-progress tick. It samples the audio clock on the frame timeline and
+/// publishes only when the active line or word changes.
 private struct LyricsPlayhead: View {
-    @EnvironmentObject private var progress: PlaybackProgress
+    @EnvironmentObject private var player: PlayerManager
 
     let lines: [LyricLine]
     let delay: Double
     let onChange: (LyricPlayheadState) -> Void
 
-    @State private var lastLine: Int?
-    @State private var lastWord: Int?
-
     var body: some View {
-        Color.clear
-            .frame(height: 1)
-            .onAppear {
-                emit(progress.elapsed)
-            }
-            .onChange(of: progress.elapsed) { elapsed in
-                emit(elapsed)
-            }
-            .onChange(of: lines) { _ in
-                lastLine = nil
-                lastWord = nil
-                emit(progress.elapsed)
-            }
-            .onChange(of: delay) { _ in
-                lastLine = nil
-                lastWord = nil
-                emit(progress.elapsed)
-            }
-    }
-
-    private func emit(_ elapsed: Double) {
-        let next = state(for: elapsed)
-        guard next.line != lastLine || next.word != lastWord else { return }
-        lastLine = next.line
-        lastWord = next.word
-        onChange(next)
+        // The published progress only advances four times a second, so word
+        // highlighting visibly trails the singing. Sampling the player's own
+        // clock every frame keeps each word landing on its beat; the task only
+        // restarts when the active line or word actually changes.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+            let next = state(for: player.liveElapsed)
+            Color.clear
+                .task(id: next) {
+                    onChange(next)
+                }
+        }
+        .frame(width: 1, height: 1)
+        .allowsHitTesting(false)
     }
 
     private func state(for elapsed: Double) -> LyricPlayheadState {
-        let time = elapsed + 0.06 - delay
+        let time = elapsed + 0.05 - delay
         guard let lineIndex = lineIndex(at: time) else { return .none }
 
         let words = lines[lineIndex].words

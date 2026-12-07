@@ -104,6 +104,15 @@ final class PlayerManager: ObservableObject {
 
     var elapsed: Double { progress.elapsed }
 
+    /// The audio clock at frame resolution, for views that animate per frame.
+    /// The published `progress.elapsed` only ticks four times a second, which
+    /// makes word-by-word lyrics visibly trail the recording.
+    var liveElapsed: Double {
+        guard isPlaying else { return elapsed }
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? max(0, seconds) : elapsed
+    }
+
     private func syncMarker() {
         if nowPlaying.trackID != current?.id {
             nowPlaying.trackID = current?.id
