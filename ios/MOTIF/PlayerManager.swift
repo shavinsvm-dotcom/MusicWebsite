@@ -110,7 +110,11 @@ final class PlayerManager: ObservableObject {
     var liveElapsed: Double {
         guard isPlaying else { return elapsed }
         let seconds = player.currentTime().seconds
-        return seconds.isFinite ? max(0, seconds) : elapsed
+        guard seconds.isFinite else { return elapsed }
+        // While a fresh item opens the player's clock sits at zero until it
+        // starts. Keep the published sample so lyrics cannot jump backwards.
+        guard abs(seconds - elapsed) <= 1.5 else { return elapsed }
+        return max(0, seconds)
     }
 
     private func syncMarker() {

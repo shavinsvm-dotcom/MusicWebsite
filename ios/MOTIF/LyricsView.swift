@@ -198,9 +198,8 @@ enum LyricsParser {
 
 private struct LyricPlayheadState: Equatable {
     var line: Int?
-    var word: Int?
 
-    static let none = LyricPlayheadState(line: nil, word: nil)
+    static let none = LyricPlayheadState(line: nil)
 }
 
 struct LyricsView: View {
@@ -484,22 +483,19 @@ struct LyricsView: View {
                         .padding(.top, 4)
                         .animation(reduceMotion ? nil : lineSpring, value: isActive)
 
-                    lyricText(
-                        for: line,
-                        isActive: isActive,
-                        activeWord: isActive ? playhead.word : nil
-                    )
-                    // Every line lays out at the active size and the others
-                    // shrink through a transform, so emphasis never re-flows
-                    // the column mid-scroll and the render server can spring it.
-                    .font(.system(size: 29, weight: .semibold, design: .serif))
-                    .tracking(-0.35)
-                    .lineSpacing(6)
-                    .scaleEffect(isActive ? 1 : 0.87, anchor: .leading)
-                    .shadow(color: .white.opacity(isActive ? 0.26 : 0), radius: isActive ? 8 : 0)
-                    .shadow(color: .white.opacity(isActive ? 0.10 : 0), radius: isActive ? 22 : 0)
-                    .animation(reduceMotion ? nil : lineSpring, value: isActive)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    lyricLineView(line, isActive: isActive)
+                        // Every line keeps one layout size, so emphasis never
+                        // re-flows the column. The active line is pulled into
+                        // place through a damped spring and settles with the
+                        // small downward overshoot Apple's lyrics have.
+                        .scaleEffect(isActive ? 1 : 0.87, anchor: .leading)
+                        .offset(y: isActive ? 0 : 3)
+                        .shadow(
+                            color: .white.opacity(isActive ? 0.18 : 0),
+                            radius: isActive ? 8 : 0
+                        )
+                        .animation(reduceMotion ? nil : lineSpring, value: isActive)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 10)
                 .background {
@@ -526,18 +522,18 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
-    /// Apple Music leans into a lively spring: the active line overshoots a
-    /// touch as it grows and settles instead of cross-fading in place.
+    /// Mass–spring–damper rather than an eased curve: the incoming line is
+    /// pulled into place, overshoots, then settles as if against friction.
     private var lineSpring: Animation {
         reduceMotion
             ? .easeOut(duration: 0.2)
-            : .spring(response: 0.42, dampingFraction: 0.62, blendDuration: 0.12)
+            : .interpolatingSpring(mass: 1, stiffness: 240, damping: 16, initialVelocity: 0)
     }
 
     private var followSpring: Animation {
         reduceMotion
             ? .easeOut(duration: 0.3)
-            : .spring(response: 0.52, dampingFraction: 0.78, blendDuration: 0.14)
+            : .interpolatingSpring(mass: 1, stiffness: 90, damping: 11, initialVelocity: 0)
     }
 
     /// A halo instead of live glass behind the moving line. Glass re-blurs the
@@ -576,32 +572,28 @@ struct LyricsView: View {
         player.seek(to: max(0, timestamp))
     }
 
-    private func lyricText(for line: LyricLine, isActive: Bool, activeWord: Int?) -> Text {
-        guard isActive, !line.words.isEmpty else {
-            return Text(line.text)
-                .foregroundColor(isActive ? .white : .white.opacity(0.38))
-        }
-        guard let activeWord else {
-            return Text(line.text)
-                .foregroundColor(.white.opacity(0.38))
-        }
+    /// The active word-synced line is drawn one word at a time, and each word
+    /// one letter at a time, so letters fill and glow as they are sung.
+    /// Untimed and inactive lines stay a single Text.
+    @ViewBuilder
+    private func lyricLineView(_ line: LyricLine, isActive: Bool) -> some View {
+        let fontSize: CGFloat = 29
+        let weight: Font.Weight = .semibold
 
-        // Words only change colour, never weight: re-weighting the current word
-        // re-measures the whole line and shifts every later word each time it
-        // advances. Colour-only keeps the glyphs still while it lights up.
-        var result = Text("")
-        for (index, word) in line.words.enumerated() {
-            let opacity: Double
-            if index < activeWord {
-                opacity = 0.94
-            } else if index == activeWord {
-                opacity = 1
-            } else {
-                opacity = 0.36
-            }
-            result = result + Text(word.text).foregroundColor(.white.opacity(opacity))
+        if isActive, !line.words.isEmpty {
+            KaraokeLine(
+                line: line,
+                delay: timingDelay,
+                fontSize: fontSize,
+                weight: weight
+            )
+        } else {
+            Text(line.text)
+                .font(.system(size: fontSize, weight: weight, design: .serif))
+                .tracking(-0.35)
+                .lineSpacing(isActive ? 8 : 6)
+                .foregroundColor(.white.opacity(isActive ? 1 : 0.38))
         }
-        return result
     }
 
     private var plainLyrics: some View {
@@ -683,7 +675,8 @@ struct LyricsView: View {
 
 /// Small invisible observer so the large lyric list does not redraw on every
 /// playback-progress tick. It samples the audio clock on the frame timeline and
-/// publishes only when the active line or word changes.
+/// publishes only when the active line changes; the active line animates its
+/// own letters.
 private struct LyricsPlayhead: View {
     @EnvironmentObject private var player: PlayerManager
 
@@ -692,10 +685,10 @@ private struct LyricsPlayhead: View {
     let onChange: (LyricPlayheadState) -> Void
 
     var body: some View {
-        // The published progress only advances four times a second, so word
-        // highlighting visibly trails the singing. Sampling the player's own
-        // clock every frame keeps each word landing on its beat; the task only
-        // restarts when the active line or word actually changes.
+        // The published progress only advances four times a second, so line
+        // changes would visibly trail the singing. Sampling the player's own
+        // clock every frame keeps the scroll on the beat; the task only
+        // restarts when the active line actually changes.
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
             let next = state(for: player.liveElapsed)
             Color.clear
@@ -710,15 +703,7 @@ private struct LyricsPlayhead: View {
     private func state(for elapsed: Double) -> LyricPlayheadState {
         let time = elapsed + 0.05 - delay
         guard let lineIndex = lineIndex(at: time) else { return .none }
-
-        let words = lines[lineIndex].words
-        guard !words.isEmpty else {
-            return LyricPlayheadState(line: lineIndex, word: nil)
-        }
-        return LyricPlayheadState(
-            line: lineIndex,
-            word: wordIndex(in: words, at: time)
-        )
+        return LyricPlayheadState(line: lineIndex)
     }
 
     private func lineIndex(at time: Double) -> Int? {
@@ -739,23 +724,6 @@ private struct LyricsPlayhead: View {
         return result
     }
 
-    private func wordIndex(in words: [LyricWord], at time: Double) -> Int? {
-        var low = 0
-        var high = words.count - 1
-        var result: Int?
-
-        while low <= high {
-            let middle = (low + high) / 2
-            if words[middle].start <= time {
-                result = middle
-                low = middle + 1
-            } else {
-                high = middle - 1
-            }
-        }
-
-        return result
-    }
 }
 
 /// Per-song lyric timing nudge, stored on this device. Most LRC files line up
