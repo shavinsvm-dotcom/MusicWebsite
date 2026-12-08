@@ -10,6 +10,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var tracks: [Track] = [] {
         didSet {
             tracksRevision &+= 1
+            downloadedFileCache.removeAll(keepingCapacity: true)
             invalidateDerivedCaches()
         }
     }
@@ -37,6 +38,10 @@ final class LibraryStore: ObservableObject {
     private var activeDownloadCount = 0
     private var isPumpingDownloads = false
     private var trackIndex: [UUID: Track] = [:]
+    /// Rows ask whether their local file exists every time they redraw and a
+    /// list redraws its rows constantly. One stat per path is cached for the
+    /// current track list and cleared whenever the library changes.
+    private var downloadedFileCache: [String: Bool] = [:]
     private var trackByRemoteID: [String: Track] = [:]
     private var trackByProviderID: [String: Track] = [:]
     let mediaCache = MediaCache.shared
@@ -313,7 +318,14 @@ final class LibraryStore: ObservableObject {
         if track.isProvider {
             return mediaCache.isDownloaded(track)
         }
-        return track.mediaURL.isFileURL && fileManager.fileExists(atPath: track.mediaURL.path)
+        guard track.mediaURL.isFileURL else { return false }
+        let path = track.mediaURL.path
+        if let known = downloadedFileCache[path] {
+            return known
+        }
+        let exists = fileManager.fileExists(atPath: path)
+        downloadedFileCache[path] = exists
+        return exists
     }
 
     func cachedByteSize(for track: Track) -> Int64? {

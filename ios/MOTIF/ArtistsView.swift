@@ -1,38 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct LibraryArtistCard: View {
-    let artist: LibraryArtistGroup
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ArtworkView(url: artist.artworkURL, seed: artist.name, card: true)
-                .frame(width: 112, height: 112)
-                .clipShape(Circle())
-                .overlay {
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.20), radius: 14, y: 7)
-
-            Text(artist.name)
-                .font(.system(size: 13, weight: .semibold))
-                .tracking(-0.1)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Text(artist.count == 1 ? "1 song" : "\(artist.count) songs")
-                .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .frame(width: 112, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-}
-
 struct LibraryArtistGridCard: View {
     let artist: LibraryArtistGroup
 

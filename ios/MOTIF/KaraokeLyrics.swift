@@ -29,11 +29,28 @@ struct KaraokeLine: View {
         let spaceAfter: Bool
     }
 
+    /// Built once per line instead of on every frame of the karaoke clock.
+    private let pieces: [Piece]
+
+    init(
+        line: LyricLine,
+        delay: Double,
+        fontSize: CGFloat,
+        weight: Font.Weight,
+        lineSpacing: CGFloat
+    ) {
+        self.line = line
+        self.delay = delay
+        self.fontSize = fontSize
+        self.weight = weight
+        self.lineSpacing = lineSpacing
+        self.pieces = Self.makePieces(for: line)
+    }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
             let time = player.liveElapsed + Self.lead - delay
             let space = fontSize * 0.26
-            let pieces = makePieces()
 
             WordFlowLayout(verticalSpacing: lineSpacing) {
                 ForEach(pieces) { piece in
@@ -54,7 +71,7 @@ struct KaraokeLine: View {
         .accessibilityLabel(line.text)
     }
 
-    private func makePieces() -> [Piece] {
+    private static func makePieces(for line: LyricLine) -> [Piece] {
         line.words.enumerated().map { index, word in
             let trimmed = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let nextStart = index + 1 < line.words.count ? line.words[index + 1].start : nil

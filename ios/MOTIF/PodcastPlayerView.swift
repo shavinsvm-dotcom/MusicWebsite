@@ -28,7 +28,6 @@ enum PodcastPlayerBackground: String, CaseIterable, Identifiable {
 /// controls a spoken-word listener reaches for most: back 15, play, forward 30.
 struct PodcastNowPlayingView: View {
     @EnvironmentObject private var player: PlayerManager
-    @EnvironmentObject private var progress: PlaybackProgress
 
     let backdropImage: UIImage?
     let onClose: () -> Void
@@ -378,7 +377,7 @@ struct PodcastNowPlayingView: View {
             ? player.duration
             : max(player.current?.duration ?? 0, 0)
         guard length > 0 else { return }
-        let target = min(max(progress.elapsed + offset, 0), length)
+        let target = min(max(player.elapsed + offset, 0), length)
         player.seek(to: target)
     }
 }

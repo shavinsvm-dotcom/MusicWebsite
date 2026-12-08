@@ -321,6 +321,17 @@ struct MotionArtworkLink: Codable {
     var lastUsedAt: Date?
 }
 
+/// Scan progress lives in its own observable object: covers observe the store
+/// for links, and publishing a counter for every album walked made every
+/// visible cover redraw on each step of a long scan.
+@MainActor
+final class MotionArtworkScanProgress: ObservableObject {
+    @Published fileprivate(set) var isScanning = false
+    @Published fileprivate(set) var done = 0
+    @Published fileprivate(set) var total = 0
+    @Published fileprivate(set) var lastFound: Int?
+}
+
 /// Keeps the resolved HLS URL plus an optional app-private offline copy.
 /// Resolving is on demand; the scan only fills the URL index so the next play
 /// is instant.
@@ -329,12 +340,9 @@ final class MotionArtworkStore: ObservableObject {
     @MainActor static let shared = MotionArtworkStore()
 
     @Published private(set) var links: [String: MotionArtworkLink] = [:]
-    @Published private(set) var isScanning = false
-    @Published private(set) var scanDone = 0
-    @Published private(set) var scanTotal = 0
-    @Published private(set) var lastScanFound: Int?
     @Published private(set) var savedCoverCount = 0
     @Published private(set) var savedCoverBytes: Int64 = 0
+    let scanProgress = MotionArtworkScanProgress()
 
     private var missing: [String: Date] = [:]
     private var inFlight: Set<String> = []
@@ -466,7 +474,7 @@ final class MotionArtworkStore: ObservableObject {
     /// albums that failed, not reuse a month-old "not found".
     @discardableResult
     func scan(tracks: [Track], force: Bool = false) async -> Int {
-        guard !isScanning else { return lastScanFound ?? 0 }
+        guard !scanProgress.isScanning else { return scanProgress.lastFound ?? 0 }
         if force {
             missing.removeAll()
         }
@@ -480,15 +488,19 @@ final class MotionArtworkStore: ObservableObject {
             unique.append(track)
         }
         guard !unique.isEmpty else {
-            lastScanFound = 0
+            scanProgress.lastFound = 0
             return 0
         }
 
-        isScanning = true
-        scanDone = 0
-        scanTotal = unique.count
-        lastScanFound = nil
+        scanProgress.isScanning = true
+        scanProgress.done = 0
+        scanProgress.total = unique.count
+        scanProgress.lastFound = nil
         var found = 0
+        // Links publish in batches and the index is written with them. Setting
+        // the dictionary and saving once per album made every visible cover
+        // redraw and the main actor block on disk during a long scan.
+        var resolvedLinks: [String: MotionArtworkLink] = [:]
 
         for track in unique {
             if Task.isCancelled { break }
@@ -496,16 +508,16 @@ final class MotionArtworkStore: ObservableObject {
 
             if links[key] != nil {
                 found += 1
-                scanDone += 1
+                scanProgress.done += 1
                 continue
             }
             if let missingAt = missing[key],
                Date().timeIntervalSince(missingAt) < missingLifetime {
-                scanDone += 1
+                scanProgress.done += 1
                 continue
             }
             if inFlight.contains(key) {
-                scanDone += 1
+                scanProgress.done += 1
                 continue
             }
 
@@ -524,7 +536,7 @@ final class MotionArtworkStore: ObservableObject {
             inFlight.remove(key)
 
             if let resolved {
-                links[key] = MotionArtworkLink(
+                resolvedLinks[key] = MotionArtworkLink(
                     streamURL: resolved.squareURL,
                     tallStreamURL: resolved.tallURL,
                     resolvedAt: Date(),
@@ -534,12 +546,22 @@ final class MotionArtworkStore: ObservableObject {
             } else if definitiveMiss {
                 missing[key] = Date()
             }
-            scanDone += 1
-            save()
+            scanProgress.done += 1
+
+            if resolvedLinks.count >= 20 {
+                links.merge(resolvedLinks) { _, new in new }
+                resolvedLinks.removeAll(keepingCapacity: true)
+                save()
+            }
         }
 
-        lastScanFound = found
-        isScanning = false
+        if !resolvedLinks.isEmpty {
+            links.merge(resolvedLinks) { _, new in new }
+        }
+        save()
+
+        scanProgress.lastFound = found
+        scanProgress.isScanning = false
         // New links can belong to the song already on screen, so let the player
         // refresh its artwork instead of waiting for the next track.
         if found > 0 {

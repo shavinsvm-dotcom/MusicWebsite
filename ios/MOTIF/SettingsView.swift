@@ -45,6 +45,7 @@ struct SettingsView: View {
         AppCanvasStyle.gradient.rawValue
     @ObservedObject private var equalizer = Equalizer.shared
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
+    @ObservedObject private var motionScan = MotionArtworkStore.shared.scanProgress
 
     @State private var showEqualizer = false
     @State private var showProviderImport = false
@@ -81,10 +82,10 @@ struct SettingsView: View {
     }
 
     private var animatedCoverScanLabel: String {
-        if motionArtwork.isScanning {
-            return "\(motionArtwork.scanDone)/\(motionArtwork.scanTotal)"
+        if motionScan.isScanning {
+            return "\(motionScan.done)/\(motionScan.total)"
         }
-        if let found = motionArtwork.lastScanFound {
+        if let found = motionScan.lastFound {
             return found == 1 ? "1 cover" : "\(found) covers"
         }
         return "Scan"
@@ -259,7 +260,7 @@ struct SettingsView: View {
                             indicator: "arrow.clockwise"
                         )
                     }
-                    .disabled(motionArtwork.isScanning)
+                    .disabled(motionScan.isScanning)
                     .accessibilityLabel("Find animated covers")
                     .accessibilityValue(animatedCoverScanLabel)
 
