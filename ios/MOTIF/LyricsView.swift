@@ -202,6 +202,55 @@ private struct LyricPlayheadState: Equatable {
     static let none = LyricPlayheadState(line: nil)
 }
 
+/// Liner's line glide: when the scroll target changes, every line travels the
+/// same distance but on its own curve, so the column reads as lines being
+/// pulled into place rather than one rigid page sliding.
+private struct LyricGlide: Equatable {
+    let delta: CGFloat
+    let anchor: Int
+}
+
+private struct LyricRowFrameKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct LyricViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Ported from Liner's scrollMotion.ts (glideDuration + scrollEasing).
+private enum LyricGlideMotion {
+    static let curve = (0.86, 0.0, 0.2, 1.0)
+
+    /// Milliseconds a line at this distance from the anchor takes to settle.
+    /// Lines the column is moving away from get a short, even ride; lines it is
+    /// moving toward trail longer, which is what gives the glide its weight.
+    static func durationMs(relativeIndex: Int, delta: CGFloat) -> Double {
+        let distance = Double(abs(relativeIndex))
+        let above = (relativeIndex < 0 && delta >= 0) || (relativeIndex > 0 && delta < 0)
+        if above { return 750 + min(distance, 6) * 20 }
+        return min(1900, 750 + log(distance + 2) * 80 + (distance + 1) * 20)
+    }
+
+    static func animation(relativeIndex: Int, delta: CGFloat) -> Animation {
+        .timingCurve(
+            curve.0,
+            curve.1,
+            curve.2,
+            curve.3,
+            duration: durationMs(relativeIndex: relativeIndex, delta: delta) / 1000
+        )
+    }
+}
+
 struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -216,6 +265,15 @@ struct LyricsView: View {
     @State private var contentRevealed = false
     @State private var backdropDrifting = false
     @State private var selectedDetent: PresentationDetent = .large
+    /// Rows measured in the viewport, used to work out how far the column has
+    /// to travel to bring the incoming line to the middle.
+    @State private var rowFrames: [Int: CGRect] = [:]
+    @State private var viewportHeight: CGFloat = 0
+    /// A glide in progress. While it is set every line is held at its old
+    /// place; clearing it hands each line its own settling curve.
+    @State private var glide: LyricGlide?
+    @State private var lastGlide: LyricGlide?
+    @State private var framesStale = false
     /// Positive values show each line later, for lyric files that run ahead.
     @State private var timingDelay: Double = 0
 
@@ -236,6 +294,13 @@ struct LyricsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         header
+                            // The header rides with the lines through the first
+                            // glide instead of jumping on its own.
+                            .offset(y: glide?.delta ?? 0)
+                            .animation(
+                                glide == nil ? headerSettleAnimation : nil,
+                                value: glide
+                            )
 
                         if document.lines.isEmpty {
                             emptyState
@@ -251,6 +316,24 @@ struct LyricsView: View {
                 }
                 .scrollIndicators(.hidden)
                 .background(lyricsBackdrop)
+                .coordinateSpace(name: "lyricsScroll")
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .preference(
+                                key: LyricViewportHeightKey.self,
+                                value: proxy.size.height
+                            )
+                    }
+                )
+                .onPreferenceChange(LyricViewportHeightKey.self) { height in
+                    viewportHeight = height
+                }
+                .onPreferenceChange(LyricRowFrameKey.self) { frames in
+                    guard followsPlayback else { return }
+                    rowFrames = frames
+                    framesStale = false
+                }
                 // Live outside the scrolling content so the clock keeps
                 // sampling even when the active line is far from the top.
                 .overlay(alignment: .topLeading) {
@@ -264,6 +347,7 @@ struct LyricsView: View {
                         .onChanged { _ in
                             guard followsPlayback else { return }
                             followsPlayback = false
+                            framesStale = true
                         }
                 )
                 .task {
@@ -340,6 +424,10 @@ struct LyricsView: View {
         }
         .task(id: currentTrack.id) {
             timingDelay = LyricsTiming.delay(for: currentTrack.id)
+            glide = nil
+            lastGlide = nil
+            rowFrames = [:]
+            framesStale = true
         }
         .onChange(of: timingDelay) { value in
             LyricsTiming.setDelay(value, for: currentTrack.id)
@@ -484,20 +572,23 @@ struct LyricsView: View {
                         .animation(reduceMotion ? nil : lineSpring, value: isActive)
 
                     lyricLineView(line, isActive: isActive)
-                        // Every line keeps one layout size, so emphasis never
-                        // re-flows the column. The line itself carries the
-                        // bounce: it drops into place, overshoots and settles
-                        // as if pulled by a spring with friction.
-                        .scaleEffect(isActive ? 1 : 0.87, anchor: .leading)
-                        .offset(y: isActive ? 0 : 4)
-                        .shadow(
-                            color: .white.opacity(isActive ? 0.18 : 0),
-                            radius: isActive ? 8 : 0
-                        )
-                        .animation(reduceMotion ? nil : lineSpring, value: isActive)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 10)
+                // Measured before the glide offset is applied, so the frame is
+                // always where the line actually sits in the viewport.
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: LyricRowFrameKey.self,
+                            value: [
+                                line.id: proxy.frame(in: .named("lyricsScroll"))
+                            ]
+                        )
+                    }
+                )
+                .offset(y: glide?.delta ?? 0)
+                .animation(glide == nil ? settleAnimation(for: index) : nil, value: glide)
                 .opacity(contentRevealed ? 1 : 0)
                 .offset(y: contentRevealed ? 0 : 9)
                 .animation(
@@ -516,21 +607,26 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
-    /// Mass–spring–damper underdamped on purpose: the line swings past its
-    /// resting size and position, then settles, so the bounce is in the words
-    /// rather than in the list's scroll.
     private var lineSpring: Animation {
         reduceMotion
             ? .easeOut(duration: 0.2)
             : .interpolatingSpring(mass: 1, stiffness: 260, damping: 12, initialVelocity: 0)
     }
 
-    /// The scroll itself just glides to the new line; all of the bounce comes
-    /// from the line, so the page never rocks.
-    private var followSpring: Animation {
-        reduceMotion
-            ? .easeOut(duration: 0.3)
-            : .spring(response: 0.45, dampingFraction: 1)
+    /// The curve a line settles on once a glide is released. Each line gets its
+    /// own duration from Liner's motion model, so the column never moves as one
+    /// rigid block.
+    private func settleAnimation(for index: Int) -> Animation? {
+        guard !reduceMotion, let motion = lastGlide else { return nil }
+        return LyricGlideMotion.animation(
+            relativeIndex: index - motion.anchor,
+            delta: motion.delta
+        )
+    }
+
+    private var headerSettleAnimation: Animation? {
+        guard !reduceMotion, let motion = lastGlide else { return nil }
+        return LyricGlideMotion.animation(relativeIndex: 0, delta: motion.delta)
     }
 
     private func seek(to line: LyricLine) {
@@ -559,7 +655,7 @@ struct LyricsView: View {
             Text(line.text)
                 .font(.system(size: fontSize, weight: weight, design: .serif))
                 .tracking(-0.35)
-                .lineSpacing(isActive ? 8 : 6)
+                .lineSpacing(6)
                 .foregroundColor(.white.opacity(isActive ? 1 : 0.38))
         }
     }
@@ -629,15 +725,39 @@ struct LyricsView: View {
         else { return }
 
         let id = document.lines[line].id
-        if animated && !reduceMotion {
-            // A spring lets the scroll settle onto the new line with the small
-            // amount of overshoot that makes Apple's lyrics feel alive.
-            withAnimation(followSpring) {
+
+        if animated,
+           !reduceMotion,
+           !framesStale,
+           viewportHeight > 0,
+           let frame = rowFrames[id] {
+            // Liner's model: jump the column, then let every line travel from
+            // its old place to the new one on its own curve. Lines far from the
+            // anchor take longer, so the column stretches into the move and
+            // settles line by line rather than sliding as one page.
+            let delta = frame.midY - viewportHeight / 2
+            if abs(delta) > 0.5, abs(delta) < viewportHeight * 1.2 {
+                let motion = LyricGlide(delta: delta, anchor: line)
+                glide = motion
                 proxy.scrollTo(id, anchor: .center)
+                // Let one frame land with every line still at its old place,
+                // then release them all onto their own durations. Clearing in
+                // the same runloop would fold both steps into one frame and
+                // leave nothing to animate.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.033) {
+                    guard glide == motion else { return }
+                    lastGlide = motion
+                    glide = nil
+                }
+                return
             }
-        } else {
-            proxy.scrollTo(id, anchor: .center)
         }
+
+        // A seek or a manual scroll: no reference frame, so just land.
+        glide = nil
+        lastGlide = nil
+        proxy.scrollTo(id, anchor: .center)
+        framesStale = false
     }
 }
 
