@@ -540,11 +540,10 @@ struct LyricsView: View {
             else { rebase(viewport: size) }
         }
         .onChange(of: currentTrack.id) { _ in
+            // Keep the current offsets on screen until the new track's rows
+            // have been measured; clearing them would flash the header.
             didPosition = false
-            rowShift = [:]
-            scrollPosition = 0
             dragShift = 0
-            // Re-measure on the new track's layout before settling on a line.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                 positionForPlayhead(viewport: viewport)
             }
