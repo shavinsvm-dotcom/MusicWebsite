@@ -493,7 +493,7 @@ struct LyricsView: View {
                 // The line itself bounces: it lifts into the highlight on a
                 // damped spring and drops back when the next line is sung,
                 // while the scroll underneath glides on one smooth curve.
-                .offset(y: isActive ? 0 : 8)
+                .offset(y: !reduceMotion && !isActive ? 11 : 0)
                 .animation(reduceMotion ? nil : lineSpring, value: isActive)
                 .opacity(contentRevealed ? 1 : 0)
                 .offset(y: contentRevealed ? 0 : 9)
@@ -542,7 +542,8 @@ struct LyricsView: View {
                 line: line,
                 delay: timingDelay,
                 fontSize: fontSize,
-                weight: weight
+                weight: weight,
+                lineSpacing: 6
             )
         } else {
             Text(line.text)
