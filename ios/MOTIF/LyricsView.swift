@@ -490,6 +490,11 @@ struct LyricsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 10)
+                // The line itself bounces: it lifts into the highlight on a
+                // damped spring and drops back when the next line is sung,
+                // while the scroll underneath glides on one smooth curve.
+                .offset(y: isActive ? 0 : 8)
+                .animation(reduceMotion ? nil : lineSpring, value: isActive)
                 .opacity(contentRevealed ? 1 : 0)
                 .offset(y: contentRevealed ? 0 : 9)
                 .animation(
@@ -508,10 +513,13 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
+    /// Underdamped on purpose: the line passes its resting place and settles,
+    /// which reads as a bounce. Every line keeps its size, so the spring only
+    /// moves the line, it never reflows the column.
     private var lineSpring: Animation {
         reduceMotion
             ? .easeOut(duration: 0.2)
-            : .interpolatingSpring(mass: 1, stiffness: 240, damping: 18, initialVelocity: 0)
+            : .interpolatingSpring(mass: 1, stiffness: 240, damping: 11, initialVelocity: 0)
     }
 
     private func seek(to line: LyricLine) {
