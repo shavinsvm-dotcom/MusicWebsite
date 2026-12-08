@@ -534,9 +534,7 @@ extension View {
         }
     }
 
-    func screenEntrance() -> some View {
-        modifier(ScreenEntrance())
-    }
+
 
     @ViewBuilder
     func motifReplace() -> some View {
@@ -556,28 +554,10 @@ extension View {
         modifier(NativeScrollEdge())
     }
 
-    /// On iOS 26+ the search field folds into a compact toolbar button and
-    /// expands into the native search experience — with its scope menu — when
-    /// tapped. Earlier versions keep the standard search field.
-    func minimizedSearch() -> some View {
-        modifier(MinimizedSearch())
-    }
+
 }
 
-private struct MinimizedSearch: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content.searchToolbarBehavior(.minimize)
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
+
 
 private struct NativeScrollEdge: ViewModifier {
     @ViewBuilder
@@ -594,23 +574,7 @@ private struct NativeScrollEdge: ViewModifier {
     }
 }
 
-private struct ScreenEntrance: ViewModifier {
-    @State private var appeared = false
 
-    func body(content: Content) -> some View {
-        content
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 7)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    appeared = true
-                }
-            }
-            .onDisappear {
-                appeared = false
-            }
-    }
-}
 
 /// Motion tokens shared by the player and controls. Apple's spring presets
 /// settle predictably without the visible overshoot that makes a control feel
@@ -1787,13 +1751,7 @@ struct GlassIconButton: View {
 }
 
 extension View {
-    /// Groups a short row of transport buttons inside one glass pill.
-    func glassTransport() -> some View {
-        foregroundStyle(.primary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .nativeGlass(Capsule(), interactive: true)
-    }
+
 }
 
 /// The mini player's progress ring, shared with the Home listening strip.

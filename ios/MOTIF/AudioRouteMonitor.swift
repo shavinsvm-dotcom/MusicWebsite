@@ -59,19 +59,7 @@ final class AudioRouteMonitor: ObservableObject {
         moment = nil
     }
 
-    /// Plays a moment without a real route change. Used by the debug control
-    /// so the motion can be replayed without unplugging anything.
-    func playPreview(_ kind: AirPodsMomentKind) {
-        let device = knownAirPods
-            ?? Device(name: "AirPods Pro", symbolName: "airpodspro")
-        let next = AirPodsMoment(
-            kind: kind,
-            name: device.name,
-            symbolName: device.symbolName
-        )
-        moment = next
-        scheduleDismiss(for: next)
-    }
+
 
     private func handleRouteChange(_ notification: Notification) {
         guard

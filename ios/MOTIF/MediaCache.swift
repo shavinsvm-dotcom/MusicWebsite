@@ -53,9 +53,7 @@ final class MediaCache: ObservableObject {
         return "\(track.source.rawValue):\(track.remoteID ?? track.id.uuidString)"
     }
 
-    func isCached(_ track: Track) -> Bool {
-        entries[key(for: track)] != nil
-    }
+
 
     func isDownloaded(_ track: Track) -> Bool {
         guard let entry = entries[key(for: track)] else { return false }

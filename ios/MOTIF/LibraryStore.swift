@@ -47,6 +47,8 @@ final class LibraryStore: ObservableObject {
         let checkedAt: Date
     }
     private var downloadedFileCache: [String: FilePresence] = [:]
+    /// Rows added during this session, so repair batches can put them first.
+    private var recentlyAddedIDs: Set<UUID> = []
     private var trackByRemoteID: [String: Track] = [:]
     private var trackByProviderID: [String: Track] = [:]
     let mediaCache = MediaCache.shared
@@ -359,7 +361,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func refreshLocalMetadata() async {
-        var changes: [UUID: Track] = [:]
+        var changes: [UUID: (inout Track) -> Bool] = [:]
 
         for track in tracks where track.source == .local {
 
@@ -404,7 +406,27 @@ final class LibraryStore: ObservableObject {
             }
 
             if updated != track {
-                changes[track.id] = updated
+                changes[track.id] = { row in
+                    var candidate = row
+                    // Apply only the fields this pass read back, so a cover
+                    // repaired at the same time is not overwritten.
+                    if updated.title != track.title { candidate.title = updated.title }
+                    if updated.artist != track.artist { candidate.artist = updated.artist }
+                    if updated.album != track.album { candidate.album = updated.album }
+                    if updated.artworkURL != track.artworkURL, let artwork = updated.artworkURL {
+                        candidate.artworkURL = artwork
+                    }
+                    if let lyrics = updated.lyrics, row.lyrics != lyrics {
+                        candidate.lyrics = lyrics
+                        candidate.lyricsSource = updated.lyricsSource
+                    }
+                    if updated.metadataSource != track.metadataSource {
+                        candidate.metadataSource = updated.metadataSource
+                    }
+                    guard candidate != row else { return false }
+                    row = candidate
+                    return true
+                }
             }
         }
 
@@ -423,7 +445,8 @@ final class LibraryStore: ObservableObject {
         let missingArtwork = nextRepairBatch(
             pendingCovers,
             limit: 25,
-            cursorKey: "motif.repair.localCoverCursor"
+            cursorKey: "motif.repair.localCoverCursor",
+            id: \.id
         )
         guard !missingArtwork.isEmpty else { return }
         Task {
@@ -849,8 +872,13 @@ final class LibraryStore: ObservableObject {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         guard !Task.isCancelled else { return }
 
-        var changes: [UUID: Track] = [:]
-        for track in nextRepairBatch(pending, limit: 60, cursorKey: "motif.repair.coverCursor") {
+        var changes: [UUID: (inout Track) -> Bool] = [:]
+        for track in nextRepairBatch(
+            pending,
+            limit: 60,
+            cursorKey: "motif.repair.coverCursor",
+            id: \.id
+        ) {
             if Task.isCancelled { break }
             let resolved: URL?
             if let cached = await CatalogArtworkStore.shared.cachedArtwork(
@@ -868,9 +896,11 @@ final class LibraryStore: ObservableObject {
             }
 
             if let resolved {
-                var updated = track
-                updated.artworkURL = resolved
-                changes[track.id] = updated
+                changes[track.id] = { row in
+                    guard row.artworkURL != resolved else { return false }
+                    row.artworkURL = resolved
+                    return true
+                }
             }
         }
 
@@ -899,8 +929,13 @@ final class LibraryStore: ObservableObject {
         try? await Task.sleep(nanoseconds: 800_000_000)
         guard !Task.isCancelled else { return }
 
-        var changes: [UUID: Track] = [:]
-        for track in nextRepairBatch(pending, limit: 40, cursorKey: "motif.repair.albumCursor") {
+        var changes: [UUID: (inout Track) -> Bool] = [:]
+        for track in nextRepairBatch(
+            pending,
+            limit: 40,
+            cursorKey: "motif.repair.albumCursor",
+            id: \.id
+        ) {
             if Task.isCancelled { break }
             guard let providerID = track.providerTrackID else { continue }
             var album: String?
@@ -929,28 +964,17 @@ final class LibraryStore: ObservableObject {
             guard let album,
                   !placeholders.contains(album.lowercased())
             else { continue }
-            var updated = track
-            updated.album = album
-            changes[track.id] = updated
+            changes[track.id] = { row in
+                guard row.album != album else { return false }
+                row.album = album
+                return true
+            }
         }
 
         applyTrackChanges(changes)
     }
 
-    /// Fill every empty cover. Local untagged files are identified first;
-    /// well-tagged files go straight to the iTunes lookup. Cloud rows also get
-    /// their cover written back to Tigris so every device sees it.
-    func repairMissingCovers() async {
-        let local = tracks.filter {
-            $0.source == .local
-                && $0.mediaURL.isFileURL
-                && $0.artworkURL == nil
-                && !enrichingIDs.contains($0.id)
-        }
-        for track in local {
-            _ = await enrich(track)
-        }
-    }
+
 
     /// Identify an untagged local file, then find an official cover. Both steps
     /// are best effort: a failed lookup never blocks an import or an upload.
@@ -1171,6 +1195,7 @@ final class LibraryStore: ObservableObject {
         var knownRemoteIDs = Set(tracks.compactMap(\.remoteID))
         var knownProviderIDs = Set(tracks.compactMap(\.providerTrackID))
         var changed = false
+        var added: Set<UUID> = []
 
         for var track in incoming {
             if let remoteID = track.remoteID, knownRemoteIDs.contains(remoteID) {
@@ -1190,10 +1215,16 @@ final class LibraryStore: ObservableObject {
             if let providerID = track.providerTrackID {
                 knownProviderIDs.insert(providerID)
             }
+            added.insert(track.id)
             changed = true
         }
 
         if changed {
+            recentlyAddedIDs.formUnion(added)
+            if recentlyAddedIDs.count > 200 {
+                recentlyAddedIDs.removeAll(keepingCapacity: true)
+                recentlyAddedIDs.formUnion(added)
+            }
             save()
             Task {
                 await repairProviderCovers()
@@ -1389,11 +1420,7 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
-    func setTrackOrder(_ trackIDs: [UUID], in playlistID: UUID) {
-        guard let index = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
-        playlists[index].trackIDs = trackIDs
-        save()
-    }
+
 
     func deletePlaylist(_ playlist: Playlist) {
         removePlaylistCover(at: playlist.customCoverURL)
@@ -1706,20 +1733,22 @@ final class LibraryStore: ObservableObject {
         return fileManager.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    /// Applies accumulated row edits in one array write and one save. Repair
-    /// passes used to assign `tracks[index]` per hit, which cleared every
-    /// derived cache and redrew every screen once per repaired row.
+    /// Applies accumulated row edits in one array write and one save. Each
+    /// edit mutates the row as it stands rather than replacing it with a
+    /// snapshot: two repair passes can run at once, and a stale copy would undo
+    /// the field the other pass just fixed.
     @discardableResult
-    private func applyTrackChanges(_ changes: [UUID: Track]) -> Bool {
-        guard !changes.isEmpty else { return false }
+    private func applyTrackChanges(_ edits: [UUID: (inout Track) -> Bool]) -> Bool {
+        guard !edits.isEmpty else { return false }
         var merged = tracks
         var changed = false
         for index in merged.indices {
-            guard let updated = changes[merged[index].id],
-                  merged[index] != updated
-            else { continue }
-            merged[index] = updated
-            changed = true
+            guard let edit = edits[merged[index].id] else { continue }
+            var row = merged[index]
+            if edit(&row) {
+                merged[index] = row
+                changed = true
+            }
         }
         guard changed else { return false }
         tracks = merged
@@ -1729,15 +1758,33 @@ final class LibraryStore: ObservableObject {
 
     /// A rotating slice of a pending repair list. A plain `prefix` cap would
     /// retry the same rows every launch, so rows past the cap would never be
-    /// attempted while the first batch keeps failing to resolve.
-    private func nextRepairBatch<T>(_ pending: [T], limit: Int, cursorKey: String) -> [T] {
+    /// attempted while the first batch keeps failing to resolve. Rows added in
+    /// this session jump the queue so a fresh import shows its cover at once.
+    private func nextRepairBatch<T>(
+        _ pending: [T],
+        limit: Int,
+        cursorKey: String,
+        id: (T) -> UUID
+    ) -> [T] {
+        let priority = pending.filter { recentlyAddedIDs.contains(id($0)) }
+
         guard pending.count > limit else {
             UserDefaults.standard.set(0, forKey: cursorKey)
-            return pending
+            let rest = pending.filter { !recentlyAddedIDs.contains(id($0)) }
+            return Array((priority + rest).prefix(limit))
         }
+
         let start = UserDefaults.standard.integer(forKey: cursorKey) % pending.count
-        let batch = (0..<limit).map { pending[(start + $0) % pending.count] }
+        let rotated = (0..<limit).map { pending[(start + $0) % pending.count] }
         UserDefaults.standard.set((start + limit) % pending.count, forKey: cursorKey)
+
+        var seen = Set<UUID>()
+        var batch: [T] = []
+        for item in priority + rotated {
+            guard seen.insert(id(item)).inserted else { continue }
+            batch.append(item)
+            if batch.count == limit { break }
+        }
         return batch
     }
 

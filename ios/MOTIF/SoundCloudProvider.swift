@@ -92,23 +92,7 @@ actor SoundCloudProvider {
         ])
     }
 
-    func resolveCatalogURL(_ url: URL) async throws -> CatalogCollection? {
-        let payload = try await requestJSON("/resolve", query: [
-            URLQueryItem(name: "url", value: url.absoluteString)
-        ])
-        switch payload["kind"] as? String {
-        case "track":
-            return nil
-        case "playlist":
-            guard let collection = playlistCollection(payload) else { return nil }
-            return collection
-        case "user":
-            guard let collection = artistCollection(payload) else { return nil }
-            return collection
-        default:
-            return nil
-        }
-    }
+
 
     // MARK: - Search
 
@@ -133,9 +117,7 @@ actor SoundCloudProvider {
             }
     }
 
-    func searchTracks(_ query: String) async throws -> [CatalogTrack] {
-        try await searchHits(query).map(\.track)
-    }
+
 
     func searchArtists(_ query: String) async throws -> [CatalogCollection] {
         let body = try await requestJSON("/search/users", query: [

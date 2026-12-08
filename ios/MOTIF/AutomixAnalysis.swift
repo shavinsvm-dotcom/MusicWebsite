@@ -23,14 +23,7 @@ struct BeatGrid: Codable, Equatable {
         return firstBeat + steps * beatInterval
     }
 
-    /// Start of the 4/4 bar containing `time`. Mixing on a bar line avoids
-    /// starting a transition on a weak beat.
-    func downbeat(atOrBefore time: TimeInterval) -> TimeInterval {
-        let bar = beatInterval * 4
-        guard time > firstBeat else { return firstBeat }
-        let steps = floor((time - firstBeat) / bar)
-        return firstBeat + steps * bar
-    }
+
 
     /// Start of the phrase (a group of bars) containing `time`. Two bars is a
     /// common, conservative phrase length for a short crossfade.

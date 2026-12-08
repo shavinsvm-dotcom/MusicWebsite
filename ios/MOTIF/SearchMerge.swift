@@ -175,16 +175,5 @@ enum CatalogSearchRanking {
         return merged
     }
 
-    /// Places merged tracks back into the slots the primary result list had,
-    /// so collections and top results keep their positions.
-    static func placeTracks(
-        primary: [CatalogTrack],
-        merged: [CatalogTrack]
-    ) -> [CatalogTrack] {
-        guard !primary.isEmpty, merged.count >= primary.count else { return merged }
-        var queue = merged
-        return primary.map { _ in
-            queue.isEmpty ? primary[0] : queue.removeFirst()
-        }
-    }
+
 }
