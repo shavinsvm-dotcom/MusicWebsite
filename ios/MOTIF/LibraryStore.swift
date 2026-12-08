@@ -410,30 +410,25 @@ final class LibraryStore: ObservableObject {
 
         // One array write for every tag read, so a first launch does not redraw
         // the library once per imported file.
-        if !changes.isEmpty {
-            var merged = tracks
-            for index in merged.indices {
-                if let updated = changes[merged[index].id] {
-                    merged[index] = updated
-                }
-            }
-            tracks = merged
-            save()
-        }
+        applyTrackChanges(changes)
 
         // Existing local imports should get the same cover treatment as new
         // ones. Untagged files need identification first, otherwise a strict
         // artwork lookup has no artist to match against. Covers are cosmetic,
         // so fill a bounded number after launch settles instead of starting a
         // lookup for every import on the first frame.
-        let missingArtwork = Array(
-            tracks
-                .filter { $0.source == .local && $0.artworkURL == nil && !enrichingIDs.contains($0.id) }
-                .prefix(25)
+        let pendingCovers = tracks.filter {
+            $0.source == .local && $0.artworkURL == nil && !enrichingIDs.contains($0.id)
+        }
+        let missingArtwork = nextRepairBatch(
+            pendingCovers,
+            limit: 25,
+            cursorKey: "motif.repair.localCoverCursor"
         )
         guard !missingArtwork.isEmpty else { return }
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
             for track in missingArtwork {
                 if Task.isCancelled { break }
                 _ = await enrich(track)
@@ -852,9 +847,10 @@ final class LibraryStore: ObservableObject {
         // in one array write. Writing the array per cover cleared every derived
         // cache and redrew the whole library once per repaired row.
         try? await Task.sleep(nanoseconds: 1_500_000_000)
+        guard !Task.isCancelled else { return }
 
-        var repaired: [UUID: URL] = [:]
-        for track in pending.prefix(60) {
+        var changes: [UUID: Track] = [:]
+        for track in nextRepairBatch(pending, limit: 60, cursorKey: "motif.repair.coverCursor") {
             if Task.isCancelled { break }
             let resolved: URL?
             if let cached = await CatalogArtworkStore.shared.cachedArtwork(
@@ -872,22 +868,13 @@ final class LibraryStore: ObservableObject {
             }
 
             if let resolved {
-                repaired[track.id] = resolved
+                var updated = track
+                updated.artworkURL = resolved
+                changes[track.id] = updated
             }
         }
 
-        guard !repaired.isEmpty else { return }
-        var merged = tracks
-        var changed = false
-        for index in merged.indices {
-            if let artwork = repaired[merged[index].id], merged[index].artworkURL != artwork {
-                merged[index].artworkURL = artwork
-                changed = true
-            }
-        }
-        guard changed else { return }
-        tracks = merged
-        save()
+        applyTrackChanges(changes)
     }
 
     /// Saved rows used to carry a provider name as their album ("YouTube
@@ -910,9 +897,11 @@ final class LibraryStore: ObservableObject {
         repairingAlbums = true
         defer { repairingAlbums = false }
         try? await Task.sleep(nanoseconds: 800_000_000)
+        guard !Task.isCancelled else { return }
 
-        var repaired: [UUID: String] = [:]
-        for track in pending.prefix(40) {
+        var changes: [UUID: Track] = [:]
+        for track in nextRepairBatch(pending, limit: 40, cursorKey: "motif.repair.albumCursor") {
+            if Task.isCancelled { break }
             guard let providerID = track.providerTrackID else { continue }
             var album: String?
 
@@ -940,21 +929,12 @@ final class LibraryStore: ObservableObject {
             guard let album,
                   !placeholders.contains(album.lowercased())
             else { continue }
-            repaired[track.id] = album
+            var updated = track
+            updated.album = album
+            changes[track.id] = updated
         }
 
-        guard !repaired.isEmpty else { return }
-        var merged = tracks
-        var changed = false
-        for index in merged.indices {
-            if let album = repaired[merged[index].id], merged[index].album != album {
-                merged[index].album = album
-                changed = true
-            }
-        }
-        guard changed else { return }
-        tracks = merged
-        save()
+        applyTrackChanges(changes)
     }
 
     /// Fill every empty cover. Local untagged files are identified first;
@@ -1724,6 +1704,41 @@ final class LibraryStore: ObservableObject {
         guard !name.isEmpty else { return nil }
         let candidate = directory.appendingPathComponent(name)
         return fileManager.fileExists(atPath: candidate.path) ? candidate : nil
+    }
+
+    /// Applies accumulated row edits in one array write and one save. Repair
+    /// passes used to assign `tracks[index]` per hit, which cleared every
+    /// derived cache and redrew every screen once per repaired row.
+    @discardableResult
+    private func applyTrackChanges(_ changes: [UUID: Track]) -> Bool {
+        guard !changes.isEmpty else { return false }
+        var merged = tracks
+        var changed = false
+        for index in merged.indices {
+            guard let updated = changes[merged[index].id],
+                  merged[index] != updated
+            else { continue }
+            merged[index] = updated
+            changed = true
+        }
+        guard changed else { return false }
+        tracks = merged
+        save()
+        return true
+    }
+
+    /// A rotating slice of a pending repair list. A plain `prefix` cap would
+    /// retry the same rows every launch, so rows past the cap would never be
+    /// attempted while the first batch keeps failing to resolve.
+    private func nextRepairBatch<T>(_ pending: [T], limit: Int, cursorKey: String) -> [T] {
+        guard pending.count > limit else {
+            UserDefaults.standard.set(0, forKey: cursorKey)
+            return pending
+        }
+        let start = UserDefaults.standard.integer(forKey: cursorKey) % pending.count
+        let batch = (0..<limit).map { pending[(start + $0) % pending.count] }
+        UserDefaults.standard.set((start + limit) % pending.count, forKey: cursorKey)
+        return batch
     }
 
     private func save() {
