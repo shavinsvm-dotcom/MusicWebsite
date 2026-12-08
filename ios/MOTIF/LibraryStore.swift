@@ -363,13 +363,21 @@ final class LibraryStore: ObservableObject {
     func refreshLocalMetadata() async {
         var changes: [UUID: TrackEdit] = [:]
 
-        for track in tracks where track.source == .local {
+        // Re-reading every local file on every launch is expensive, so only
+        // files that still need tags or artwork are visited, and only a slice
+        // of those per launch. The cursor moves on, so a large first import
+        // is worked through across launches instead of all at once.
+        let pending = tracks.filter {
+            $0.source == .local && ($0.metadataSource == "filename" || $0.artworkURL == nil)
+        }
+        let batch = nextRepairBatch(
+            pending,
+            limit: 40,
+            cursorKey: "motif.repair.metadataCursor",
+            id: \.id
+        )
 
-            // Re-reading every local file on every launch is expensive. Only
-            // revisit files that still need tags or artwork.
-            guard track.metadataSource == "filename" || track.artworkURL == nil else {
-                continue
-            }
+        for track in batch {
 
             let asset = AVURLAsset(url: track.mediaURL)
             let items = (try? await asset.load(.commonMetadata)) ?? []
