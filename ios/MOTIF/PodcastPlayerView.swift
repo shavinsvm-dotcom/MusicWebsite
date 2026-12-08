@@ -110,7 +110,7 @@ struct PodcastNowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             UpNextView()
                 .environmentObject(player)
-                .environmentObject(progress)
+                .environmentObject(player.progress)
         }
     }
 
