@@ -514,6 +514,9 @@ struct LyricsView: View {
         .padding(.top, 8)
         .padding(.bottom, 120)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        // Without a scroll view the proposal is only one screen tall; the
+        // column must keep its full height and let the clip do the cutting.
+        .fixedSize(horizontal: false, vertical: true)
         .coordinateSpace(name: "lyricsContent")
         .background(
             GeometryReader { proxy in
