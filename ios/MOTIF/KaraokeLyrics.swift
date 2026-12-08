@@ -27,6 +27,9 @@ struct KaraokeLine: View {
         let start: TimeInterval
         let end: TimeInterval
         let spaceAfter: Bool
+        let letters: [KaraokeGlyph]
+        let complexScript: Bool
+        let isRightToLeft: Bool
     }
 
     /// Built once per line instead of on every frame of the karaoke clock.
@@ -61,7 +64,10 @@ struct KaraokeLine: View {
                         time: time,
                         fontSize: fontSize,
                         weight: weight,
-                        reducesMotion: reduceMotion
+                        reducesMotion: reduceMotion,
+                        letters: piece.letters,
+                        complexScript: piece.complexScript,
+                        isRightToLeft: piece.isRightToLeft
                     )
                     .padding(.trailing, piece.spaceAfter ? space : 0)
                 }
@@ -80,15 +86,33 @@ struct KaraokeLine: View {
                 || (index + 1 < line.words.count
                     && line.words[index + 1].text.first?.isWhitespace == true)
 
+            let text = trimmed.isEmpty ? word.text : trimmed
+            let span = max(end, word.start + 0.08)
+
             return Piece(
                 id: word.id,
-                text: trimmed.isEmpty ? word.text : trimmed,
+                text: text,
                 start: word.start,
-                end: max(end, word.start + 0.08),
-                spaceAfter: spaced
+                end: span,
+                spaceAfter: spaced,
+                letters: KaraokeWord.glyphs(in: text, start: word.start, end: span),
+                complexScript: KaraokeWord.isComplexScript(text),
+                isRightToLeft: KaraokeWord.isRightToLeft(text)
             )
         }
     }
+}
+
+/// One letter of a karaoke word with its slice of the word's timeline. The
+/// split is built once per line with the line's pieces, not on every frame of
+/// the karaoke clock.
+struct KaraokeGlyph: Identifiable {
+    let id: Int
+    let character: String
+    let start: TimeInterval
+    let end: TimeInterval
+    /// Punctuation fills with the word but never grows or glows.
+    let scales: Bool
 }
 
 /// One word split into letters. Every letter owns a slice of the word's
@@ -103,13 +127,9 @@ struct KaraokeWord: View {
     let fontSize: CGFloat
     let weight: Font.Weight
     let reducesMotion: Bool
-
-    private struct Letter: Identifiable {
-        let id: Int
-        let character: String
-        let start: TimeInterval
-        let end: TimeInterval
-    }
+    let letters: [KaraokeGlyph]
+    let complexScript: Bool
+    let isRightToLeft: Bool
 
     var body: some View {
         if complexScript {
@@ -128,7 +148,7 @@ struct KaraokeWord: View {
                     KaraokeLetter(
                         character: letter.character,
                         fill: fill(for: letter),
-                        glow: glows(letter) ? glow(for: letter) : 0,
+                        glow: letter.scales ? glow(for: letter) : 0,
                         fontSize: fontSize,
                         weight: weight,
                         reducesMotion: reducesMotion
@@ -139,7 +159,7 @@ struct KaraokeWord: View {
         }
     }
 
-    private var letters: [Letter] {
+    static func glyphs(in text: String, start: TimeInterval, end: TimeInterval) -> [KaraokeGlyph] {
         let characters = Array(text)
         guard !characters.isEmpty else { return [] }
 
@@ -147,22 +167,23 @@ struct KaraokeWord: View {
         let step = span / Double(characters.count)
 
         return characters.enumerated().map { index, character in
-            Letter(
+            KaraokeGlyph(
                 id: index,
                 character: String(character),
                 start: start + step * Double(index),
-                end: start + step * Double(index + 1)
+                end: start + step * Double(index + 1),
+                scales: character.isLetter || character.isNumber
             )
         }
     }
 
-    private func fill(for letter: Letter) -> Double {
+    private func fill(for letter: KaraokeGlyph) -> Double {
         if time >= letter.end { return 1 }
         if time <= letter.start { return 0 }
         return min(max((time - letter.start) / max(letter.end - letter.start, 0.04), 0), 1)
     }
 
-    private func glow(for letter: Letter) -> Double {
+    private func glow(for letter: KaraokeGlyph) -> Double {
         guard time >= letter.start else { return 0 }
 
         let sung = min(
@@ -174,16 +195,9 @@ struct KaraokeWord: View {
         return max(singing * (0.35 + 0.65 * sung), tail)
     }
 
-    /// Punctuation still fills with the word, but only letters and numbers grow
-    /// and glow; a comma should not pulse like a syllable.
-    private func glows(_ letter: Letter) -> Bool {
-        guard let first = letter.character.first else { return false }
-        return first.isLetter || first.isNumber
-    }
-
     /// Splitting scripts that join or reorder glyphs into one Text per letter
     /// breaks their shaping. Those words keep the whole-word sweep instead.
-    private var complexScript: Bool {
+    static func isComplexScript(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x0590...0x08FF,   // Hebrew, Arabic, Syriac, Thaana, NKo
@@ -203,7 +217,7 @@ struct KaraokeWord: View {
         }
     }
 
-    private var isRightToLeft: Bool {
+    static func isRightToLeft(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
             switch scalar.value {
             case 0x0590...0x05FF,

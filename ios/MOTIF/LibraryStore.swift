@@ -38,10 +38,15 @@ final class LibraryStore: ObservableObject {
     private var activeDownloadCount = 0
     private var isPumpingDownloads = false
     private var trackIndex: [UUID: Track] = [:]
-    /// Rows ask whether their local file exists every time they redraw and a
-    /// list redraws its rows constantly. One stat per path is cached for the
-    /// current track list and cleared whenever the library changes.
-    private var downloadedFileCache: [String: Bool] = [:]
+    /// Rows ask whether their local file exists every time they redraw, and a
+    /// list redraws its rows constantly. A stat per path is cached for a few
+    /// seconds so scrolling never hits the disk, while a file the system
+    /// removes still reads as gone soon after.
+    private struct FilePresence {
+        let exists: Bool
+        let checkedAt: Date
+    }
+    private var downloadedFileCache: [String: FilePresence] = [:]
     private var trackByRemoteID: [String: Track] = [:]
     private var trackByProviderID: [String: Track] = [:]
     let mediaCache = MediaCache.shared
@@ -84,6 +89,7 @@ final class LibraryStore: ObservableObject {
         try? fileManager.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
         load()
         cacheObserver = mediaCache.objectWillChange.sink { [weak self] _ in
+            self?.downloadedFileCache.removeAll(keepingCapacity: true)
             self?.objectWillChange.send()
         }
 #if DEBUG
@@ -320,11 +326,13 @@ final class LibraryStore: ObservableObject {
         }
         guard track.mediaURL.isFileURL else { return false }
         let path = track.mediaURL.path
-        if let known = downloadedFileCache[path] {
-            return known
+        let now = Date()
+        if let known = downloadedFileCache[path],
+           now.timeIntervalSince(known.checkedAt) < 5 {
+            return known.exists
         }
         let exists = fileManager.fileExists(atPath: path)
-        downloadedFileCache[path] = exists
+        downloadedFileCache[path] = FilePresence(exists: exists, checkedAt: now)
         return exists
     }
 
@@ -351,10 +359,9 @@ final class LibraryStore: ObservableObject {
     }
 
     func refreshLocalMetadata() async {
-        var changed = false
+        var changes: [UUID: Track] = [:]
 
-        for index in tracks.indices where tracks[index].source == .local {
-            let track = tracks[index]
+        for track in tracks where track.source == .local {
 
             // Re-reading every local file on every launch is expensive. Only
             // revisit files that still need tags or artwork.
@@ -397,21 +404,38 @@ final class LibraryStore: ObservableObject {
             }
 
             if updated != track {
-                tracks[index] = updated
-                changed = true
+                changes[track.id] = updated
             }
         }
 
-        if changed { save() }
+        // One array write for every tag read, so a first launch does not redraw
+        // the library once per imported file.
+        if !changes.isEmpty {
+            var merged = tracks
+            for index in merged.indices {
+                if let updated = changes[merged[index].id] {
+                    merged[index] = updated
+                }
+            }
+            tracks = merged
+            save()
+        }
 
         // Existing local imports should get the same cover treatment as new
         // ones. Untagged files need identification first, otherwise a strict
-        // artwork lookup has no artist to match against.
-        let missingArtwork = tracks.filter {
-            $0.source == .local && $0.artworkURL == nil && !enrichingIDs.contains($0.id)
-        }
+        // artwork lookup has no artist to match against. Covers are cosmetic,
+        // so fill a bounded number after launch settles instead of starting a
+        // lookup for every import on the first frame.
+        let missingArtwork = Array(
+            tracks
+                .filter { $0.source == .local && $0.artworkURL == nil && !enrichingIDs.contains($0.id) }
+                .prefix(25)
+        )
+        guard !missingArtwork.isEmpty else { return }
         Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             for track in missingArtwork {
+                if Task.isCancelled { break }
                 _ = await enrich(track)
             }
         }
@@ -824,7 +848,14 @@ final class LibraryStore: ObservableObject {
         }
         guard !pending.isEmpty else { return }
 
-        for track in pending {
+        // Covers are cosmetic: let the first screen settle, then apply every hit
+        // in one array write. Writing the array per cover cleared every derived
+        // cache and redrew the whole library once per repaired row.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+
+        var repaired: [UUID: URL] = [:]
+        for track in pending.prefix(60) {
+            if Task.isCancelled { break }
             let resolved: URL?
             if let cached = await CatalogArtworkStore.shared.cachedArtwork(
                 title: track.title,
@@ -840,12 +871,23 @@ final class LibraryStore: ObservableObject {
                 )
             }
 
-            guard let resolved,
-                  let index = tracks.firstIndex(where: { $0.id == track.id })
-            else { continue }
-            tracks[index].artworkURL = resolved
-            save()
+            if let resolved {
+                repaired[track.id] = resolved
+            }
         }
+
+        guard !repaired.isEmpty else { return }
+        var merged = tracks
+        var changed = false
+        for index in merged.indices {
+            if let artwork = repaired[merged[index].id], merged[index].artworkURL != artwork {
+                merged[index].artworkURL = artwork
+                changed = true
+            }
+        }
+        guard changed else { return }
+        tracks = merged
+        save()
     }
 
     /// Saved rows used to carry a provider name as their album ("YouTube
@@ -867,7 +909,9 @@ final class LibraryStore: ObservableObject {
         guard !pending.isEmpty else { return }
         repairingAlbums = true
         defer { repairingAlbums = false }
+        try? await Task.sleep(nanoseconds: 800_000_000)
 
+        var repaired: [UUID: String] = [:]
         for track in pending.prefix(40) {
             guard let providerID = track.providerTrackID else { continue }
             var album: String?
@@ -894,12 +938,23 @@ final class LibraryStore: ObservableObject {
             }
 
             guard let album,
-                  !placeholders.contains(album.lowercased()),
-                  let index = tracks.firstIndex(where: { $0.id == track.id })
+                  !placeholders.contains(album.lowercased())
             else { continue }
-            tracks[index].album = album
-            save()
+            repaired[track.id] = album
         }
+
+        guard !repaired.isEmpty else { return }
+        var merged = tracks
+        var changed = false
+        for index in merged.indices {
+            if let album = repaired[merged[index].id], merged[index].album != album {
+                merged[index].album = album
+                changed = true
+            }
+        }
+        guard changed else { return }
+        tracks = merged
+        save()
     }
 
     /// Fill every empty cover. Local untagged files are identified first;
