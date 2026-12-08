@@ -398,10 +398,12 @@ final class LibraryStore: ObservableObject {
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled else { return }
+            let timing = LaunchTrace.begin("repair.localCovers")
             for track in missingArtwork {
                 if Task.isCancelled { break }
                 _ = await enrich(track)
             }
+            LaunchTrace.end("repair.localCovers", since: timing)
         }
     }
 
