@@ -202,6 +202,28 @@ private struct LyricPlayheadState: Equatable {
     static let none = LyricPlayheadState(line: nil)
 }
 
+/// One owner for how the lyric column moves, so the scroll and the line bounce
+/// stay in step and the feel of the page is a single edit.
+private enum LyricMotion {
+    /// Liner's glide curve.
+    static func glide(duration: Double) -> Animation {
+        .timingCurve(0.86, 0, 0.2, 1, duration: duration)
+    }
+
+    static let glideDuration: Double = 0.78
+    static let shortestGlide: Double = 0.22
+    /// A glide covers this share of the line's own sung duration.
+    static let glideShare: Double = 0.6
+
+    /// The bounce runs for the whole glide, so its rise lands while the column
+    /// is accelerating instead of firing on a still column and then scrolling.
+    static let bounceDuration: Double = 0.78
+    static let bounceAmplitude: CGFloat = 18
+
+    static let capsuleSpring = Animation
+        .interpolatingSpring(mass: 1, stiffness: 240, damping: 18, initialVelocity: 0)
+}
+
 /// A one-shot bounce for the line that takes the highlight: it lifts, dips a
 /// little past its resting place and settles exactly back onto its layout slot.
 /// Nothing stays displaced, so line spacing and tap areas never change.
@@ -221,7 +243,7 @@ private struct LyricBounce: ViewModifier {
                 // belongs, so re-arming on a replay can never flash.
                 progress = 0
                 DispatchQueue.main.async {
-                    withAnimation(.linear(duration: 0.62)) {
+                    withAnimation(.linear(duration: LyricMotion.bounceDuration)) {
                         progress = 1
                     }
                 }
@@ -232,7 +254,7 @@ private struct LyricBounce: ViewModifier {
 private struct LyricBounceShape: ViewModifier, Animatable {
     var progress: CGFloat
 
-    private let amplitude: CGFloat = 16
+    private static let amplitude = LyricMotion.bounceAmplitude
 
     var animatableData: CGFloat {
         get { progress }
@@ -240,7 +262,7 @@ private struct LyricBounceShape: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.offset(y: -amplitude * lift)
+        content.offset(y: -Self.amplitude * lift)
     }
 
     /// `sin(2πp)·(1−p)`: zero at both ends, one lift and one small dip.
@@ -529,7 +551,7 @@ struct LyricsView: View {
                         .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
                         .frame(width: 2, height: isActive ? 25 : 0)
                         .padding(.top, 4)
-                        .animation(reduceMotion ? nil : lineSpring, value: isActive)
+                        .animation(reduceMotion ? nil : LyricMotion.capsuleSpring, value: isActive)
 
                     lyricLineView(line, isActive: isActive)
                         // Every line keeps one size; the sung line is told apart
@@ -557,12 +579,6 @@ struct LyricsView: View {
             }
         }
         .padding(.top, 4)
-    }
-
-    /// The accent bar grows with the highlight. The line's own bounce lives in
-    /// `LyricBounce`, which returns to rest instead of holding an offset.
-    private var lineSpring: Animation {
-        .interpolatingSpring(mass: 1, stiffness: 240, damping: 18, initialVelocity: 0)
     }
 
     private func seek(to line: LyricLine) {
@@ -666,16 +682,17 @@ struct LyricsView: View {
             // One scroll on Liner's curve. When lines come faster than the full
             // glide, the scroll is capped to the time the line is actually sung
             // so it is never still moving as the next line arrives.
-            var duration = 0.78
+            var duration = LyricMotion.glideDuration
             if let start = document.lines[line].timestamp {
                 let next = line + 1 < document.lines.count
                     ? document.lines[line + 1].timestamp
                     : nil
                 if let next = next, next > start {
-                    duration = min(0.78, max(0.32, (next - start) * 0.7))
+                    let share = (next - start) * LyricMotion.glideShare
+                    duration = min(LyricMotion.glideDuration, max(LyricMotion.shortestGlide, share))
                 }
             }
-            withAnimation(.timingCurve(0.86, 0, 0.2, 1, duration: duration)) {
+            withAnimation(LyricMotion.glide(duration: duration)) {
                 proxy.scrollTo(id, anchor: .center)
             }
         } else {
