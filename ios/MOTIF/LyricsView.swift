@@ -202,6 +202,54 @@ private struct LyricPlayheadState: Equatable {
     static let none = LyricPlayheadState(line: nil)
 }
 
+/// A one-shot bounce for the line that takes the highlight: it lifts, dips a
+/// little past its resting place and settles exactly back onto its layout slot.
+/// Nothing stays displaced, so line spacing and tap areas never change.
+private struct LyricBounce: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isActive: Bool
+
+    @State private var progress: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(LyricBounceShape(progress: progress))
+            .onChange(of: isActive) { active in
+                guard active, !reduceMotion else { return }
+                // Arm at rest first: at progress 0 the line is exactly where it
+                // belongs, so re-arming on a replay can never flash.
+                progress = 0
+                DispatchQueue.main.async {
+                    withAnimation(.linear(duration: 0.62)) {
+                        progress = 1
+                    }
+                }
+            }
+    }
+}
+
+private struct LyricBounceShape: ViewModifier, Animatable {
+    var progress: CGFloat
+
+    private let amplitude: CGFloat = 16
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(y: -amplitude * lift)
+    }
+
+    /// `sin(2πp)·(1−p)`: zero at both ends, one lift and one small dip.
+    private var lift: CGFloat {
+        guard progress > 0, progress < 1 else { return 0 }
+        return sin(progress * .pi * 2) * (1 - progress)
+    }
+}
+
 struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -490,11 +538,9 @@ struct LyricsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 10)
-                // The line itself bounces: it lifts into the highlight on a
-                // damped spring and drops back when the next line is sung,
-                // while the scroll underneath glides on one smooth curve.
-                .offset(y: !reduceMotion && !isActive ? 11 : 0)
-                .animation(reduceMotion ? nil : lineSpring, value: isActive)
+                // A one-shot hop as the line takes the highlight; it returns to
+                // its slot, so the column's spacing never changes.
+                .modifier(LyricBounce(isActive: isActive))
                 .opacity(contentRevealed ? 1 : 0)
                 .offset(y: contentRevealed ? 0 : 9)
                 .animation(
@@ -513,13 +559,10 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
-    /// Underdamped on purpose: the line passes its resting place and settles,
-    /// which reads as a bounce. Every line keeps its size, so the spring only
-    /// moves the line, it never reflows the column.
+    /// The accent bar grows with the highlight. The line's own bounce lives in
+    /// `LyricBounce`, which returns to rest instead of holding an offset.
     private var lineSpring: Animation {
-        reduceMotion
-            ? .easeOut(duration: 0.2)
-            : .interpolatingSpring(mass: 1, stiffness: 240, damping: 11, initialVelocity: 0)
+        .interpolatingSpring(mass: 1, stiffness: 240, damping: 18, initialVelocity: 0)
     }
 
     private func seek(to line: LyricLine) {
@@ -620,9 +663,19 @@ struct LyricsView: View {
 
         let id = document.lines[line].id
         if animated && !reduceMotion {
-            // One scroll, on Liner's curve: no per-row offsets to fight the
-            // scroll view, so the column cannot stutter or jump.
-            withAnimation(.timingCurve(0.86, 0, 0.2, 1, duration: 0.78)) {
+            // One scroll on Liner's curve. When lines come faster than the full
+            // glide, the scroll is capped to the time the line is actually sung
+            // so it is never still moving as the next line arrives.
+            var duration = 0.78
+            if let start = document.lines[line].timestamp {
+                let next = line + 1 < document.lines.count
+                    ? document.lines[line + 1].timestamp
+                    : nil
+                if let next = next, next > start {
+                    duration = min(0.78, max(0.32, (next - start) * 0.7))
+                }
+            }
+            withAnimation(.timingCurve(0.86, 0, 0.2, 1, duration: duration)) {
                 proxy.scrollTo(id, anchor: .center)
             }
         } else {

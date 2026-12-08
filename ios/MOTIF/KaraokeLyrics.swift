@@ -16,7 +16,7 @@ struct KaraokeLine: View {
     let weight: Font.Weight
     /// Row gap for wrapped lines, matched to the plain lyric text so becoming
     /// the active line never changes the row's height.
-    var lineSpacing: CGFloat = 8
+    let lineSpacing: CGFloat
 
     /// A small head start makes the letter light as its syllable begins.
     static let lead: Double = 0.05
