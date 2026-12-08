@@ -361,7 +361,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func refreshLocalMetadata() async {
-        var changes: [UUID: (inout Track) -> Bool] = [:]
+        var changes: [UUID: TrackEdit] = [:]
 
         for track in tracks where track.source == .local {
 
@@ -406,27 +406,17 @@ final class LibraryStore: ObservableObject {
             }
 
             if updated != track {
-                changes[track.id] = { row in
-                    var candidate = row
-                    // Apply only the fields this pass read back, so a cover
-                    // repaired at the same time is not overwritten.
-                    if updated.title != track.title { candidate.title = updated.title }
-                    if updated.artist != track.artist { candidate.artist = updated.artist }
-                    if updated.album != track.album { candidate.album = updated.album }
-                    if updated.artworkURL != track.artworkURL, let artwork = updated.artworkURL {
-                        candidate.artworkURL = artwork
-                    }
-                    if let lyrics = updated.lyrics, row.lyrics != lyrics {
-                        candidate.lyrics = lyrics
-                        candidate.lyricsSource = updated.lyricsSource
-                    }
-                    if updated.metadataSource != track.metadataSource {
-                        candidate.metadataSource = updated.metadataSource
-                    }
-                    guard candidate != row else { return false }
-                    row = candidate
-                    return true
-                }
+                // Only the fields this pass actually read back, so a cover
+                // repaired at the same time is not overwritten.
+                changes[track.id] = TrackEdit(
+                    title: updated.title != track.title ? updated.title : nil,
+                    artist: updated.artist != track.artist ? updated.artist : nil,
+                    album: updated.album != track.album ? updated.album : nil,
+                    artworkURL: updated.artworkURL != track.artworkURL ? updated.artworkURL : nil,
+                    lyrics: updated.lyrics != track.lyrics ? updated.lyrics : nil,
+                    lyricsSource: updated.lyricsSource != track.lyricsSource ? updated.lyricsSource : nil,
+                    metadataSource: updated.metadataSource != track.metadataSource ? updated.metadataSource : nil
+                )
             }
         }
 
@@ -872,7 +862,7 @@ final class LibraryStore: ObservableObject {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         guard !Task.isCancelled else { return }
 
-        var changes: [UUID: (inout Track) -> Bool] = [:]
+        var changes: [UUID: TrackEdit] = [:]
         for track in nextRepairBatch(
             pending,
             limit: 60,
@@ -896,11 +886,7 @@ final class LibraryStore: ObservableObject {
             }
 
             if let resolved {
-                changes[track.id] = { row in
-                    guard row.artworkURL != resolved else { return false }
-                    row.artworkURL = resolved
-                    return true
-                }
+                changes[track.id] = TrackEdit(artworkURL: resolved)
             }
         }
 
@@ -929,7 +915,7 @@ final class LibraryStore: ObservableObject {
         try? await Task.sleep(nanoseconds: 800_000_000)
         guard !Task.isCancelled else { return }
 
-        var changes: [UUID: (inout Track) -> Bool] = [:]
+        var changes: [UUID: TrackEdit] = [:]
         for track in nextRepairBatch(
             pending,
             limit: 40,
@@ -964,11 +950,7 @@ final class LibraryStore: ObservableObject {
             guard let album,
                   !placeholders.contains(album.lowercased())
             else { continue }
-            changes[track.id] = { row in
-                guard row.album != album else { return false }
-                row.album = album
-                return true
-            }
+            changes[track.id] = TrackEdit(album: album)
         }
 
         applyTrackChanges(changes)
@@ -1733,22 +1715,61 @@ final class LibraryStore: ObservableObject {
         return fileManager.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    /// Applies accumulated row edits in one array write and one save. Each
-    /// edit mutates the row as it stands rather than replacing it with a
-    /// snapshot: two repair passes can run at once, and a stale copy would undo
-    /// the field the other pass just fixed.
+    /// One row edit. Repairs accumulate fields rather than whole row copies:
+    /// two repair passes can run at once, and a stale copy would restore the
+    /// field the other pass just fixed.
+    private struct TrackEdit {
+        var title: String? = nil
+        var artist: String? = nil
+        var album: String? = nil
+        var artworkURL: URL? = nil
+        var lyrics: String? = nil
+        var lyricsSource: LyricsSource? = nil
+        var metadataSource: String? = nil
+    }
+
+    /// Applies accumulated row edits in one array write and one save. Every
+    /// field is written onto the row as it stands now, never onto a snapshot.
     @discardableResult
-    private func applyTrackChanges(_ edits: [UUID: (inout Track) -> Bool]) -> Bool {
+    private func applyTrackChanges(_ edits: [UUID: TrackEdit]) -> Bool {
         guard !edits.isEmpty else { return false }
         var merged = tracks
         var changed = false
         for index in merged.indices {
             guard let edit = edits[merged[index].id] else { continue }
             var row = merged[index]
-            if edit(&row) {
-                merged[index] = row
-                changed = true
+            var rowChanged = false
+            if let title = edit.title, row.title != title {
+                row.title = title
+                rowChanged = true
             }
+            if let artist = edit.artist, row.artist != artist {
+                row.artist = artist
+                rowChanged = true
+            }
+            if let album = edit.album, row.album != album {
+                row.album = album
+                rowChanged = true
+            }
+            if let artworkURL = edit.artworkURL, row.artworkURL != artworkURL {
+                row.artworkURL = artworkURL
+                rowChanged = true
+            }
+            if let lyrics = edit.lyrics, row.lyrics != lyrics {
+                row.lyrics = lyrics
+                rowChanged = true
+            }
+            if let lyricsSource = edit.lyricsSource, row.lyricsSource != lyricsSource {
+                row.lyricsSource = lyricsSource
+                rowChanged = true
+            }
+            if let metadataSource = edit.metadataSource, row.metadataSource != metadataSource {
+                row.metadataSource = metadataSource
+                rowChanged = true
+            }
+            guard rowChanged else { continue }
+            merged[index] = row
+            changed = true
         }
         guard changed else { return false }
         tracks = merged
