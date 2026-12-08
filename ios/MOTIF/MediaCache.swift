@@ -46,11 +46,30 @@ final class MediaCache: ObservableObject {
         loadIndex()
     }
 
-    func key(for track: Track) -> String {
+    nonisolated static func cacheKey(for track: Track) -> String {
         if let providerID = track.providerTrackID, !providerID.isEmpty {
             return providerID
         }
         return "\(track.source.rawValue):\(track.remoteID ?? track.id.uuidString)"
+    }
+
+    func key(for track: Track) -> String {
+        Self.cacheKey(for: track)
+    }
+
+    /// Provider files that exist on disk right now, keyed by cache key. The
+    /// library reads this on the main actor and then validates saved rows
+    /// against it off the main actor.
+    func localURLSnapshot() -> [String: URL] {
+        var result: [String: URL] = [:]
+        result.reserveCapacity(entries.count)
+        for entry in entries.values {
+            let url = localURL(for: entry)
+            if fileManager.fileExists(atPath: url.path) {
+                result[entry.key] = url
+            }
+        }
+        return result
     }
 
 

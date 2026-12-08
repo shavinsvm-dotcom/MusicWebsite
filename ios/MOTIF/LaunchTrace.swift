@@ -8,6 +8,27 @@ enum LaunchTrace {
     private static let stageKey = "motif.launch.stage"
     private static let priorKey = "motif.launch.priorStage"
     private static let runningKey = "motif.launch.running"
+    private static let timingsKey = "motif.launch.timings"
+
+    /// Starts a measured stage. Pair it with `end(_:since:)`.
+    static func begin(_ name: String) -> CFAbsoluteTime {
+        CFAbsoluteTimeGetCurrent()
+    }
+
+    /// Records one measured stage in milliseconds for the next run to read.
+    /// One timestamp per stage, so it also works on a release build.
+    static func end(_ name: String, since start: CFAbsoluteTime) {
+        let milliseconds = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        guard milliseconds.isFinite, milliseconds >= 0 else { return }
+        var timings = UserDefaults.standard.dictionary(forKey: timingsKey) as? [String: Double] ?? [:]
+        timings[name] = (milliseconds * 10).rounded() / 10
+        UserDefaults.standard.set(timings, forKey: timingsKey)
+    }
+
+    /// The measured stages of the last run, in milliseconds.
+    static func timings() -> [String: Double] {
+        UserDefaults.standard.dictionary(forKey: timingsKey) as? [String: Double] ?? [:]
+    }
 
     static func start() {
         let defaults = UserDefaults.standard

@@ -1,6 +1,21 @@
 import SwiftUI
 import UIKit
 
+/// Shown until the saved library is applied. It hides the empty library
+/// state that would otherwise appear for the first frames.
+private struct LibraryLoadingView: View {
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemBackground)
+                .ignoresSafeArea()
+            ProgressView()
+                .controlSize(.large)
+                .tint(.secondary)
+                .accessibilityLabel("Loading your library")
+        }
+    }
+}
+
 enum AppTab: String, Hashable {
     case forYou
     case newReleases
@@ -41,8 +56,17 @@ struct RootView: View {
             }
             .tint(.primary)
             .preferredColorScheme(AppAppearance.resolved(appearanceRaw))
+            // The saved library is read in the background. Until it lands, a
+            // plain loading surface stands in for the tabs, so no screen can
+            // flash "No songs" first.
+            .overlay {
+                if !library.hasLoaded {
+                    LibraryLoadingView()
+                }
+            }
             .task {
                 LaunchTrace.mark("root appeared")
+                await library.ensureLoaded()
                 await library.repairProviderCovers()
                 LaunchTrace.mark("covers repaired")
                 try? await Task.sleep(nanoseconds: 10_000_000_000)

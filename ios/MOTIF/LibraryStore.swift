@@ -27,6 +27,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var enrichingIDs: Set<UUID> = []
     @Published private(set) var enrichmentMessage: String?
     @Published var errorMessage: String?
+    /// True once the saved library has been read and applied. Views show a
+    /// loading surface until then, and repairs wait for it.
+    @Published private(set) var hasLoaded = false
 
     private let fileManager: FileManager
     private let documentsURL: URL
@@ -34,6 +37,10 @@ final class LibraryStore: ObservableObject {
     private let downloadsURL: URL
     private let artworkDirectory: URL
     private let libraryURL: URL
+    private var loadTask: Task<Void, Never>?
+    /// Rows added while the saved library is still being read. They join the
+    /// snapshot when it is applied instead of being overwritten by it.
+    private var pendingAdds: [[Track]] = []
     private var downloadTasks: [UUID: Task<Void, Never>] = [:]
     private var activeDownloadCount = 0
     private var isPumpingDownloads = false
@@ -89,16 +96,15 @@ final class LibraryStore: ObservableObject {
         try? fileManager.createDirectory(at: importsURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: downloadsURL, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
-        load()
+        // The read starts on its own so the first frame never waits for the
+        // saved library. Views read `hasLoaded` to show a loading surface.
+        loadTask = Task { [weak self] in
+            await self?.load()
+        }
         cacheObserver = mediaCache.objectWillChange.sink { [weak self] _ in
             self?.downloadedFileCache.removeAll(keepingCapacity: true)
             self?.objectWillChange.send()
         }
-#if DEBUG
-        if DemoMode.isEnabled {
-            seedDemoLibraryIfNeeded()
-        }
-#endif
     }
 
 #if DEBUG
@@ -361,82 +367,24 @@ final class LibraryStore: ObservableObject {
     }
 
     func refreshLocalMetadata() async {
-        var changes: [UUID: TrackEdit] = [:]
-
-        // Re-reading every local file on every launch is expensive, so only
-        // files that still need tags or artwork are visited, and only a slice
-        // of those per launch. The cursor moves on, so a large first import
-        // is worked through across launches instead of all at once.
-        let pending = tracks.filter {
-            $0.source == .local && ($0.metadataSource == "filename" || $0.artworkURL == nil)
-        }
-        let batch = nextRepairBatch(
-            pending,
-            limit: 40,
+        await runRepairPass(
+            named: "metadata",
             cursorKey: "motif.repair.metadataCursor",
-            id: \.id
+            limit: 40,
+            settleNanoseconds: 0,
+            pending: {
+                self.tracks.filter {
+                    $0.source == .local && ($0.metadataSource == "filename" || $0.artworkURL == nil)
+                }
+            },
+            edit: { track in
+                await self.metadataEdit(for: track)
+            }
         )
 
-        for track in batch {
-
-            let asset = AVURLAsset(url: track.mediaURL)
-            let items = (try? await asset.load(.commonMetadata)) ?? []
-            let allItems = (try? await asset.load(.metadata)) ?? items
-            var updated = track
-            var sawTag = false
-
-            if let title = await metadataString(in: items, key: .commonKeyTitle) {
-                updated.title = title
-                sawTag = true
-            }
-            if let artist = await metadataString(in: items, key: .commonKeyArtist) {
-                updated.artist = artist
-                sawTag = true
-            }
-            if let album = await metadataString(in: items, key: .commonKeyAlbumName) {
-                updated.album = album
-                sawTag = true
-            }
-            if sawTag, updated.metadataSource != "ai" {
-                updated.metadataSource = "tags"
-            }
-            if updated.artist == "Imported", updated.title.contains(" - ") {
-                let fallback = fallbackMetadata(from: updated.title)
-                updated.title = fallback.title
-                if let artist = fallback.artist { updated.artist = artist }
-            }
-            if updated.artworkURL == nil, let artwork = await artworkURL(in: items) {
-                updated.artworkURL = artwork
-            }
-            if updated.lyrics == nil, let lyrics = await lyrics(in: allItems) {
-                updated.lyrics = lyrics
-                updated.lyricsSource = .embedded
-            }
-
-            if updated != track {
-                // Only the fields this pass actually read back, so a cover
-                // repaired at the same time is not overwritten.
-                changes[track.id] = TrackEdit(
-                    title: updated.title != track.title ? updated.title : nil,
-                    artist: updated.artist != track.artist ? updated.artist : nil,
-                    album: updated.album != track.album ? updated.album : nil,
-                    artworkURL: updated.artworkURL != track.artworkURL ? updated.artworkURL : nil,
-                    lyrics: updated.lyrics != track.lyrics ? updated.lyrics : nil,
-                    lyricsSource: updated.lyricsSource != track.lyricsSource ? updated.lyricsSource : nil,
-                    metadataSource: updated.metadataSource != track.metadataSource ? updated.metadataSource : nil
-                )
-            }
-        }
-
-        // One array write for every tag read, so a first launch does not redraw
-        // the library once per imported file.
-        applyTrackChanges(changes)
-
         // Existing local imports should get the same cover treatment as new
-        // ones. Untagged files need identification first, otherwise a strict
-        // artwork lookup has no artist to match against. Covers are cosmetic,
-        // so fill a bounded number after launch settles instead of starting a
-        // lookup for every import on the first frame.
+        // ones. Covers are cosmetic, so fill a bounded number after launch
+        // instead of starting a lookup for every import at once.
         let pendingCovers = tracks.filter {
             $0.source == .local && $0.artworkURL == nil && !enrichingIDs.contains($0.id)
         }
@@ -456,6 +404,56 @@ final class LibraryStore: ObservableObject {
             }
         }
     }
+
+    /// Reads the tags of one local file and returns only the fields that
+    /// changed, so the shared repair pass can merge them safely.
+    private func metadataEdit(for track: Track) async -> TrackEdit? {
+        let asset = AVURLAsset(url: track.mediaURL)
+        let items = (try? await asset.load(.commonMetadata)) ?? []
+        let allItems = (try? await asset.load(.metadata)) ?? items
+        var updated = track
+        var sawTag = false
+
+        if let title = await metadataString(in: items, key: .commonKeyTitle) {
+            updated.title = title
+            sawTag = true
+        }
+        if let artist = await metadataString(in: items, key: .commonKeyArtist) {
+            updated.artist = artist
+            sawTag = true
+        }
+        if let album = await metadataString(in: items, key: .commonKeyAlbumName) {
+            updated.album = album
+            sawTag = true
+        }
+        if sawTag, updated.metadataSource != "ai" {
+            updated.metadataSource = "tags"
+        }
+        if updated.artist == "Imported", updated.title.contains(" - ") {
+            let fallback = fallbackMetadata(from: updated.title)
+            updated.title = fallback.title
+            if let artist = fallback.artist { updated.artist = artist }
+        }
+        if updated.artworkURL == nil, let artwork = await artworkURL(in: items) {
+            updated.artworkURL = artwork
+        }
+        if updated.lyrics == nil, let lyrics = await lyrics(in: allItems) {
+            updated.lyrics = lyrics
+            updated.lyricsSource = .embedded
+        }
+
+        guard updated != track else { return nil }
+        return TrackEdit(
+            title: updated.title != track.title ? updated.title : nil,
+            artist: updated.artist != track.artist ? updated.artist : nil,
+            album: updated.album != track.album ? updated.album : nil,
+            artworkURL: updated.artworkURL != track.artworkURL ? updated.artworkURL : nil,
+            lyrics: updated.lyrics != track.lyrics ? updated.lyrics : nil,
+            lyricsSource: updated.lyricsSource != track.lyricsSource ? updated.lyricsSource : nil,
+            metadataSource: updated.metadataSource != track.metadataSource ? updated.metadataSource : nil
+        )
+    }
+
 
     func download(_ track: Track) async {
         enqueueDownload(track)
@@ -857,49 +855,39 @@ final class LibraryStore: ObservableObject {
     /// which the artwork pipeline refuses to draw. Replace it with MOTIF's own
     /// cover so library rows, the mini player and the lock screen all have art.
     func repairProviderCovers() async {
-        let pending = tracks.filter { track in
-            guard track.isProvider else { return false }
-            guard let artworkURL = track.artworkURL else { return true }
-            return ArtworkImageCache.isProviderThumbnail(artworkURL)
-        }
-        guard !pending.isEmpty else { return }
-
-        // Covers are cosmetic: let the first screen settle, then apply every hit
-        // in one array write. Writing the array per cover cleared every derived
-        // cache and redrew the whole library once per repaired row.
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        guard !Task.isCancelled else { return }
-
-        var changes: [UUID: TrackEdit] = [:]
-        for track in nextRepairBatch(
-            pending,
-            limit: 60,
+        await runRepairPass(
+            named: "covers",
             cursorKey: "motif.repair.coverCursor",
-            id: \.id
-        ) {
-            if Task.isCancelled { break }
-            let resolved: URL?
-            if let cached = await CatalogArtworkStore.shared.cachedArtwork(
-                title: track.title,
-                artist: track.artist,
-                album: track.album
-            ) {
-                resolved = cached
-            } else {
-                resolved = await CatalogArtworkStore.shared.artwork(
+            limit: 60,
+            settleNanoseconds: 1_500_000_000,
+            pending: {
+                self.tracks.filter { track in
+                    guard track.isProvider else { return false }
+                    guard let artworkURL = track.artworkURL else { return true }
+                    return ArtworkImageCache.isProviderThumbnail(artworkURL)
+                }
+            },
+            edit: { track in
+                let resolved: URL?
+                if let cached = await CatalogArtworkStore.shared.cachedArtwork(
                     title: track.title,
                     artist: track.artist,
                     album: track.album
-                )
+                ) {
+                    resolved = cached
+                } else {
+                    resolved = await CatalogArtworkStore.shared.artwork(
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album
+                    )
+                }
+                guard let resolved else { return nil }
+                return TrackEdit(artworkURL: resolved)
             }
-
-            if let resolved {
-                changes[track.id] = TrackEdit(artworkURL: resolved)
-            }
-        }
-
-        applyTrackChanges(changes)
+        )
     }
+
 
     /// Saved rows used to carry a provider name as their album ("YouTube
     /// Music", "SoundCloud"). Ask the catalog for the real release, then fall
@@ -907,62 +895,60 @@ final class LibraryStore: ObservableObject {
     /// it rather than writing another placeholder.
     func repairAlbumNames() async {
         guard !repairingAlbums else { return }
+        repairingAlbums = true
+        defer { repairingAlbums = false }
+
         let placeholders: Set<String> = [
             "", "youtube music", "youtube", "soundcloud", "unknown",
             "unknown album", "single", "album"
         ]
-        let pending = tracks.filter { track in
-            track.isProvider
-                && placeholders.contains(
-                    track.album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                )
-        }
-        guard !pending.isEmpty else { return }
-        repairingAlbums = true
-        defer { repairingAlbums = false }
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        guard !Task.isCancelled else { return }
 
-        var changes: [UUID: TrackEdit] = [:]
-        for track in nextRepairBatch(
-            pending,
-            limit: 40,
+        await runRepairPass(
+            named: "albums",
             cursorKey: "motif.repair.albumCursor",
-            id: \.id
-        ) {
-            if Task.isCancelled { break }
-            guard let providerID = track.providerTrackID else { continue }
-            var album: String?
-
-            if let fresh = try? await CatalogClient.shared.track(withID: providerID),
-               !fresh.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                album = fresh.album
-            }
-            if album == nil {
-                let row = CatalogTrack(
-                    id: providerID,
-                    source: track.source,
-                    providerTrackID: providerID,
-                    title: track.title,
-                    artist: track.artist,
-                    album: track.album,
-                    duration: track.duration,
-                    artworkURL: track.artworkURL,
-                    pageURL: track.mediaURL
-                )
-                if let release = try? await CatalogClient.shared.album(for: row) {
-                    album = release.title
+            limit: 40,
+            settleNanoseconds: 800_000_000,
+            pending: {
+                self.tracks.filter { track in
+                    track.isProvider
+                        && placeholders.contains(
+                            track.album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        )
                 }
+            },
+            edit: { track in
+                guard let providerID = track.providerTrackID else { return nil }
+                var album: String?
+
+                if let fresh = try? await CatalogClient.shared.track(withID: providerID),
+                   !fresh.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    album = fresh.album
+                }
+                if album == nil {
+                    let row = CatalogTrack(
+                        id: providerID,
+                        source: track.source,
+                        providerTrackID: providerID,
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        duration: track.duration,
+                        artworkURL: track.artworkURL,
+                        pageURL: track.mediaURL
+                    )
+                    if let release = try? await CatalogClient.shared.album(for: row) {
+                        album = release.title
+                    }
+                }
+
+                guard let album,
+                      !placeholders.contains(album.lowercased())
+                else { return nil }
+                return TrackEdit(album: album)
             }
-
-            guard let album,
-                  !placeholders.contains(album.lowercased())
-            else { continue }
-            changes[track.id] = TrackEdit(album: album)
-        }
-
-        applyTrackChanges(changes)
+        )
     }
+
 
 
 
@@ -1182,6 +1168,10 @@ final class LibraryStore: ObservableObject {
     }
 
     func add(_ incoming: [Track]) {
+        guard hasLoaded else {
+            pendingAdds.append(incoming)
+            return
+        }
         var knownRemoteIDs = Set(tracks.compactMap(\.remoteID))
         var knownProviderIDs = Set(tracks.compactMap(\.providerTrackID))
         var changed = false
@@ -1451,6 +1441,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func importFiles(_ urls: [URL]) async {
+        await ensureLoaded()
         var imported: [Track] = []
 
         for url in urls {
@@ -1629,15 +1620,75 @@ final class LibraryStore: ObservableObject {
         indexesAreCurrent = true
     }
 
-    private func load() {
-        guard
-            let data = try? Data(contentsOf: libraryURL),
-            let snapshot = try? JSONDecoder().decode(LibrarySnapshot.self, from: data)
-        else { return }
+    /// Decodes the saved library off the main actor, then applies it on the
+    /// main actor. The first frame no longer waits for the file or for the
+    /// per-track path checks.
+    private func load() async {
+        let total = LaunchTrace.begin("library.load")
+        let providerCache = mediaCache.localURLSnapshot()
 
+        let decode = LaunchTrace.begin("library.decode")
+        let libraryURL = self.libraryURL
+        let importsURL = self.importsURL
+        let downloadsURL = self.downloadsURL
+        let artworkDirectory = self.artworkDirectory
+        let decoded = await Task.detached(priority: .userInitiated) {
+            Self.readSnapshot(
+                at: libraryURL,
+                importsURL: importsURL,
+                downloadsURL: downloadsURL,
+                artworkDirectory: artworkDirectory,
+                providerCache: providerCache
+            )
+        }.value
+        LaunchTrace.end("library.decode", since: decode)
+
+        let applyStart = LaunchTrace.begin("library.apply")
+        apply(decoded)
+        LaunchTrace.end("library.apply", since: applyStart)
+        LaunchTrace.end("library.load", since: total)
+    }
+
+    /// A decoded and path-validated library, built off the main actor.
+    private struct LoadedLibrary {
+        var tracks: [Track]
+        var favoriteIDs: [UUID]
+        var playlists: [Playlist]
+        var recentTrackIDs: [UUID]
+        var playCounts: [UUID: Int]
+        var migrated: Bool
+    }
+
+    /// Reads and validates the saved library. Runs off the main actor, so it
+    /// touches only local values, `FileManager` and a snapshot of the media
+    /// cache.
+    private nonisolated static func readSnapshot(
+        at url: URL,
+        importsURL: URL,
+        downloadsURL: URL,
+        artworkDirectory: URL,
+        providerCache: [String: URL]
+    ) -> LoadedLibrary? {
+        guard
+            let data = try? Data(contentsOf: url),
+            let snapshot = try? JSONDecoder().decode(LibrarySnapshot.self, from: data)
+        else { return nil }
+
+        let fileManager = FileManager.default
         var migrated = false
 
-        tracks = snapshot.tracks.compactMap { stored in
+        func isMissing(_ url: URL?) -> Bool {
+            guard let url, url.isFileURL else { return false }
+            return !fileManager.fileExists(atPath: url.path)
+        }
+
+        func existingFile(named name: String, in directory: URL) -> URL? {
+            guard !name.isEmpty else { return nil }
+            let candidate = directory.appendingPathComponent(name)
+            return fileManager.fileExists(atPath: candidate.path) ? candidate : nil
+        }
+
+        let tracks: [Track] = snapshot.tracks.compactMap { stored in
             var track = stored
 
             // The iTunes preview catalog is gone. Drop any preview rows that
@@ -1658,11 +1709,11 @@ final class LibraryStore: ObservableObject {
             // absolute file URL saved in library.json then points at the old
             // container even though the file moved with the app. Recover it
             // by filename from the current directory before giving up.
-            if isMissingLocalFile(track.mediaURL) {
+            if isMissing(track.mediaURL) {
                 // The cache index is authoritative for provider files. It
                 // survives container-path changes and also covers a crash
                 // between storing the file and writing library.json.
-                if track.isProvider, let cached = mediaCache.localURL(for: track) {
+                if track.isProvider, let cached = providerCache[MediaCache.cacheKey(for: track)] {
                     track.mediaURL = cached
                     migrated = true
                 } else {
@@ -1686,7 +1737,7 @@ final class LibraryStore: ObservableObject {
                 }
             }
 
-            if isMissingLocalFile(track.artworkURL) {
+            if isMissing(track.artworkURL) {
                 if let artworkURL = track.artworkURL,
                    let relocated = existingFile(
                     named: artworkURL.lastPathComponent,
@@ -1701,26 +1752,61 @@ final class LibraryStore: ObservableObject {
 
             return track
         }
+
+        return LoadedLibrary(
+            tracks: tracks,
+            favoriteIDs: snapshot.favoriteIDs,
+            playlists: snapshot.playlists,
+            recentTrackIDs: snapshot.recentTrackIDs,
+            playCounts: snapshot.playCounts,
+            migrated: migrated
+        )
+    }
+
+    /// Applies a loaded snapshot, then lets anything queued during the read
+    /// join the real library. An empty result means there was no saved file.
+    private func apply(_ loaded: LoadedLibrary?) {
+        let snapshot = loaded ?? LoadedLibrary(
+            tracks: [],
+            favoriteIDs: [],
+            playlists: [],
+            recentTrackIDs: [],
+            playCounts: [:],
+            migrated: false
+        )
+
+        tracks = snapshot.tracks
         favoriteIDs = Set(snapshot.favoriteIDs)
         playlists = snapshot.playlists
-        recentTrackIDs = snapshot.recentTrackIDs.filter { id in
-            tracks.contains { $0.id == id }
-        }
-        let identifiers = Set(tracks.map(\.id))
+        let identifiers = Set(snapshot.tracks.map(\.id))
+        recentTrackIDs = snapshot.recentTrackIDs.filter { identifiers.contains($0) }
         playCounts = snapshot.playCounts.filter { identifiers.contains($0.key) }
-
         rebuildIndexes()
-        if migrated { save() }
+        hasLoaded = true
+
+        // Repairs wait for `hasLoaded`, so this is the only place a queued add
+        // can run against the fresh snapshot.
+        let queued = pendingAdds
+        pendingAdds.removeAll(keepingCapacity: false)
+        for batch in queued {
+            add(batch)
+        }
+
+        if snapshot.migrated {
+            save()
+        }
+#if DEBUG
+        if DemoMode.isEnabled {
+            seedDemoLibraryIfNeeded()
+        }
+#endif
     }
 
-    private func isMissingLocalFile(_ url: URL?) -> Bool {
-        cloudFileIsMissing(url, fileManager: fileManager)
-    }
-
-    private func existingFile(named name: String, in directory: URL) -> URL? {
-        guard !name.isEmpty else { return nil }
-        let candidate = directory.appendingPathComponent(name)
-        return fileManager.fileExists(atPath: candidate.path) ? candidate : nil
+    /// Waits for the saved library to be applied. Repairs and imports call
+    /// this so they never run against an empty store.
+    func ensureLoaded() async {
+        guard !hasLoaded else { return }
+        await loadTask?.value
     }
 
     /// One row edit. Repairs accumulate fields rather than whole row copies:
@@ -1817,7 +1903,48 @@ final class LibraryStore: ObservableObject {
         return batch
     }
 
+    /// The one place a repair pass is shaped: wait for the library, let the
+    /// first screen settle, take a rotating batch, collect field edits and
+    /// apply them in a single write. Each pass supplies only what to look for
+    /// and how to repair one row.
+    @discardableResult
+    private func runRepairPass(
+        named name: String,
+        cursorKey: String,
+        limit: Int,
+        settleNanoseconds: UInt64,
+        pending: () -> [Track],
+        edit: (Track) async -> TrackEdit?
+    ) async -> Int {
+        await ensureLoaded()
+        guard hasLoaded else { return 0 }
+
+        let rows = pending()
+        guard !rows.isEmpty else { return 0 }
+
+        // The settle delay is not part of the measured repair work.
+        if settleNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: settleNanoseconds)
+        }
+        guard !Task.isCancelled else { return 0 }
+
+        let timing = LaunchTrace.begin("repair.\(name)")
+        var changes: [UUID: TrackEdit] = [:]
+        for track in nextRepairBatch(rows, limit: limit, cursorKey: cursorKey, id: \.id) {
+            if Task.isCancelled { break }
+            if let change = await edit(track) {
+                changes[track.id] = change
+            }
+        }
+        applyTrackChanges(changes)
+        LaunchTrace.end("repair.\(name)", since: timing)
+        return changes.count
+    }
+
     private func save() {
+        // Never write an empty store over the saved file while the read is
+        // still in flight.
+        guard hasLoaded else { return }
         // Index rebuilding and the shared widget snapshot live in the
         // debounced writer now: a play, favorite or playlist edit should never
         // walk the whole library or block on cfprefsd.
@@ -2024,13 +2151,6 @@ private struct LibraryIndexes {
 private struct SaveOutcome {
     var indexes: LibraryIndexes
     var error: String?
-}
-
-/// File presence check that does not touch actor state, so the cloud merge can
-/// run on a background task.
-private func cloudFileIsMissing(_ url: URL?, fileManager: FileManager) -> Bool {
-    guard let url, url.isFileURL else { return false }
-    return !fileManager.fileExists(atPath: url.path)
 }
 
 /// Everything the Home screen derives from the library. Building this used to
