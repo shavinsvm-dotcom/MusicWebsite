@@ -51,10 +51,10 @@ struct KaraokeLine: View {
     }
 
     var body: some View {
-        // Thirty frames a second while the song plays; two a second while it
-        // is paused, which keeps a seek in sync without redrawing letters
-        // forever on a still screen.
-        TimelineView(.animation(minimumInterval: player.isPlaying ? 1.0 / 30.0 : 1.0 / 2.0)) { _ in
+        // Thirty frames a second while the song plays; six a second while it
+        // is paused, which keeps a paused seek in sync without redrawing
+        // letters forever on a still screen.
+        TimelineView(.animation(minimumInterval: player.isPlaying ? 1.0 / 30.0 : 1.0 / 6.0)) { _ in
             let time = player.liveElapsed + Self.lead - delay
             let space = fontSize * 0.26
 
