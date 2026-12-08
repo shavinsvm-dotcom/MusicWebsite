@@ -202,6 +202,37 @@ private struct LyricPlayheadState: Equatable {
     static let none = LyricPlayheadState(line: nil)
 }
 
+private struct LyricRowMetricsKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct LyricContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Liner's line glide (scrollMotion.ts): one cubic-bezier for every line, with
+/// a duration that grows with distance from the line being sung.
+enum LyricGlide {
+    static func durationMs(relativeIndex: Int, delta: CGFloat) -> Double {
+        let distance = Double(abs(relativeIndex))
+        let away = (relativeIndex < 0 && delta >= 0) || (relativeIndex > 0 && delta < 0)
+        if away { return 750 + min(distance, 6) * 20 }
+        return min(1900, 750 + log(distance + 2) * 80 + (distance + 1) * 20)
+    }
+
+    static func animation(durationMs: Double) -> Animation {
+        .timingCurve(0.86, 0, 0.2, 1, duration: durationMs / 1000)
+    }
+}
+
 struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -219,6 +250,18 @@ struct LyricsView: View {
     /// Positive values show each line later, for lyric files that run ahead.
     @State private var timingDelay: Double = 0
 
+    /// Where the column would sit with nothing in motion. Rows render at their
+    /// own offset from this, which is what lets lines settle independently.
+    @State private var scrollPosition: CGFloat = 0
+    @State private var rowShift: [Int: CGFloat] = [:]
+    @State private var rowMetrics: [Int: CGRect] = [:]
+    @State private var contentHeight: CGFloat = 0
+    @State private var dragShift: CGFloat = 0
+    @State private var dragStartOffset: CGFloat?
+    @State private var didPosition = false
+
+    private static let headerShiftKey = Int.min
+
     private var currentTrack: Track {
         library.tracks.first { existing in
             existing.id == track.id
@@ -232,54 +275,32 @@ struct LyricsView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        header
+            ZStack(alignment: .topLeading) {
+                lyricsBackdrop
 
-                        if document.lines.isEmpty {
-                            emptyState
-                        } else if document.isSynced {
-                            syncedLyrics
-                        } else {
-                            plainLyrics
+                GeometryReader { viewport in
+                    ZStack(alignment: .topLeading) {
+                        lyricsColumn(viewport: viewport.size)
+                            // A manual drag rides the whole column; the rows
+                            // keep their own settle offsets underneath it.
+                            .offset(y: dragShift)
+                    }
+                    .frame(
+                        width: viewport.size.width,
+                        height: viewport.size.height,
+                        alignment: .topLeading
+                    )
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(lyricsDrag(viewport: viewport.size))
+                    // Live outside the scrolling content so the clock keeps
+                    // sampling even when the active line is far from the top.
+                    .overlay(alignment: .topLeading) {
+                        LyricsPlayhead(lines: document.lines, delay: timingDelay) { next in
+                            guard next != playhead else { return }
+                            playhead = next
                         }
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-                    .padding(.bottom, 120)
-                }
-                .scrollIndicators(.hidden)
-                .background(lyricsBackdrop)
-                // Live outside the scrolling content so the clock keeps
-                // sampling even when the active line is far from the top.
-                .overlay(alignment: .topLeading) {
-                    LyricsPlayhead(lines: document.lines, delay: timingDelay) { next in
-                        guard next != playhead else { return }
-                        playhead = next
-                    }
-                }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { _ in
-                            guard followsPlayback else { return }
-                            followsPlayback = false
-                        }
-                )
-                .task {
-                    // The first layout pass must exist before scrolling to a
-                    // line in the middle of the song.
-                    try? await Task.sleep(nanoseconds: 80_000_000)
-                    guard followsPlayback else { return }
-                    scrollToActive(proxy: proxy, animated: false)
-                }
-                .onChange(of: playhead.line) { _ in
-                    guard followsPlayback else { return }
-                    scrollToActive(proxy: proxy, animated: true)
-                }
-                .onChange(of: followsPlayback) { follows in
-                    guard follows else { return }
-                    scrollToActive(proxy: proxy, animated: true)
                 }
             }
             .navigationTitle("Lyrics")
@@ -471,42 +492,120 @@ struct LyricsView: View {
             }
     }
 
-    private var syncedLyrics: some View {
+    /// The whole lyrics page as one column: the header, then the sung lines.
+    /// Each element carries a settle offset so a single glide can move lines on
+    /// their own curves without any nested scroll view fighting it.
+    private func lyricsColumn(viewport: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .offset(y: rowShift[Self.headerShiftKey] ?? 0)
+
+            if document.lines.isEmpty {
+                emptyState
+                    .offset(y: rowShift[Self.headerShiftKey] ?? 0)
+            } else if document.isSynced {
+                syncedRows
+            } else {
+                plainLyrics
+                    .offset(y: rowShift[Self.headerShiftKey] ?? 0)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 8)
+        .padding(.bottom, 120)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .coordinateSpace(name: "lyricsContent")
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(
+                        key: LyricContentHeightKey.self,
+                        value: proxy.size.height
+                    )
+            }
+        )
+        .onPreferenceChange(LyricContentHeightKey.self) { contentHeight = $0 }
+        .onPreferenceChange(LyricRowMetricsKey.self) { metrics in
+            rowMetrics = metrics
+            if !didPosition { positionForPlayhead(viewport: viewport) }
+        }
+        .onChange(of: playhead.line) { _ in
+            glideToPlayhead(viewport: viewport)
+        }
+        .onChange(of: followsPlayback) { following in
+            if following { positionForPlayhead(viewport: viewport) }
+        }
+        .onChange(of: viewport) { size in
+            if followsPlayback { positionForPlayhead(viewport: size) }
+            else { rebase(viewport: size) }
+        }
+        .onChange(of: currentTrack.id) { _ in
+            didPosition = false
+            rowShift = [:]
+            scrollPosition = 0
+            dragShift = 0
+            // Re-measure on the new track's layout before settling on a line.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                positionForPlayhead(viewport: viewport)
+            }
+        }
+        .task {
+            // The first layout pass has to exist before the column can be put
+            // on the line that is already playing.
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            positionForPlayhead(viewport: viewport)
+        }
+    }
+
+    private var syncedRows: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
-                let isActive = index == playhead.line
-
-                HStack(alignment: .top, spacing: 12) {
-                    Capsule()
-                        .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
-                        .frame(width: 2, height: isActive ? 25 : 0)
-                        .padding(.top, 4)
-                        .animation(reduceMotion ? nil : lineSpring, value: isActive)
-
-                    lyricLineView(line, isActive: isActive)
-                        // The line itself swells into focus on a damped spring;
-                        // the scroll stays a single smooth glide underneath it.
-                        .scaleEffect(isActive ? 1 : 0.94, anchor: .leading)
-                        .animation(reduceMotion ? nil : lineSpring, value: isActive)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.vertical, 10)
-                .opacity(contentRevealed ? 1 : 0)
-                .offset(y: contentRevealed ? 0 : 9)
-                .animation(
-                    reduceMotion
-                        ? nil
-                        : .easeOut(duration: 0.45).delay(min(Double(index) * 0.015, 0.45)),
-                    value: contentRevealed
-                )
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    seek(to: line)
-                }
-                .id(line.id)
+                lyricRow(index: index, line: line)
+                    .offset(y: rowShift[line.id] ?? 0)
             }
         }
         .padding(.top, 4)
+    }
+
+    private func lyricRow(index: Int, line: LyricLine) -> some View {
+        let isActive = index == playhead.line
+
+        return HStack(alignment: .top, spacing: 12) {
+            Capsule()
+                .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
+                .frame(width: 2, height: isActive ? 25 : 0)
+                .padding(.top, 4)
+                .animation(reduceMotion ? nil : lineSpring, value: isActive)
+
+            lyricLineView(line, isActive: isActive)
+                // The line itself swells into focus on a damped spring.
+                .scaleEffect(isActive ? 1 : 0.94, anchor: .leading)
+                .animation(reduceMotion ? nil : lineSpring, value: isActive)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 10)
+        // Measured before the settle offset, so the layout position of a line
+        // never moves while it is animating.
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: LyricRowMetricsKey.self,
+                    value: [line.id: proxy.frame(in: .named("lyricsContent"))]
+                )
+            }
+        )
+        .opacity(contentRevealed ? 1 : 0)
+        .offset(y: contentRevealed ? 0 : 9)
+        .animation(
+            reduceMotion
+                ? nil
+                : .easeOut(duration: 0.45).delay(min(Double(index) * 0.015, 0.45)),
+            value: contentRevealed
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            seek(to: line)
+        }
     }
 
     private var lineSpring: Animation {
@@ -604,22 +703,116 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
-    private func scrollToActive(proxy: ScrollViewProxy, animated: Bool) {
+    // MARK: - Liner-style scrolling
+
+    private func targetOffset(for id: Int, viewport: CGSize) -> CGFloat? {
+        guard let rect = rowMetrics[id],
+              contentHeight > 0,
+              viewport.height > 0
+        else { return nil }
+        let desired = rect.midY - viewport.height / 2
+        let maxOffset = max(0, contentHeight - viewport.height)
+        return min(max(desired, 0), maxOffset)
+    }
+
+    /// Puts the column straight onto the line being sung, with no animation.
+    private func positionForPlayhead(viewport: CGSize) {
         guard followsPlayback,
-              let line = playhead.line,
-              document.lines.indices.contains(line)
+              let index = playhead.line,
+              document.lines.indices.contains(index),
+              let target = targetOffset(for: document.lines[index].id, viewport: viewport)
+        else { return }
+        applyShifts(to: target)
+        didPosition = true
+    }
+
+    /// Liner's move: every line travels from where it is to the new offset on
+    /// its own duration, so the column stretches into the scroll and settles
+    /// line by line instead of snapping as one block.
+    private func glideToPlayhead(viewport: CGSize) {
+        guard followsPlayback,
+              let index = playhead.line,
+              document.lines.indices.contains(index),
+              let target = targetOffset(for: document.lines[index].id, viewport: viewport)
         else { return }
 
-        let id = document.lines[line].id
-        if animated && !reduceMotion {
-            // One scroll, on Liner's curve: no per-row offsets to fight the
-            // scroll view, so the column cannot stutter or jump.
-            withAnimation(.timingCurve(0.86, 0, 0.2, 1, duration: 0.78)) {
-                proxy.scrollTo(id, anchor: .center)
-            }
-        } else {
-            proxy.scrollTo(id, anchor: .center)
+        let delta = target - scrollPosition
+        guard abs(delta) > 0.5 else { return }
+
+        if reduceMotion || abs(delta) > viewport.height * 2 {
+            applyShifts(to: target)
+            return
         }
+
+        var buckets: [Int: [Int]] = [:]
+        let headerMs = Int(LyricGlide.durationMs(relativeIndex: 0, delta: delta).rounded())
+        buckets[headerMs, default: []].append(Self.headerShiftKey)
+        for (lineIndex, line) in document.lines.enumerated() {
+            let ms = Int(
+                LyricGlide.durationMs(relativeIndex: lineIndex - index, delta: delta)
+                    .rounded()
+            )
+            buckets[ms, default: []].append(line.id)
+        }
+
+        scrollPosition = target
+        for (ms, ids) in buckets {
+            withAnimation(LyricGlide.animation(durationMs: Double(ms))) {
+                var next = rowShift
+                for id in ids { next[id] = -target }
+                rowShift = next
+            }
+        }
+    }
+
+    /// Snaps every element to one offset in a single step.
+    private func applyShifts(to offset: CGFloat) {
+        scrollPosition = offset
+        dragShift = 0
+        var next: [Int: CGFloat] = [Self.headerShiftKey: -offset]
+        if document.isSynced {
+            for line in document.lines { next[line.id] = -offset }
+        }
+        rowShift = next
+    }
+
+    private func lyricsDrag(viewport: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if dragStartOffset == nil {
+                    dragStartOffset = scrollPosition
+                    if followsPlayback { followsPlayback = false }
+                }
+                dragShift = value.translation.height
+            }
+            .onEnded { value in
+                let maxOffset = max(0, contentHeight - viewport.height)
+                let landed = min(max(scrollPosition - value.translation.height, 0), maxOffset)
+                let projected = min(
+                    max(scrollPosition - value.predictedEndTranslation.height, 0),
+                    maxOffset
+                )
+                dragStartOffset = nil
+                // Fold the drag into the rows: the picture does not move, so
+                // clearing the transient offset cannot flash.
+                applyShifts(to: landed)
+                guard abs(projected - landed) > 1 else { return }
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.5)) {
+                        var next: [Int: CGFloat] = [Self.headerShiftKey: -projected]
+                        if document.isSynced {
+                            for line in document.lines { next[line.id] = -projected }
+                        }
+                        rowShift = next
+                        scrollPosition = projected
+                    }
+                }
+            }
+    }
+
+    private func rebase(viewport: CGSize) {
+        let maxOffset = max(0, contentHeight - viewport.height)
+        applyShifts(to: min(max(scrollPosition, 0), maxOffset))
     }
 }
 
