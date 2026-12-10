@@ -25,9 +25,20 @@ public enum LyricSettle {
     /// How far a plain lyric line lifts in before it rests.
     public static let plainLift: Double = 12
     /// Extra points one step of the gap spring adds while the column moves.
-    public static let spreadPoints: Double = 5
+    public static let spreadPoints: Double = 6
     /// At most this many gaps from the sung line open up.
     public static let maxSpreadSteps: Int = 3
+    /// The gap has its own spring, so it can open and close without waiting
+    /// for the row travel's stagger.
+    public static let gapSpring = Spring(response: 0.44, dampingFraction: 0.72, delay: 0)
+    /// How far plain rows start apart before their entrance settle.
+    public static let plainSpreadPoints: Double = 2
+
+    /// When the gaps begin to close. Hold them through most of the scroll so
+    /// the extra space is seen, then let the gap spring bring them home.
+    public static func gapCloseDelay(glideDuration: Double) -> Double {
+        max(0.42, glideDuration * 0.9)
+    }
 
     /// Signed steps from the sung line. Rows above move up and rows below
     /// move down, so every gap on each side opens with weight and springs

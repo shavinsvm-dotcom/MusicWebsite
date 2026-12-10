@@ -74,15 +74,39 @@ final class LyricSettleTests: XCTestCase {
         XCTAssertEqual(LyricSettle.spreadSteps(index: 4, anchor: 5), -1)
         XCTAssertEqual(LyricSettle.spreadSteps(index: 0, anchor: 5), -3)
         XCTAssertEqual(LyricSettle.spreadSteps(index: -1, anchor: 0), -1)
-        print("gap steps: above \(LyricSettle.spreadSteps(index: 0, anchor: 5)), line 0, below \(LyricSettle.spreadSteps(index: 8, anchor: 5))")
+        let near = Double(LyricSettle.spreadSteps(index: 6, anchor: 5)) * LyricSettle.spreadPoints
+        let far = Double(LyricSettle.spreadSteps(index: 8, anchor: 5)) * LyricSettle.spreadPoints
+        XCTAssertEqual(near, LyricSettle.spreadPoints)
+        XCTAssertEqual(far, 3 * LyricSettle.spreadPoints)
+        print("gap steps: above \(LyricSettle.spreadSteps(index: 0, anchor: 5)), line 0, below \(LyricSettle.spreadSteps(index: 8, anchor: 5)); gap points near \(near), far \(far)")
+    }
+
+    /// The gap spring must start closed, move on its own spring and come to
+    /// rest fully open. The reverse is the close that armSpread runs.
+    func testGapSpringStartsAndSettles() {
+        let spring = LyricSettle.gapSpring
+        let start = LyricSettle.progress(elapsed: 0, spring: spring)
+        let moving = LyricSettle.progress(elapsed: 0.1, spring: spring)
+        let end = LyricSettle.progress(
+            elapsed: LyricSettle.settleTime(spring: spring),
+            spring: spring
+        )
+        XCTAssertEqual(start, 0, accuracy: 0.0001, "the gaps must start closed")
+        XCTAssertGreaterThan(moving, 0.01, "the gaps must start opening")
+        XCTAssertEqual(end, 1, accuracy: 0.001, "the gaps must finish fully open")
+        XCTAssertEqual(LyricSettle.gapCloseDelay(glideDuration: 0.78), 0.702, accuracy: 0.0001)
+        XCTAssertEqual(LyricSettle.gapCloseDelay(glideDuration: 0.22), 0.42, accuracy: 0.0001)
+        print(String(format: "gap spring: start %.3f, moved@0.1s %.3f, open %.4f, close at %.3fs", start, moving, end, LyricSettle.gapCloseDelay(glideDuration: 0.78)))
     }
 
     /// The plain lyric lift uses the same springs. Each row must start lifted,
     /// move, overshoot a little and finish at zero.
     func testPlainLyricRowsUseTheSameSettle() {
-        let lift = LyricSettle.plainLift
         for index in 0..<8 {
             let spring = LyricSettle.spring(distance: index, gap: 2.5)
+            let steps = LyricSettle.spreadSteps(index: index, anchor: 0)
+            let lift = LyricSettle.plainLift
+                + LyricSettle.plainSpreadPoints * Double(steps)
             let start = LyricSettle.restingOffset(drop: lift, elapsed: 0, spring: spring)
             let end = LyricSettle.restingOffset(
                 drop: lift,

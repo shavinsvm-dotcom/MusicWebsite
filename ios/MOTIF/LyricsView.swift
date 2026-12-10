@@ -217,6 +217,13 @@ private enum LyricMotion {
 
     static let capsuleSpring = Animation
         .interpolatingSpring(mass: 1, stiffness: 240, damping: 18, initialVelocity: 0)
+
+    /// One spring for the line gaps. It is wider than the row travel, so the
+    /// space opens under the column and closes as the scroll lands.
+    static let spreadSpring = Animation.spring(
+        response: LyricSettle.gapSpring.response,
+        dampingFraction: LyricSettle.gapSpring.dampingFraction
+    )
 }
 
 /// One line-by-line settle. The lyric rows cancel the scroll's own move and
@@ -300,6 +307,19 @@ private struct LyricRowTravel: ViewModifier {
     }
 }
 
+/// The gap offset has its own spring, separate from the row travel, so the
+/// spacing can open and close on a different curve.
+private struct LyricRowSpread: ViewModifier {
+    let offset: CGFloat
+    let animation: Animation?
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: offset)
+            .animation(animation, value: offset)
+    }
+}
+
 struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -367,8 +387,14 @@ struct LyricsView: View {
                             // sliding ahead of them on the scroll's curve.
                             .modifier(
                                 LyricRowTravel(
-                                    offset: rowTravel + spreadOffset(for: -1),
+                                    offset: rowTravel,
                                     animation: glide?.settleAnimation(for: -1)
+                                )
+                            )
+                            .modifier(
+                                LyricRowSpread(
+                                    offset: spreadOffset(for: -1),
+                                    animation: glide == nil ? nil : LyricMotion.spreadSpring
                                 )
                             )
                             .offset(y: scrollCancel)
@@ -731,10 +757,11 @@ struct LyricsView: View {
                 // the row spring removes that move, and `rowTravel` puts each
                 // line back on its own spring so every line settles at its own
                 // time.
+                .modifier(LyricRowTravel(offset: rowTravel, animation: settle))
                 .modifier(
-                    LyricRowTravel(
-                        offset: rowTravel + spreadOffset(for: index),
-                        animation: settle
+                    LyricRowSpread(
+                        offset: spreadOffset(for: index),
+                        animation: glide == nil ? nil : LyricMotion.spreadSpring
                     )
                 )
                 .offset(y: scrollCancel)
@@ -792,13 +819,16 @@ struct LyricsView: View {
     private var plainLyrics: some View {
         VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                let steps = LyricSettle.spreadSteps(index: index, anchor: 0)
+                let lift = LyricSettle.plainLift
+                    + LyricSettle.plainSpreadPoints * Double(steps)
                 Text(line.text)
                     .font(.system(size: 25, weight: .regular, design: .serif))
                     .tracking(-0.25)
                     .lineSpacing(11)
                     .foregroundStyle(.white.opacity(0.92))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .offset(y: reduceMotion || contentRevealed ? 0 : CGFloat(LyricSettle.plainLift))
+                    .offset(y: reduceMotion || contentRevealed ? 0 : CGFloat(lift))
                     .animation(plainSettleAnimation(for: index), value: contentRevealed)
             }
         }
@@ -1013,7 +1043,7 @@ struct LyricsView: View {
     private func armSpread(serial: Int, duration: Double) {
         spreadResetTask?.cancel()
         rowSpread = CGFloat(LyricSettle.spreadPoints)
-        let closeAfter = max(0.24, duration * 0.6)
+        let closeAfter = LyricSettle.gapCloseDelay(glideDuration: duration)
         spreadResetTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(closeAfter * 1_000_000_000))
             guard !Task.isCancelled, serial == glideSerial else { return }
@@ -1039,13 +1069,17 @@ struct LyricsView: View {
             glide = nil
             spreadResetTask?.cancel()
             spreadResetTask = nil
-            var transaction = Transaction()
-            transaction.animation = nil
-            withTransaction(transaction) {
-                scrollCancel = 0
-                rowTravel = 0
-                rowSpread = 0
-            }
+            clearFollowOffsets()
+        }
+    }
+
+    private func clearFollowOffsets() {
+        var transaction = Transaction()
+        transaction.animation = nil
+        withTransaction(transaction) {
+            scrollCancel = 0
+            rowTravel = 0
+            rowSpread = 0
         }
     }
 
@@ -1057,13 +1091,7 @@ struct LyricsView: View {
         glideSerial &+= 1
         glide = nil
         pendingResumeOffset = nil
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) {
-            scrollCancel = 0
-            rowTravel = 0
-            rowSpread = 0
-        }
+        clearFollowOffsets()
     }
 }
 
