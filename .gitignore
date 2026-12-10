@@ -1,2 +1,5 @@
 # Local-only backup of the Tigris storage configuration.
 .tigris-backup/
+
+# Swift package build output.
+ios/LyricSettleCore/.build/

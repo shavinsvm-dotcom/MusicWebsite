@@ -27,6 +27,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Run lyric motion tests
+        run: swift test --package-path ios/LyricSettleCore
+
       - name: Show Xcode version
         run: xcodebuild -version
 

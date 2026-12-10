@@ -26,6 +26,7 @@ targets:
       - path: MOTIF
         excludes:
           - PrivacyInfo.xcprivacy
+      - path: LyricSettleCore/Sources/LyricSettleCore/LyricSettle.swift
       - path: MOTIF/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
