@@ -260,7 +260,7 @@ final class PlayerManager: ObservableObject {
         // adopt that playlist's queue instead of silently keeping the old one.
         if current?.id == track.id {
             currentIndex = queue.firstIndex(where: { $0.id == track.id }) ?? currentIndex
-            if current?.mediaURL != track.mediaURL || (track.isProvider && !track.mediaURL.isFileURL) {
+            if current?.mediaURL != track.mediaURL || track.needsStreamResolution {
                 load(track)
                 return
             }
@@ -440,7 +440,7 @@ final class PlayerManager: ObservableObject {
         // A provider row still holds its page URL when it was paused during
         // stream resolution. Resolve it again rather than resuming whatever
         // item the AVPlayer happened to have loaded before.
-        if current.isProvider, !current.mediaURL.isFileURL, !hasLoadedCurrentItem {
+        if current.needsStreamResolution, !hasLoadedCurrentItem {
             // Paused while the stream was still resolving: there is nothing
             // loaded to resume, so resolve once more.
             load(current)
@@ -616,7 +616,7 @@ final class PlayerManager: ObservableObject {
         // Catalog and provider rows carry their page URL until the stream is
         // resolved. Resolve it here so a global search result can be played
         // immediately, without adding it to the library or downloading it.
-        if track.isProvider && !track.mediaURL.isFileURL {
+        if track.needsStreamResolution {
             resolveAndLoad(track)
             return
         }
@@ -897,11 +897,11 @@ final class PlayerManager: ObservableObject {
         else { return nil }
 
         let next = queue[nextIndex]
+        // A downloaded provider track is a local file like any other. Only the
+        // local audio matters; the provider flag used to exclude it by mistake.
         guard next.id != current.id,
-              !next.isProvider,
-              !current.isProvider,
-              next.mediaURL.isFileURL,
-              current.mediaURL.isFileURL,
+              next.isOffline,
+              current.isOffline,
               let nextGrid = automixAnalysis.grid(for: next),
               nextGrid.confidence >= 0.18
         else { return nil }
@@ -951,7 +951,7 @@ final class PlayerManager: ObservableObject {
             tracks.append(queue[nextIndex])
         }
 
-        for track in tracks where track.mediaURL.isFileURL && !track.isProvider {
+        for track in tracks where track.isOffline {
             Task {
                 _ = await automixAnalysis.analyze(track)
             }
@@ -970,7 +970,7 @@ final class PlayerManager: ObservableObject {
 
         let next = queue[nextIndex]
         guard next.id != current?.id else { return }
-        guard !next.isProvider else {
+        guard !next.needsStreamResolution else {
             preloadedNextID = nil
             preloadedItem = nil
             return
@@ -1051,7 +1051,7 @@ final class PlayerManager: ObservableObject {
         guard nextIndex >= 0, nextIndex < queue.count else { return }
         let next = queue[nextIndex]
         guard next.id != current?.id else { return }
-        guard !next.isProvider else { return }
+        guard !next.needsStreamResolution else { return }
 
         resetPlaybackTempo()
         isCrossfading = true

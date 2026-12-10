@@ -52,7 +52,12 @@ struct Track: Identifiable, Codable, Hashable {
     var isCloud: Bool { source == .cloud }
     var isProvider: Bool { source == .soundcloud || source == .youtube }
     var isDownloadable: Bool { isCloud || isProvider }
+    /// The audio is already on disk. A downloaded provider row counts, even
+    /// though it keeps its provider source.
     var isOffline: Bool { mediaURL.isFileURL }
+    /// A provider row carries a page URL until its stream is resolved. A
+    /// downloaded provider row is ready at once, like a local file.
+    var needsStreamResolution: Bool { isProvider && !isOffline }
     var isUploadedToCloud: Bool { source == .local && remoteID != nil }
 
     var needsRecognition: Bool {

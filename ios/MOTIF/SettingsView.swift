@@ -329,7 +329,7 @@ struct SettingsView: View {
                 } header: {
                     Label("Playback", systemImage: "play.circle")
                 } footer: {
-                    Text("Automix blends tracks that flow together. Automatic Lyrics finds and saves the best timed match whenever a song starts; manual picks are never replaced. Crossfade overlaps song endings. Streaming quality caps bandwidth and buffer depth; downloads always play at original quality.")
+                    Text("Automix blends downloaded tracks that flow together. Automatic Lyrics finds and saves the best timed match whenever a song starts; manual picks are never replaced. Crossfade overlaps song endings. Streaming quality caps bandwidth and buffer depth; downloads always play at original quality.")
                 }
 
                 Section {
