@@ -52,8 +52,9 @@ struct KaraokeLine: View {
 
     var body: some View {
         // Thirty frames a second while the song plays; six a second while it
-        // is paused, which keeps a paused seek in sync without redrawing
-        // letters forever on a still screen.
+        // is paused, which keeps a paused seek in sync. The equatable word and
+        // letter wrappers skip unchanged bodies, so a still screen does no
+        // letter drawing even while the paused clock ticks.
         TimelineView(.animation(minimumInterval: player.isPlaying ? 1.0 / 30.0 : 1.0 / 6.0)) { _ in
             let time = player.liveElapsed + Self.lead - delay
             let space = fontSize * 0.26
@@ -65,8 +66,9 @@ struct KaraokeLine: View {
                         start: piece.start,
                         end: piece.end,
                         // Words outside the sung window keep the same phase
-                        // for every frame. SwiftUI can then skip their bodies
-                        // instead of rebuilding every letter on all 30 ticks.
+                        // for every frame. The equatable wrapper lets SwiftUI
+                        // skip their bodies instead of rebuilding every letter
+                        // on all 30 ticks.
                         phase: KaraokeTiming.phase(
                             start: piece.start,
                             end: piece.end,
@@ -79,6 +81,7 @@ struct KaraokeLine: View {
                         complexScript: piece.complexScript,
                         isRightToLeft: piece.isRightToLeft
                     )
+                    .equatable()
                     .padding(.trailing, piece.spaceAfter ? space : 0)
                 }
             }
@@ -116,7 +119,7 @@ struct KaraokeLine: View {
 /// One letter of a karaoke word with its slice of the word's timeline. The
 /// split is built once per line with the line's pieces, not on every frame of
 /// the karaoke clock.
-struct KaraokeGlyph: Identifiable {
+struct KaraokeGlyph: Identifiable, Equatable {
     let id: Int
     let character: String
     let start: TimeInterval
@@ -129,7 +132,7 @@ struct KaraokeGlyph: Identifiable {
 /// timing, so a long syllable fills across its letters instead of jumping at
 /// the word boundary. Letters being sung, or sung a moment ago, grow and glow;
 /// the tail keeps several letters lit through fast passages.
-struct KaraokeWord: View {
+struct KaraokeWord: View, Equatable {
     let text: String
     let start: TimeInterval
     let end: TimeInterval
@@ -166,6 +169,7 @@ struct KaraokeWord: View {
                         weight: weight,
                         reducesMotion: reducesMotion
                     )
+                    .equatable()
                 }
             }
             .fixedSize()
@@ -271,12 +275,25 @@ struct KaraokeWord: View {
         }
         return max(0, min(1, 1 - (time - end) / KaraokeTiming.glowTail))
     }
+
+    static func == (lhs: KaraokeWord, rhs: KaraokeWord) -> Bool {
+        lhs.phase == rhs.phase
+            && lhs.text == rhs.text
+            && lhs.start == rhs.start
+            && lhs.end == rhs.end
+            && lhs.fontSize == rhs.fontSize
+            && lhs.weight == rhs.weight
+            && lhs.reducesMotion == rhs.reducesMotion
+            && lhs.letters == rhs.letters
+            && lhs.complexScript == rhs.complexScript
+            && lhs.isRightToLeft == rhs.isRightToLeft
+    }
 }
 
 /// One letter drawn twice: a dim base and a bright copy revealed by a leading
 /// mask. The active letter also scales up and carries one soft shadow, which
 /// is the glow that travels along the line.
-struct KaraokeLetter: View {
+struct KaraokeLetter: View, Equatable {
     let character: String
     let fill: Double
     let glow: Double
@@ -303,6 +320,15 @@ struct KaraokeLetter: View {
         Text(character)
             .font(.system(size: fontSize, weight: weight, design: .serif))
             .foregroundStyle(.white)
+    }
+
+    static func == (lhs: KaraokeLetter, rhs: KaraokeLetter) -> Bool {
+        lhs.character == rhs.character
+            && lhs.fill == rhs.fill
+            && lhs.glow == rhs.glow
+            && lhs.fontSize == rhs.fontSize
+            && lhs.weight == rhs.weight
+            && lhs.reducesMotion == rhs.reducesMotion
     }
 }
 

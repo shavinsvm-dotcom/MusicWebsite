@@ -1263,22 +1263,29 @@ private struct LyricsPlayhead: View {
         let timestamps: [Double]
         let delay: Double
         let nudge: Int
+        let seekSerial: Int
     }
 
     var body: some View {
         Color.clear
             .frame(width: 1, height: 1)
             .allowsHitTesting(false)
-            .task(id: TaskKey(timestamps: timestamps, delay: delay, nudge: nudge)) {
+            .task(id: TaskKey(
+                timestamps: timestamps,
+                delay: delay,
+                nudge: nudge,
+                seekSerial: progress.seekSerial
+            )) {
                 await followLines()
             }
             .onChange(of: player.isPlaying) { _ in
                 nudge &+= 1
             }
             .onChange(of: progress.elapsed) { elapsed in
-                // Normal playback publishes four samples a second. Only a seek
-                // (a backward move or a large forward jump) or a paused seek
-                // restarts the wake loop; the ordinary samples are ignored
+                // Explicit seeks bump `seekSerial` and restart the wake loop
+                // exactly. Track loops and crossfades can also move the clock
+                // without a seek, so catch a backward move or a large forward
+                // jump here. The ordinary four samples a second are ignored
                 // without touching view state.
                 let previous = sample.elapsed
                 sample.elapsed = elapsed

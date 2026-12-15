@@ -8,6 +8,14 @@ import WidgetKit
 @MainActor
 final class PlaybackProgress: ObservableObject {
     @Published var elapsed: Double = 0
+    /// Bumped by every explicit seek so the lyric playhead wakes at once, even
+    /// when the jump is shorter than one progress tick.
+    @Published private(set) var seekSerial = 0
+
+    func markSeek(to seconds: Double) {
+        elapsed = seconds
+        seekSerial &+= 1
+    }
 }
 
 /// The only playback facts a song row draws from. Rows observe this small
@@ -617,7 +625,7 @@ final class PlayerManager: ObservableObject {
             toleranceBefore: .zero,
             toleranceAfter: .zero
         )
-        progress.elapsed = clamped
+        progress.markSeek(to: clamped)
         updateNowPlaying()
     }
 

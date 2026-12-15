@@ -100,37 +100,64 @@ final class AutomixAnalysisService {
         let path: String
         let remoteID: String?
         let value: String
+        let checkedAt: Date
     }
+
+    private struct CachedGrid {
+        let key: String
+        let grid: BeatGrid
+    }
+
+    /// A rewritten download or trim can reuse the same path, so a cached file
+    /// identity is trusted for only a short time before it is checked again.
+    private static let keyLifetime: TimeInterval = 2
+    private static let cacheLimit = 128
 
     private let store = AutomixAnalysisStore.shared
     private var tasks: [String: Task<BeatGrid?, Never>] = [:]
-    private var memory: [UUID: BeatGrid] = [:]
+    private var memory: [UUID: CachedGrid] = [:]
     private var keys: [UUID: CachedKey] = [:]
 
     /// Building the file identity key stats the audio file. That stat is
-    /// cached per row and file path. The 0.25 s crossfade check runs on the
-    /// main actor, and a missing grid used to repeat the stat four times a
-    /// second for both the current song and the next one.
+    /// cached per row and file path for a couple of seconds. The 0.25 s
+    /// crossfade check runs on the main actor, and a missing grid used to
+    /// repeat the stat four times a second for both the current song and the
+    /// next one.
     private func key(for track: Track) -> String {
         let path = track.mediaURL.path
+        let now = Date()
         if let cached = keys[track.id],
            cached.path == path,
-           cached.remoteID == track.remoteID {
+           cached.remoteID == track.remoteID,
+           now.timeIntervalSince(cached.checkedAt) < Self.keyLifetime {
             return cached.value
         }
         let value = AutomixAnalysisStore.key(for: track)
-        keys[track.id] = CachedKey(path: path, remoteID: track.remoteID, value: value)
+        if keys.count >= Self.cacheLimit, keys[track.id] == nil {
+            keys.removeAll()
+        }
+        keys[track.id] = CachedKey(
+            path: path,
+            remoteID: track.remoteID,
+            value: value,
+            checkedAt: now
+        )
         return value
     }
 
     func grid(for track: Track) -> BeatGrid? {
-        if let cached = memory[track.id] {
-            return cached
+        let gridKey = key(for: track)
+        if let cached = memory[track.id], cached.key == gridKey {
+            return cached.grid
         }
-        guard let cached = store.grid(for: key(for: track)) else {
+        guard let cached = store.grid(for: gridKey) else {
+            memory.removeValue(forKey: track.id)
             return nil
         }
-        memory[track.id] = cached
+        if memory.count >= Self.cacheLimit, memory[track.id] == nil {
+            memory.removeAll()
+        }
+        memory[track.id] = CachedGrid(key: gridKey, grid: cached)
         return cached
     }
 
@@ -156,7 +183,10 @@ final class AutomixAnalysisService {
         tasks[gridKey] = nil
         if let result {
             store.store(result, for: gridKey)
-            memory[track.id] = result
+            if memory.count >= Self.cacheLimit, memory[track.id] == nil {
+                memory.removeAll()
+            }
+            memory[track.id] = CachedGrid(key: gridKey, grid: result)
         }
         return result
     }
