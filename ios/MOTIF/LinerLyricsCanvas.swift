@@ -123,7 +123,7 @@ final class LinerLyricsCanvasView: UIView {
         var karaokeLead: Double { spec.karaokeLead }
 
         var mainKey: String { "main" }
-        var frameLeft: CGFloat { sideInset + capsuleWidth + capsuleGap }
+        var frameLeft: CGFloat { sideInset }
 
         func fontKey(background: Bool) -> String { mainKey }
 
@@ -812,7 +812,7 @@ final class LinerLyricsCanvasView: UIView {
         let link = CADisplayLink(target: self, selector: #selector(displayLinkFired(_:)))
         // 60 frames a second is smooth for text and much cheaper than driving
         // a full canvas at 120 on a ProMotion phone.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -1239,18 +1239,6 @@ final class LinerLyricsCanvasView: UIView {
             context.translateBy(x: -anchorX, y: -anchorY)
         }
 
-        if active {
-            let capsule = CGRect(
-                x: typography.sideInset,
-                y: top + typography.capsuleTop,
-                width: typography.capsuleWidth,
-                height: typography.capsuleHeight
-            )
-            context.setFillColor(UIColor.white.withAlphaComponent(0.92).cgColor)
-            context.addPath(UIBezierPath(roundedRect: capsule, cornerRadius: 1).cgPath)
-            context.fillPath()
-        }
-
         if active, layout.wordTimed, let karaoke = layout.karaoke {
             drawKaraoke(
                 karaoke,
@@ -1317,6 +1305,7 @@ final class LinerLyricsCanvasView: UIView {
 
             if piece.complexScript {
                 let cached = cachedLine(for: piece.text, tracking: typography.tracking)
+                let path = glyphPath(for: cached, text: piece.text, fontKey: "kt")
                 let fill = wordFill(piece, phase: phase)
                 let glow = wordGlow(piece, phase: phase)
                 let energy = reduceMotion ? 0 : CGFloat(glow)
@@ -1326,7 +1315,7 @@ final class LinerLyricsCanvasView: UIView {
                     y: rowTop + mainMetrics.lineHeight
                 )
                 drawFilledLine(
-                    cached.line,
+                    path,
                     x: x0,
                     y: baseline,
                     width: cached.width,
@@ -1348,8 +1337,9 @@ final class LinerLyricsCanvasView: UIView {
                         y: rowTop + mainMetrics.lineHeight
                     )
                     let cached = cachedLine(for: letter.character, tracking: 0)
+                    let path = glyphPath(for: cached, text: letter.character, fontKey: "k0")
                     drawFilledLine(
-                        cached.line,
+                        path,
                         x: x,
                         y: baseline,
                         width: letter.width,
@@ -1366,8 +1356,11 @@ final class LinerLyricsCanvasView: UIView {
         }
     }
 
+    /// Draws one glyph outline twice: a dim base and a bright copy clipped to
+    /// the glyph and revealed from the leading edge. Clipping the outline is
+    /// reliable on both UIKit and bitmap contexts.
     private func drawFilledLine(
-        _ line: CTLine,
+        _ path: CGPath,
         x: CGFloat,
         y: CGFloat,
         width: CGFloat,
@@ -1377,6 +1370,7 @@ final class LinerLyricsCanvasView: UIView {
         anchor: CGPoint,
         in context: CGContext
     ) {
+        guard !path.isEmpty else { return }
         context.saveGState()
         if scaleFactor != 1 {
             context.translateBy(x: anchor.x, y: anchor.y)
@@ -1390,19 +1384,27 @@ final class LinerLyricsCanvasView: UIView {
                 color: UIColor.white.withAlphaComponent(0.58 * glow).cgColor
             )
         }
-        drawText(line, x: x, y: y, alpha: typography.inactiveOpacity, in: context)
+        context.saveGState()
+        context.translateBy(x: x, y: y)
+        context.addPath(path)
+        context.setFillColor(UIColor.white.withAlphaComponent(typography.inactiveOpacity).cgColor)
+        context.fillPath()
+        context.restoreGState()
+
         if fill > 0 {
             context.saveGState()
-            // The old karaoke letter masked a bright copy of the glyph with a
-            // leading rectangle, so the fill sweeps across the letter.
-            let reveal = CGRect(
-                x: x,
-                y: y - 60,
-                width: max(1, width * CGFloat(fill)),
-                height: 120
+            context.translateBy(x: x, y: y)
+            context.addPath(path)
+            context.clip()
+            context.setFillColor(UIColor.white.withAlphaComponent(typography.activeOpacity).cgColor)
+            context.fill(
+                CGRect(
+                    x: 0,
+                    y: -80,
+                    width: max(1, width * CGFloat(fill)),
+                    height: 160
+                )
             )
-            context.clip(to: reveal)
-            drawText(line, x: x, y: y, alpha: typography.activeOpacity, in: context)
             context.restoreGState()
         }
         context.restoreGState()
