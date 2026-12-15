@@ -109,146 +109,106 @@ final class LibraryStore: ObservableObject {
 
 #if DEBUG
     /// Word-timed lyrics for the first demo track. Every line is word-timed,
-    /// and the opening lines use long words: the first line spans ten seconds
-    /// and its longest word spans more than five, so a capture early in the
-    /// song lands inside a word that is filling and glowing.
+    /// and the opening line spans twenty-four seconds, with a fifteen-second
+    /// last word, so a screenshot capture in the first half of the song lands
+    /// inside a long word that is filling and glowing with the header still on
+    /// screen.
     private static let demoWordSyncedLyrics = """
     version: "1.0"
     lines:
       - text: "Neon on the windshield"
         start_ms: 0
-        end_ms: 10000
+        end_ms: 24000
         words:
           - text: "Neon "
             start_ms: 0
-            end_ms: 1900
+            end_ms: 3500
           - text: "on "
-            start_ms: 1900
-            end_ms: 3300
+            start_ms: 3500
+            end_ms: 6500
           - text: "the "
-            start_ms: 3300
-            end_ms: 4700
+            start_ms: 6500
+            end_ms: 9000
           - text: "windshield"
-            start_ms: 4700
-            end_ms: 10000
+            start_ms: 9000
+            end_ms: 24000
       - text: "City breathing slow"
-        start_ms: 10000
-        end_ms: 17000
+        start_ms: 24000
+        end_ms: 33000
         words:
           - text: "City "
-            start_ms: 10000
-            end_ms: 12300
+            start_ms: 24000
+            end_ms: 27200
           - text: "breathing "
-            start_ms: 12300
-            end_ms: 15000
+            start_ms: 27200
+            end_ms: 30500
           - text: "slow"
-            start_ms: 15000
-            end_ms: 17000
+            start_ms: 30500
+            end_ms: 33000
       - text: "We are just the headlights"
-        start_ms: 17000
-        end_ms: 23000
-        words:
-          - text: "We "
-            start_ms: 17000
-            end_ms: 17700
-          - text: "are "
-            start_ms: 17700
-            end_ms: 18600
-          - text: "just "
-            start_ms: 18600
-            end_ms: 19700
-          - text: "the "
-            start_ms: 19700
-            end_ms: 20700
-          - text: "headlights"
-            start_ms: 20700
-            end_ms: 23000
-      - text: "Learning where to go"
-        start_ms: 23000
-        end_ms: 29000
-        words:
-          - text: "Learning "
-            start_ms: 23000
-            end_ms: 24900
-          - text: "where "
-            start_ms: 24900
-            end_ms: 26400
-          - text: "to "
-            start_ms: 26400
-            end_ms: 27400
-          - text: "go"
-            start_ms: 27400
-            end_ms: 29000
-      - text: "Every empty highway"
-        start_ms: 29000
-        end_ms: 35000
-        words:
-          - text: "Every "
-            start_ms: 29000
-            end_ms: 30600
-          - text: "empty "
-            start_ms: 30600
-            end_ms: 32400
-          - text: "highway"
-            start_ms: 32400
-            end_ms: 35000
-      - text: "Turns into a song"
-        start_ms: 35000
+        start_ms: 33000
         end_ms: 41000
         words:
-          - text: "Turns "
-            start_ms: 35000
-            end_ms: 36500
-          - text: "into "
-            start_ms: 36500
-            end_ms: 38000
-          - text: "a "
-            start_ms: 38000
-            end_ms: 38800
-          - text: "song"
-            start_ms: 38800
+          - text: "We "
+            start_ms: 33000
+            end_ms: 34000
+          - text: "are "
+            start_ms: 34000
+            end_ms: 35400
+          - text: "just "
+            start_ms: 35400
+            end_ms: 37000
+          - text: "the "
+            start_ms: 37000
+            end_ms: 38200
+          - text: "headlights"
+            start_ms: 38200
             end_ms: 41000
-      - text: "Hold the night a little longer"
+      - text: "Learning where to go"
         start_ms: 41000
-        end_ms: 49000
+        end_ms: 48000
         words:
-          - text: "Hold "
+          - text: "Learning "
             start_ms: 41000
-            end_ms: 42500
-          - text: "the "
-            start_ms: 42500
-            end_ms: 43700
-          - text: "night "
-            start_ms: 43700
-            end_ms: 45400
-          - text: "a "
-            start_ms: 45400
-            end_ms: 46200
-          - text: "little "
-            start_ms: 46200
-            end_ms: 47600
-          - text: "longer"
-            start_ms: 47600
-            end_ms: 49000
-      - text: "Let the city sing along"
-        start_ms: 49000
-        end_ms: 56000
+            end_ms: 43400
+          - text: "where "
+            start_ms: 43400
+            end_ms: 45300
+          - text: "to "
+            start_ms: 45300
+            end_ms: 46600
+          - text: "go"
+            start_ms: 46600
+            end_ms: 48000
+      - text: "Every empty highway"
+        start_ms: 48000
+        end_ms: 55000
         words:
-          - text: "Let "
-            start_ms: 49000
-            end_ms: 50300
-          - text: "the "
-            start_ms: 50300
-            end_ms: 51300
-          - text: "city "
-            start_ms: 51300
-            end_ms: 52800
-          - text: "sing "
-            start_ms: 52800
-            end_ms: 54200
-          - text: "along"
-            start_ms: 54200
-            end_ms: 56000
+          - text: "Every "
+            start_ms: 48000
+            end_ms: 50000
+          - text: "empty "
+            start_ms: 50000
+            end_ms: 52200
+          - text: "highway"
+            start_ms: 52200
+            end_ms: 55000
+      - text: "Turns into a song"
+        start_ms: 55000
+        end_ms: 60000
+        words:
+          - text: "Turns "
+            start_ms: 55000
+            end_ms: 56400
+          - text: "into "
+            start_ms: 56400
+            end_ms: 57800
+          - text: "a "
+            start_ms: 57800
+            end_ms: 58500
+          - text: "song"
+            start_ms: 58500
+            end_ms: 60000
     """
 
     /// One local, silent, lyric-bearing track so simulator screenshots have
@@ -278,13 +238,11 @@ final class LibraryStore: ObservableObject {
                 source: .local,
                 lyrics: index == 0 ? """
                 [00:00.00]Neon on the windshield
-                [00:10.00]City breathing slow
-                [00:17.00]We are just the headlights
-                [00:23.00]Learning where to go
-                [00:29.00]Every empty highway
-                [00:35.00]Turns into a song
-                [00:41.00]Hold the night a little longer
-                [00:49.00]Let the city sing along
+                [00:24.00]City breathing slow
+                [00:33.00]We are just the headlights
+                [00:41.00]Learning where to go
+                [00:48.00]Every empty highway
+                [00:55.00]Turns into a song
                 """ : "",
                 lyricsFile: index == 0 ? Self.demoWordSyncedLyrics : nil,
                 lyricsSource: index == 0 ? .manual : nil

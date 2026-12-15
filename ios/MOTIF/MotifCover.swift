@@ -22,6 +22,8 @@ actor CatalogArtworkStore {
     }
 
     func artwork(title: String, artist: String, album: String) async -> URL? {
+        // Demo screenshots stay offline and keep the seeded placeholder covers.
+        guard !DemoMode.isEnabled else { return nil }
         let key = Self.key(title: title, artist: artist, album: album)
         if let value = resolved[key] { return URL(string: value) }
         guard !inFlight.contains(key) else { return nil }
@@ -122,6 +124,8 @@ actor ArtistPhotoStore {
     }
 
     func photo(name: String) async -> URL? {
+        // Demo screenshots stay offline and keep the seeded placeholder covers.
+        guard !DemoMode.isEnabled else { return nil }
         let key = name.lowercased()
         if let value = resolved[key] { return URL(string: value) }
         guard !inFlight.contains(key) else { return nil }

@@ -135,6 +135,8 @@ struct MiniPlayer: View {
     /// The mini player draws the catalog's own cover, since provider
     /// thumbnails are blocked.
     private func resolveArtwork(_ track: Track) async {
+        // Demo screenshots keep placeholder covers and skip all network work.
+        guard !DemoMode.isEnabled else { return }
         if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
             artworkURL = url
             return
@@ -368,6 +370,8 @@ struct NowPlayingView: View {
     }
 
     private func resolveArtworkSource(_ track: Track) async {
+        // Demo screenshots keep placeholder covers and skip all network work.
+        guard !DemoMode.isEnabled else { return }
         if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
             artworkSource = url
             return

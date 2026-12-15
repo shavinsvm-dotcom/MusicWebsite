@@ -172,16 +172,16 @@ struct RootView: View {
                             lyricsPreview = track
 #if DEBUG
                             if DemoMode.isEnabled {
-                                // Park playback inside the long word on the first
-                                // line so the captured sheet always shows the
-                                // karaoke fill and glow, even when the simulator
-                                // starts the audio clock slowly. The second seek
-                                // covers an item that was not ready for the first.
-                                player.seek(to: 7.0)
+                                // Park playback early in the long opening line so
+                                // the captured sheet always shows the karaoke fill
+                                // and glow, even when the simulator starts the
+                                // audio clock slowly. The second seek covers an
+                                // item that was not ready for the first.
+                                player.seek(to: 10.0)
                                 Task { @MainActor in
                                     try? await Task.sleep(nanoseconds: 600_000_000)
                                     guard player.current?.id == track.id else { return }
-                                    player.seek(to: 7.0)
+                                    player.seek(to: 10.0)
                                 }
                             }
 #endif

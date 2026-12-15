@@ -353,9 +353,25 @@ jobs:
             echo "captured audit/$1.png"
           }
 
+          # The very first launch after install can take longer to draw while
+          # the simulator warms up and the demo library is seeded. Do that
+          # launch once, throw it away, then capture from warm launches.
+          stage "warm up"
+          xcrun simctl terminate "$DEVICE_ID" com.example.motif 2>/dev/null || true
+          xcrun simctl launch "$DEVICE_ID" com.example.motif \
+            --motif-screenshots --motif-screen=home \
+            >> /tmp/motif-screenshots.log
+          sleep 20
+          xcrun simctl terminate "$DEVICE_ID" com.example.motif 2>/dev/null || true
+
           stage "home"
           launch home
           shot home
+          # A second home frame catches the first screen if the first capture
+          # still lands while the app is drawing.
+          stage "home later"
+          sleep 5
+          shot home-late
           launch library
           shot library
           launch lyrics
