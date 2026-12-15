@@ -61,6 +61,11 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
+      - name: Install Metal toolchain
+        # Xcode 26 ships the Metal compiler as a separate download. Without it
+        # the build stops on the first .metal shader.
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Build device app without signing
         working-directory: ios
         run: |
