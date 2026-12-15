@@ -491,11 +491,11 @@ final class LinerLyricsCanvasView: UIView {
             for item in placedRuns {
                 guard item.runIndex < runs.count else { continue }
                 let run = runs[item.runIndex]
-                let rowWidth = item.row < extents.count ? extents[item.row] : 0
+                let rowWidth = item.row < extents.count ? CGFloat(extents[item.row]) : 0
                 let shift = frameLeft + CGFloat(
                     LinerTextLayout.alignOffset(
                         align: align,
-                        rowWidth: rowWidth,
+                        rowWidth: Double(rowWidth),
                         maxWidth: Double(frameWidth)
                     )
                 )
@@ -608,8 +608,8 @@ final class LinerLyricsCanvasView: UIView {
     private func currentSample() -> (timeMs: Double, playing: Bool) {
         let sample = timeProvider?() ?? (time: 0, playing: false)
         return (
-            sample.time * 1000 + model.shiftMs - delayMs,
-            sample.playing
+            timeMs: sample.time * 1000 + model.shiftMs - delayMs,
+            playing: sample.playing
         )
     }
 
@@ -629,7 +629,7 @@ final class LinerLyricsCanvasView: UIView {
         )
     }
 
-    private func wake(force: Bool = false) {
+    func wake(force: Bool = false) {
         guard window != nil else { return }
         if bounds.width > 0, layouts.isEmpty {
             relayout()
@@ -840,7 +840,7 @@ final class LinerLyricsCanvasView: UIView {
         guard active, !reduceMotion else { return 1 }
         let elapsed = max(0, (timeMs - line.startMs) / 1000)
         let progress = LyricSettle.progress(elapsed: elapsed, spring: LyricSettle.activeSpring)
-        return CGFloat(1 + typography.activeScaleBoost * progress)
+        return 1 + typography.activeScaleBoost * CGFloat(progress)
     }
 
     private func activePopMoving(for line: LinerLyricLine, active: Bool, timeMs: Double) -> Bool {
@@ -894,7 +894,7 @@ final class LinerLyricsCanvasView: UIView {
 
         drawEdgeFog(in: context, now: now)
 
-        for key in bitmapCache.keys where !seen.contains(key) {
+        for key in Array(bitmapCache.keys) where !seen.contains(key) {
             bitmapCache.removeValue(forKey: key)
         }
     }
@@ -1212,11 +1212,14 @@ final class LinerLyricsCanvasView: UIView {
         if clear > 0 && clear < 1 { append(clear, 0) }
         append(1, alphaAt(1))
 
-        if let gradient = CGGradient(
-            colorsSpace: space,
-            colors: colors as CFArray,
-            locations: locations
-        ) {
+        let gradient = locations.withUnsafeBufferPointer { buffer in
+            CGGradient(
+                colorsSpace: space,
+                colors: colors as CFArray,
+                locations: buffer.baseAddress
+            )
+        }
+        if let gradient {
             let startX = rtl ? placed.width : 0
             let endX = rtl ? 0 : placed.width
             context.drawLinearGradient(
@@ -1282,31 +1285,39 @@ final class LinerLyricsCanvasView: UIView {
 
         context.saveGState()
         context.setBlendMode(.destinationOut)
-        if top > 0.5,
-           let gradient = CGGradient(
-               colorsSpace: space,
-               colors: [full, clear] as CFArray,
-               locations: locations
-           ) {
-            context.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: 0, y: 0),
-                end: CGPoint(x: 0, y: top),
-                options: []
-            )
+        if top > 0.5 {
+            let gradient = locations.withUnsafeBufferPointer { buffer in
+                CGGradient(
+                    colorsSpace: space,
+                    colors: [full, clear] as CFArray,
+                    locations: buffer.baseAddress
+                )
+            }
+            if let gradient {
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: 0),
+                    end: CGPoint(x: 0, y: top),
+                    options: []
+                )
+            }
         }
-        if bottom > 0.5,
-           let gradient = CGGradient(
-               colorsSpace: space,
-               colors: [clear, full] as CFArray,
-               locations: locations
-           ) {
-            context.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: 0, y: height - bottom),
-                end: CGPoint(x: 0, y: height),
-                options: []
-            )
+        if bottom > 0.5 {
+            let gradient = locations.withUnsafeBufferPointer { buffer in
+                CGGradient(
+                    colorsSpace: space,
+                    colors: [clear, full] as CFArray,
+                    locations: buffer.baseAddress
+                )
+            }
+            if let gradient {
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: height - bottom),
+                    end: CGPoint(x: 0, y: height),
+                    options: []
+                )
+            }
         }
         context.restoreGState()
     }
