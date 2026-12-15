@@ -83,7 +83,12 @@ struct ShazamView: View {
                     try? await Task.sleep(nanoseconds: 200_000_000)
                 }
             }
-            .onAppear {
+            .onChange(of: phase) { next in
+                // Pulse rings only exist while listening. Starting the
+                // endless animation on appear kept it running after the
+                // rings were gone.
+                pulse = false
+                guard next == .listening else { return }
                 withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) {
                     pulse = true
                 }

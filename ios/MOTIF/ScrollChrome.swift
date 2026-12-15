@@ -90,17 +90,13 @@ private struct CarouselItemTransition: ViewModifier {
         if #available(iOS 17.0, *), !reduceMotion {
             content.scrollTransition(.interactive, axis: .horizontal) { view, phase in
                 // The centered card is the hero. Its neighbours keep their
-                // place in the row but sit slightly smaller, softer and
-                // darker so the eye lands on the middle card first.
+                // place in the row but sit slightly smaller and dimmer so
+                // the eye lands on the middle card first. Only cheap drawing
+                // transforms run here: a per-frame blur or 3D rotation on
+                // every visible card was the biggest cost while scrolling.
                 view
                     .scaleEffect(1.07 - min(abs(phase.value), 1) * 0.12)
                     .opacity(1 - min(abs(phase.value), 1) * 0.16)
-                    .blur(radius: min(abs(phase.value), 1) * 2.0)
-                    .rotation3DEffect(
-                        .degrees(Double(phase.value) * 3),
-                        axis: (x: 0, y: 1, z: 0),
-                        perspective: 0.55
-                    )
             }
         } else {
             content
