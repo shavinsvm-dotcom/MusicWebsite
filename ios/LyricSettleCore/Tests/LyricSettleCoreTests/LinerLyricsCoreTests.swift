@@ -230,6 +230,33 @@ final class LinerLyricsCoreTests: XCTestCase {
         XCTAssertEqual(spec.textColumnWidth(containerWidth: 430), 368)
     }
 
+    func testKaraokeFillSweepsFromWordStartToEnd() {
+        XCTAssertEqual(LinerKaraokeFill.wordFraction(time: 1.9, start: 2, end: 4), 0)
+        XCTAssertEqual(LinerKaraokeFill.wordFraction(time: 2, start: 2, end: 4), 0)
+        XCTAssertEqual(LinerKaraokeFill.wordFraction(time: 3, start: 2, end: 4), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LinerKaraokeFill.wordFraction(time: 3.5, start: 2, end: 4), 0.75, accuracy: 0.0001)
+        XCTAssertEqual(LinerKaraokeFill.wordFraction(time: 4, start: 2, end: 4), 1)
+        XCTAssertEqual(LinerKaraokeFill.wordFraction(time: 9, start: 2, end: 4), 1)
+        XCTAssertEqual(LinerKaraokeFill.letterFraction(time: 2.5, start: 2, end: 2.5), 1)
+        XCTAssertEqual(LinerKaraokeFill.letterFraction(time: 2.25, start: 2, end: 2.5), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LinerKaraokeFill.sweepWidth(totalWidth: 100, fraction: 0), 0)
+        XCTAssertEqual(LinerKaraokeFill.sweepWidth(totalWidth: 100, fraction: 0.25), 25)
+        XCTAssertEqual(LinerKaraokeFill.sweepWidth(totalWidth: 100, fraction: 1), 100)
+        XCTAssertEqual(LinerKaraokeFill.sweepWidth(totalWidth: 100, fraction: 2), 100)
+        // The bright width grows steadily over the word instead of jumping.
+        let widths = stride(from: 2.0, through: 4.0, by: 0.25).map {
+            LinerKaraokeFill.sweepWidth(
+                totalWidth: 80,
+                fraction: LinerKaraokeFill.wordFraction(time: $0, start: 2, end: 4)
+            )
+        }
+        XCTAssertEqual(widths.first, 0)
+        XCTAssertEqual(widths.last, 80)
+        for (a, b) in zip(widths, widths.dropFirst()) {
+            XCTAssertLessThanOrEqual(a, b)
+        }
+    }
+
     func testEasingCurvesHitEndpointsAndStayInRange() {
         let scroll = LinerEasing.scroll
         XCTAssertEqual(scroll(0), 0, accuracy: 0.0001)

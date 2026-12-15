@@ -971,6 +971,26 @@ public struct LinerPlacedRun: Equatable {
 
 /// Port of Liner's `tokens.ts`, `layoutBlock.ts` and `wrapRuns.ts`, kept free
 /// of CoreText so the wrapping rules can be tested on any machine.
+/// Karaoke fill sweep. A word or letter moves from zero at its start time to
+/// one at its end time, and the bright part covers that fraction of the word.
+public enum LinerKaraokeFill {
+    public static func letterFraction(time: Double, start: Double, end: Double) -> Double {
+        if time >= end { return 1 }
+        if time <= start { return 0 }
+        return LinerEasing.clamp01((time - start) / max(end - start, 0.04))
+    }
+
+    public static func wordFraction(time: Double, start: Double, end: Double) -> Double {
+        if time >= end { return 1 }
+        if time <= start { return 0 }
+        return LinerEasing.clamp01((time - start) / max(end - start, 0.08))
+    }
+
+    public static func sweepWidth(totalWidth: Double, fraction: Double) -> Double {
+        max(0, totalWidth * LinerEasing.clamp01(fraction))
+    }
+}
+
 public enum LinerTextLayout {
     /// Groups consecutive non-space tokens into runs separated by breakable
     /// spaces. Space tokens are never drawn; they only separate word runs.

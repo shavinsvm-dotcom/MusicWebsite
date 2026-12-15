@@ -578,14 +578,17 @@ final class LinerLyricsCanvasView: UIView {
     /// Same attributed text the old SwiftUI Text and karaoke words used, with
     /// the exact same UIFont object and tracking value.
     private func makeAttributedLine(_ text: String, tracking: CGFloat) -> NSAttributedString {
-        let uiFont = typography.uiFont(for: typography.mainKey)
+        // Use the same CTFont object for the line runs and the glyph paths.
+        // Mixing a UIFont attribute with a different CTFont when building the
+        // path can pair a run's glyph IDs with the wrong font.
+        let font = ctFont(forKey: typography.mainKey)
         let fontAttribute = NSAttributedString.Key(kCTFontAttributeName as String)
         let colorAttribute = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
         let kernAttribute = NSAttributedString.Key(kCTKernAttributeName as String)
         return NSAttributedString(
             string: text,
             attributes: [
-                fontAttribute: uiFont,
+                fontAttribute: font,
                 colorAttribute: true,
                 kernAttribute: tracking
             ]
@@ -1401,7 +1404,7 @@ final class LinerLyricsCanvasView: UIView {
                 CGRect(
                     x: 0,
                     y: -80,
-                    width: max(1, width * CGFloat(fill)),
+                    width: max(1, CGFloat(LinerKaraokeFill.sweepWidth(totalWidth: Double(width), fraction: fill))),
                     height: 160
                 )
             )
@@ -1417,9 +1420,11 @@ final class LinerLyricsCanvasView: UIView {
         case .finished:
             return 1
         case .live(let time):
-            if time >= letter.end { return 1 }
-            if time <= letter.start { return 0 }
-            return min(max((time - letter.start) / max(letter.end - letter.start, 0.04), 0), 1)
+            return LinerKaraokeFill.letterFraction(
+                time: time,
+                start: letter.start,
+                end: letter.end
+            )
         }
     }
 
@@ -1441,9 +1446,11 @@ final class LinerLyricsCanvasView: UIView {
         case .finished:
             return 1
         case .live(let time):
-            if time >= piece.end { return 1 }
-            if time <= piece.start { return 0 }
-            return min(max((time - piece.start) / max(piece.end - piece.start, 0.08), 0), 1)
+            return LinerKaraokeFill.wordFraction(
+                time: time,
+                start: piece.start,
+                end: piece.end
+            )
         }
     }
 
@@ -1587,19 +1594,24 @@ final class LinerLyricsCanvasView: UIView {
     /// path is local to the token's baseline, so drawing only translates the
     /// context instead of rebuilding glyphs during a sweep.
     private func glyphPath(for cached: CachedTextLine, text: String, fontKey: String) -> CGPath {
-        let key = "\(fontKey)|\(text)"
+        let fontName = CTFontCopyPostScriptName(cached.font) as String
+        let key = "\(fontName)|\(CTFontGetSize(cached.font))|\(fontKey)|\(text)"
         if let cachedPath = glyphPaths[key] { return cachedPath }
         let path = CGMutablePath()
         guard let runs = CTLineGetGlyphRuns(cached.line) as? [CTRun] else { return path }
         for run in runs {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
+            // A fallback run can use a different font than the base line.
+            // Resolve each run's own font so glyph IDs always match.
+            let runAttributes = CTRunGetAttributes(run) as NSDictionary
+            let runFont = (runAttributes[kCTFontAttributeName as String] as? CTFont) ?? cached.font
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
             CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
             for index in 0..<count {
-                guard let glyph = CTFontCreatePathForGlyph(cached.font, glyphs[index], nil) else {
+                guard let glyph = CTFontCreatePathForGlyph(runFont, glyphs[index], nil) else {
                     continue
                 }
                 var transform = CGAffineTransform(
