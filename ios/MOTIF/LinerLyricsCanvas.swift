@@ -32,6 +32,13 @@ final class LyricsRendererHandle: ObservableObject {
             isFollowing = value
         }
     }
+
+    /// Wakes the canvas after a seek or a play/pause change without making
+    /// the whole lyric sheet redraw.
+    @MainActor
+    func wake() {
+        renderer?.wake(force: true)
+    }
 }
 
 /// The SwiftUI wrapper around the canvas lyrics renderer. It only bridges
@@ -42,6 +49,7 @@ struct LinerLyricsView: UIViewRepresentable {
     let trackID: UUID
     let delay: Double
     let reduceMotion: Bool
+    let isPlaying: Bool
     let handle: LyricsRendererHandle
     let timeProvider: @MainActor () -> (time: Double, playing: Bool)
     let onSeek: @MainActor (Double) -> Void
@@ -68,6 +76,7 @@ struct LinerLyricsView: UIViewRepresentable {
             signature: LinerLyricsCanvasView.signature(for: document, trackID: trackID),
             delay: delay,
             reduceMotion: reduceMotion,
+            isPlaying: isPlaying,
             timeProvider: timeProvider,
             onSeek: onSeek,
             onFollowingChange: { [weak handle] value in
@@ -89,18 +98,24 @@ final class LinerLyricsCanvasView: UIView {
     private static let bitmapPad: CGFloat = 24
     private static let freeScrollWindow: TimeInterval = 6
 
+    /// Matches the previous SwiftUI lyrics screen: 29 pt semibold serif,
+    /// -0.35 tracking, 6 pt line spacing, 10 pt row padding, a 2 pt active
+    /// capsule with a 12 pt gap, and a 24 pt page margin.
     private struct Typography {
         let size: CGFloat = 29
-        let lineHeight: CGFloat = 41
-        let paddingY: CGFloat = 18
-        let paddingX: CGFloat = 8
+        let lineSpacing: CGFloat = 6
+        let paddingY: CGFloat = 10
         let sideInset: CGFloat = 24
-        let topInset: CGFloat = 20
+        let capsuleWidth: CGFloat = 2
+        let capsuleGap: CGFloat = 12
+        let topInset: CGFloat = 8
         let backgroundScale: CGFloat = 0.75
-        let activeScaleBoost: CGFloat = 0.04
+        let activeScaleBoost: CGFloat = 0.05
+        let tracking: CGFloat = -0.35
 
         var mainKey: String { "main" }
         var backgroundKey: String { "background" }
+        var frameLeft: CGFloat { sideInset + capsuleWidth + capsuleGap }
 
         func fontKey(background: Bool) -> String {
             background ? backgroundKey : mainKey
@@ -173,6 +188,7 @@ final class LinerLyricsCanvasView: UIView {
 
     private var delayMs: Double = 0
     private var reduceMotion = false
+    private var wasPlaying = false
     private var timeProvider: (@MainActor () -> (time: Double, playing: Bool))?
     private var onSeek: (@MainActor (Double) -> Void)?
     private var onFollowingChange: (@MainActor (Bool) -> Void)?
@@ -181,8 +197,12 @@ final class LinerLyricsCanvasView: UIView {
 
     private var textLines: [String: CachedTextLine] = [:]
     private var ctFonts: [String: CTFont] = [:]
-    private var fontMetrics: [String: (ascent: CGFloat, descent: CGFloat)] = [:]
+    private var fontMetrics: [String: (ascent: CGFloat, descent: CGFloat, lineHeight: CGFloat)] = [:]
+    private var glyphPaths: [String: CGPath] = [:]
     private var bitmapCache: [Int: CachedLineImage] = [:]
+    private var baseImage: UIImage?
+    private var baseImageKey = ""
+    private var renderMoving = false
 
     private var lastLayoutSize: CGSize = .zero
     private var lastDrawnSignature = ""
@@ -272,6 +292,8 @@ final class LinerLyricsCanvasView: UIView {
         onSeek = nil
         onFollowingChange = nil
         bitmapCache.removeAll()
+        baseImage = nil
+        baseImageKey = ""
     }
 
     @objc private func appDidEnterBackground() {
@@ -299,6 +321,7 @@ final class LinerLyricsCanvasView: UIView {
         signature: Int,
         delay: Double,
         reduceMotion: Bool,
+        isPlaying: Bool,
         timeProvider: @escaping @MainActor () -> (time: Double, playing: Bool),
         onSeek: @escaping @MainActor (Double) -> Void,
         onFollowingChange: @escaping @MainActor (Bool) -> Void
@@ -312,6 +335,8 @@ final class LinerLyricsCanvasView: UIView {
         delayMs = nextDelayMs
         let motionChanged = self.reduceMotion != reduceMotion
         self.reduceMotion = reduceMotion
+        let playingChanged = wasPlaying != isPlaying
+        wasPlaying = isPlaying
 
         if sceneSignature != signature {
             sceneSignature = signature
@@ -329,8 +354,8 @@ final class LinerLyricsCanvasView: UIView {
             return
         }
 
-        if delayChanged || motionChanged {
-            if reduceMotion, isFollowing {
+        if delayChanged || motionChanged || playingChanged {
+            if (!isPlaying || reduceMotion), isFollowing {
                 follower.reset()
                 snapFollow()
             }
@@ -440,12 +465,11 @@ final class LinerLyricsCanvasView: UIView {
         sceneVersion &+= 1
         let width = bounds.width
         let height = bounds.height
-        let frameLeft = typography.sideInset + typography.paddingX
-        let frameWidth = max(1, width - frameLeft * 2)
+        let frameLeft = typography.frameLeft
+        let frameWidth = max(1, width - frameLeft - typography.sideInset)
         let mainMetrics = metrics(forKey: typography.mainKey)
-        let baselineInRow = floor(
-            (typography.lineHeight - mainMetrics.ascent - mainMetrics.descent) / 2
-        ) + mainMetrics.ascent
+        let baselineInRow = typography.paddingY + mainMetrics.ascent
+        let rowStep = mainMetrics.lineHeight + typography.lineSpacing
 
         var top = typography.topInset
         var nextLayouts: [LayoutLine] = []
@@ -482,9 +506,7 @@ final class LinerLyricsCanvasView: UIView {
                     let fontKey = typography.fontKey(background: token.background)
                     let tokenWidth = textLine(for: token.text, fontKey: fontKey).width
                     let logical = line.rtl ? rowWidth - cursor - tokenWidth : cursor
-                    let baseline = typography.paddingY
-                        + CGFloat(item.row) * typography.lineHeight
-                        + baselineInRow
+                    let baseline = baselineInRow + CGFloat(item.row) * rowStep
                     placed.append(
                         PlacedToken(
                             token: token,
@@ -498,8 +520,9 @@ final class LinerLyricsCanvasView: UIView {
                 }
             }
 
-            let textBottom = typography.paddingY + CGFloat(rows) * typography.lineHeight
-            let lineHeight = textBottom + typography.paddingY
+            let lineHeight = typography.paddingY * 2
+                + mainMetrics.lineHeight
+                + CGFloat(rows - 1) * rowStep
             nextLayouts.append(
                 LayoutLine(
                     index: index,
@@ -521,6 +544,8 @@ final class LinerLyricsCanvasView: UIView {
         )
         follower.reset()
         bitmapCache.removeAll(keepingCapacity: true)
+        baseImage = nil
+        baseImageKey = ""
         lastDrawnSignature = ""
     }
 
@@ -532,12 +557,14 @@ final class LinerLyricsCanvasView: UIView {
         return font
     }
 
-    private func metrics(forKey key: String) -> (ascent: CGFloat, descent: CGFloat) {
+    private func metrics(forKey key: String) -> (ascent: CGFloat, descent: CGFloat, lineHeight: CGFloat) {
         if let cached = fontMetrics[key] { return cached }
         let font = ctFont(forKey: key)
+        let uiFont = typography.uiFont(for: key)
         let next = (
             ascent: round(CTFontGetAscent(font)),
-            descent: round(CTFontGetDescent(font))
+            descent: round(CTFontGetDescent(font)),
+            lineHeight: uiFont.lineHeight
         )
         fontMetrics[key] = next
         return next
@@ -547,8 +574,19 @@ final class LinerLyricsCanvasView: UIView {
         let key = "\(fontKey)|\(text)"
         if let cached = textLines[key] { return cached }
         let font = ctFont(forKey: fontKey)
-        let attributeKey = NSAttributedString.Key(kCTFontAttributeName as String)
-        let attributed = NSAttributedString(string: text, attributes: [attributeKey: font])
+        let fontKeyAttribute = NSAttributedString.Key(kCTFontAttributeName as String)
+        let contextColorAttribute = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+        let kernAttribute = NSAttributedString.Key(kCTKernAttributeName as String)
+        // CoreText defaults to black when no foreground colour is set. Draw
+        // with the context fill colour so the canvas can paint white text.
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [
+                fontKeyAttribute: font,
+                contextColorAttribute: true,
+                kernAttribute: typography.tracking
+            ]
+        )
         let line = CTLineCreateWithAttributedString(attributed)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let cached = CachedTextLine(
@@ -603,7 +641,9 @@ final class LinerLyricsCanvasView: UIView {
     private func startDisplayLink() {
         guard displayLink == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(displayLinkFired(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        // 60 frames a second is smooth for text and much cheaper than driving
+        // a full canvas at 120 on a ProMotion phone.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -651,14 +691,14 @@ final class LinerLyricsCanvasView: UIView {
         renderNowMs = now
 
         if isFollowing {
-            // Reduce Motion jumps to the new line instead of gliding line by
-            // line, while keeping the token fill in time with the audio.
+            // Reduce Motion and a paused player jump to the new line instead
+            // of gliding line by line.
             follower.apply(
                 motion: motion,
                 boxes: boxes,
                 timeMs: timeMs,
                 viewportHeight: viewportHeight,
-                now: reduceMotion ? nil : now
+                now: (reduceMotion || !sample.playing) ? nil : now
             )
         }
 
@@ -677,10 +717,14 @@ final class LinerLyricsCanvasView: UIView {
 
         fog.track(atTop: motion.atTop(), atBottom: motion.atBottom(), now: now)
         let visible = visibleLines(now: now, timeMs: timeMs)
-        let animating = model.timed && visible.contains { $0.live }
+        let animating = sample.playing && model.timed && visible.contains { $0.live }
         let moving = motion.isMoving() || decelerationVelocity != 0 || isDragging
         let fogMoving = fog.isMoving(now: now)
+        renderMoving = moving
         let signature = renderSignature(visible: visible, now: now)
+        let scale = contentScaleFactor > 0 ? contentScaleFactor : 2
+        let nextBaseKey = baseKey(visible: visible, scale: scale)
+        let baseChanged = nextBaseKey != baseImageKey
 
         if force || animating || moving || fogMoving || signature != lastDrawnSignature {
             lastDrawnSignature = signature
@@ -688,7 +732,12 @@ final class LinerLyricsCanvasView: UIView {
             renderTimeMs = timeMs
             renderNowMs = now
             updateAccessibility(timeMs: timeMs)
-            setNeedsDisplay()
+            if !moving && !fogMoving && !baseChanged,
+               let liveRect = liveDirtyRect(visible: visible) {
+                setNeedsDisplay(liveRect)
+            } else {
+                setNeedsDisplay(bounds)
+            }
         }
 
         if moving || fogMoving || animating {
@@ -696,7 +745,13 @@ final class LinerLyricsCanvasView: UIView {
             startDisplayLink()
         } else {
             stopDisplayLink()
-            schedulePoll(playing: sample.playing)
+            if sample.playing {
+                schedulePoll(playing: true)
+            } else {
+                // A paused sheet runs no timer. A seek wakes it through the
+                // small observer in LyricsView.
+                stopPoll()
+            }
         }
     }
 
@@ -725,7 +780,7 @@ final class LinerLyricsCanvasView: UIView {
             let exact = CGFloat(Double(layout.top) - motion.position + offset)
             if exact + layout.height + pad < 0 || exact - pad > height { continue }
 
-            let pop = popScale(for: layout.line, timeMs: timeMs)
+            let active = index == activeLineIndex(timeMs: timeMs)
             let live: Bool
             if model.timed {
                 live = exitTracker.isLineAnimating(
@@ -733,7 +788,7 @@ final class LinerLyricsCanvasView: UIView {
                     line: layout.line,
                     timeMs: timeMs,
                     now: now
-                ) || pop != 1
+                ) || activePopMoving(for: layout.line, active: active, timeMs: timeMs)
             } else {
                 live = false
             }
@@ -754,7 +809,9 @@ final class LinerLyricsCanvasView: UIView {
                     index: index,
                     y: y,
                     live: live,
-                    stateKey: live ? "live" : "still:\(sceneVersion):\(lit)"
+                    stateKey: live
+                        ? "live"
+                        : "still:\(sceneVersion):\(lit)\(active ? ":active" : "")"
                 )
             )
         }
@@ -775,12 +832,23 @@ final class LinerLyricsCanvasView: UIView {
         return parts.joined(separator: "|")
     }
 
-    private func popScale(for line: LinerLyricLine, timeMs: Double) -> CGFloat {
-        guard !reduceMotion else { return 1 }
-        let elapsed = (timeMs - line.startMs) / 1000
-        guard elapsed >= 0, elapsed < 1.5 else { return 1 }
+    private func activeLineIndex(timeMs: Double) -> Int {
+        model.lines.lastIndex { $0.startMs <= timeMs } ?? -1
+    }
+
+    private func activeScale(for line: LinerLyricLine, active: Bool, timeMs: Double) -> CGFloat {
+        guard active, !reduceMotion else { return 1 }
+        let elapsed = max(0, (timeMs - line.startMs) / 1000)
         let progress = LyricSettle.progress(elapsed: elapsed, spring: LyricSettle.activeSpring)
-        return CGFloat(1 + typography.activeScaleBoost * (1 - progress))
+        return CGFloat(1 + typography.activeScaleBoost * progress)
+    }
+
+    private func activePopMoving(for line: LinerLyricLine, active: Bool, timeMs: Double) -> Bool {
+        guard active, !reduceMotion else { return false }
+        let elapsed = (timeMs - line.startMs) / 1000
+        guard elapsed >= 0, elapsed < 1.5 else { return false }
+        let progress = LyricSettle.progress(elapsed: elapsed, spring: LyricSettle.activeSpring)
+        return abs(progress - 1) > 0.005
     }
 
     // MARK: - Drawing
@@ -796,43 +864,138 @@ final class LinerLyricsCanvasView: UIView {
         let visible = hasRender ? renderVisible : visibleLines(now: now, timeMs: timeMs)
 
         var seen = Set<Int>()
-        for item in visible {
-            guard layouts.indices.contains(item.index) else { continue }
-            let layout = layouts[item.index]
-            let pad = Self.bitmapPad
-            if item.live {
-                drawLine(
-                    in: context,
-                    layout: layout,
-                    top: item.y,
+        for item in visible { seen.insert(item.index) }
+
+        if renderMoving {
+            // While the column moves every line changes place, so draw them
+            // directly. A steady column uses one cached base image and only
+            // repaints the live line.
+            baseImage = nil
+            baseImageKey = ""
+            for item in visible {
+                drawVisibleLine(item, in: context, timeMs: timeMs, now: now, scale: scale)
+            }
+        } else {
+            let key = baseKey(visible: visible, scale: scale)
+            if baseImage == nil || baseImageKey != key {
+                baseImage = renderBaseImage(
+                    visible: visible,
                     timeMs: timeMs,
                     now: now,
                     scale: scale
                 )
-            } else if let image = cachedLineImage(
-                index: item.index,
-                key: item.stateKey,
-                layout: layout,
-                timeMs: timeMs,
-                now: now,
-                scale: scale
-            ) {
-                image.draw(
-                    in: CGRect(
-                        x: 0,
-                        y: item.y - pad,
-                        width: bounds.width,
-                        height: layout.height + pad * 2
-                    )
-                )
+                baseImageKey = key
             }
-            seen.insert(item.index)
+            baseImage?.draw(in: bounds)
+            for item in visible where item.live {
+                drawVisibleLine(item, in: context, timeMs: timeMs, now: now, scale: scale)
+            }
         }
 
         drawEdgeFog(in: context, now: now)
 
         for key in bitmapCache.keys where !seen.contains(key) {
             bitmapCache.removeValue(forKey: key)
+        }
+    }
+
+    private func drawVisibleLine(
+        _ item: VisibleLine,
+        in context: CGContext,
+        timeMs: Double,
+        now: Double,
+        scale: CGFloat
+    ) {
+        guard layouts.indices.contains(item.index) else { return }
+        let layout = layouts[item.index]
+        let pad = Self.bitmapPad
+        if item.live {
+            drawLine(
+                in: context,
+                layout: layout,
+                top: item.y,
+                timeMs: timeMs,
+                now: now,
+                scale: scale
+            )
+        } else if let image = cachedLineImage(
+            index: item.index,
+            key: item.stateKey,
+            layout: layout,
+            timeMs: timeMs,
+            now: now,
+            scale: scale
+        ) {
+            image.draw(
+                in: CGRect(
+                    x: 0,
+                    y: item.y - pad,
+                    width: bounds.width,
+                    height: layout.height + pad * 2
+                )
+            )
+        }
+    }
+
+    private func baseKey(visible: [VisibleLine], scale: CGFloat) -> String {
+        var parts = [
+            "b\(sceneVersion)|\(Int(bounds.width))|\(Int(bounds.height))|\(Int(scale * 100))"
+        ]
+        for item in visible where !item.live {
+            parts.append("\(item.index)@\(Int((item.y * 4).rounded())):\(item.stateKey)")
+        }
+        return parts.joined(separator: "|")
+    }
+
+    private func liveDirtyRect(visible: [VisibleLine]) -> CGRect? {
+        var rect: CGRect?
+        let pad = Self.bitmapPad
+        for item in visible where item.live && layouts.indices.contains(item.index) {
+            let layout = layouts[item.index]
+            let lineRect = CGRect(
+                x: 0,
+                y: item.y - pad,
+                width: bounds.width,
+                height: layout.height + pad * 2
+            )
+            rect = rect.map { $0.union(lineRect) } ?? lineRect
+        }
+        return rect
+    }
+
+    private func renderBaseImage(
+        visible: [VisibleLine],
+        timeMs: Double,
+        now: Double,
+        scale: CGFloat
+    ) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
+        return renderer.image { context in
+            for item in visible where !item.live {
+                guard layouts.indices.contains(item.index) else { continue }
+                let layout = layouts[item.index]
+                let pad = Self.bitmapPad
+                if let image = cachedLineImage(
+                    index: item.index,
+                    key: item.stateKey,
+                    layout: layout,
+                    timeMs: timeMs,
+                    now: now,
+                    scale: scale
+                ) {
+                    image.draw(
+                        in: CGRect(
+                            x: 0,
+                            y: item.y - pad,
+                            width: bounds.width,
+                            height: layout.height + pad * 2
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -890,9 +1053,10 @@ final class LinerLyricsCanvasView: UIView {
         scale: CGFloat
     ) {
         let line = layout.line
-        let pop = popScale(for: line, timeMs: timeMs)
+        let active = layout.index == activeLineIndex(timeMs: timeMs)
+        let pop = activeScale(for: line, active: active, timeMs: timeMs)
         if pop != 1 {
-            let anchorX = typography.sideInset + typography.paddingX
+            let anchorX = typography.frameLeft
             let anchorY = top + layout.height / 2
             context.saveGState()
             context.translateBy(x: anchorX, y: anchorY)
@@ -900,9 +1064,21 @@ final class LinerLyricsCanvasView: UIView {
             context.translateBy(x: -anchorX, y: -anchorY)
         }
 
+        if active {
+            let capsule = CGRect(
+                x: typography.sideInset,
+                y: top + 4,
+                width: typography.capsuleWidth,
+                height: 25
+            )
+            context.setFillColor(UIColor.white.withAlphaComponent(0.92).cgColor)
+            context.addPath(UIBezierPath(roundedRect: capsule, cornerRadius: 1).cgPath)
+            context.fillPath()
+        }
+
         for placed in layout.tokens {
             let y = ((top + placed.baseline) * scale).rounded() / scale
-            let baseAlpha: CGFloat = placed.token.background ? 0.3 * 0.78 : 0.3
+            let baseAlpha: CGFloat = placed.token.background ? 0.38 * 0.78 : 0.38
             let highlight = model.timed
                 ? exitTracker.tokenHighlight(
                     token: placed.token,
@@ -1004,10 +1180,11 @@ final class LinerLyricsCanvasView: UIView {
         rtl: Bool,
         in context: CGContext
     ) {
-        let path = glyphPath(for: cached, x: x, y: y)
+        let path = glyphPath(for: cached, text: placed.token.text, fontKey: placed.fontKey)
         guard !path.isEmpty else { return }
 
         context.saveGState()
+        context.translateBy(x: x, y: y)
         context.addPath(path)
         context.clip()
 
@@ -1040,19 +1217,24 @@ final class LinerLyricsCanvasView: UIView {
             colors: colors as CFArray,
             locations: locations
         ) {
-            let startX = rtl ? x + placed.width : x
-            let endX = rtl ? x : x + placed.width
+            let startX = rtl ? placed.width : 0
+            let endX = rtl ? 0 : placed.width
             context.drawLinearGradient(
                 gradient,
-                start: CGPoint(x: startX, y: y),
-                end: CGPoint(x: endX, y: y),
+                start: CGPoint(x: startX, y: 0),
+                end: CGPoint(x: endX, y: 0),
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
         }
         context.restoreGState()
     }
 
-    private func glyphPath(for cached: CachedTextLine, x: CGFloat, y: CGFloat) -> CGPath {
+    /// Builds the glyph outline once per word and reuses it every frame. The
+    /// path is local to the token's baseline, so drawing only translates the
+    /// context instead of rebuilding glyphs during a sweep.
+    private func glyphPath(for cached: CachedTextLine, text: String, fontKey: String) -> CGPath {
+        let key = "\(fontKey)|\(text)"
+        if let cachedPath = glyphPaths[key] { return cachedPath }
         let path = CGMutablePath()
         guard let runs = CTLineGetGlyphRuns(cached.line) as? [CTRun] else { return path }
         for run in runs {
@@ -1071,14 +1253,18 @@ final class LinerLyricsCanvasView: UIView {
                     b: 0,
                     c: 0,
                     d: -1,
-                    tx: x + positions[index].x,
-                    ty: y - positions[index].y
+                    tx: positions[index].x,
+                    ty: -positions[index].y
                 )
                 if let transformed = glyph.copy(using: &transform) {
                     path.addPath(transformed)
                 }
             }
         }
+        if glyphPaths.count > 4000 {
+            glyphPaths.removeAll(keepingCapacity: true)
+        }
+        glyphPaths[key] = path
         return path
     }
 

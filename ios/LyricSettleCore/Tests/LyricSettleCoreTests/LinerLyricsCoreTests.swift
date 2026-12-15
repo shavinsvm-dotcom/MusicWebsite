@@ -116,7 +116,7 @@ final class LinerLyricsCoreTests: XCTestCase {
         )
         XCTAssertEqual(target.anchor, 1)
         let centre = boxes[1].top + boxes[1].height / 2
-        XCTAssertEqual(target.scrollTop, centre - 600 * 0.37, accuracy: 0.001)
+        XCTAssertEqual(target.scrollTop, centre - 600 * 0.5, accuracy: 0.001)
         XCTAssertFalse(target.overflows)
         XCTAssertGreaterThan(LinerScrollPlan.maxScroll(boxes: boxes, viewportHeight: 600), 0)
     }

@@ -261,6 +261,7 @@ struct LyricsView: View {
                         trackID: track.id,
                         delay: timingDelay,
                         reduceMotion: reduceMotion,
+                        isPlaying: activePlayer.isPlaying,
                         handle: lyricsHandle,
                         timeProvider: {
                             (activePlayer.liveElapsed, activePlayer.isPlaying)
@@ -283,6 +284,9 @@ struct LyricsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                LyricsWakeObserver(handle: lyricsHandle)
+            }
             .background(lyricsBackdrop(for: track))
             .navigationTitle("Lyrics")
             .navigationBarTitleDisplayMode(.large)
@@ -604,6 +608,22 @@ struct LyricsView: View {
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
         }
         .padding(.top, 4)
+    }
+}
+
+/// A tiny observer that wakes the canvas after a seek. It keeps the paused
+/// sheet free of timers without making the whole lyric screen redraw.
+private struct LyricsWakeObserver: View {
+    @EnvironmentObject private var progress: PlaybackProgress
+    let handle: LyricsRendererHandle
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .onChange(of: progress.seekSerial) { _ in
+                handle.wake()
+            }
     }
 }
 

@@ -546,7 +546,9 @@ public struct LinerScrollTarget: Equatable {
 /// and where the viewport must sit so the sung line lands at 37% from the top.
 public enum LinerScrollPlan {
     public static let timeOffsetMs: Double = 500
-    public static let targetRatio: Double = 0.37
+    /// The active line sits in the middle of the viewport, matching the
+    /// previous SwiftUI lyrics screen's centred scroll.
+    public static let targetRatio: Double = 0.5
     public static let earlyConsiderMs: Double = 540
     public static let endingThresholdMs: Double = 500
 
