@@ -20,7 +20,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Standard Intel macOS 26 image with Xcode 26. The arm64 macos-latest
+    # pool has had long queues and 15-minute runner-acquisition cancels.
+    runs-on: macos-26-intel
     timeout-minutes: 40
 
     steps:
