@@ -200,6 +200,36 @@ final class LinerLyricsCoreTests: XCTestCase {
         XCTAssertEqual(LinerTextLayout.alignOffset(align: .end, rowWidth: 140, maxWidth: 100), -20)
     }
 
+    func testOldLyricsTypographyMatchesPreviousView() {
+        // Values copied from LyricsView.swift and KaraokeLyrics.swift at
+        // 3e9c170, the last commit before the canvas port.
+        let spec = OldLyricsTypography.shared
+        XCTAssertEqual(spec.fontDesign, "serif")
+        XCTAssertEqual(spec.fontWeight, "semibold")
+        XCTAssertEqual(spec.fontSize, 29)
+        XCTAssertEqual(spec.tracking, -0.35)
+        XCTAssertEqual(spec.lineSpacing, 6)
+        XCTAssertEqual(spec.rowPaddingY, 10)
+        XCTAssertEqual(spec.pageMargin, 24)
+        XCTAssertEqual(spec.capsuleWidth, 2)
+        XCTAssertEqual(spec.capsuleGap, 12)
+        XCTAssertEqual(spec.capsuleHeight, 25)
+        XCTAssertEqual(spec.capsuleTop, 4)
+        XCTAssertEqual(spec.topInset, 4)
+        XCTAssertEqual(spec.inactiveOpacity, 0.38)
+        XCTAssertEqual(spec.activeOpacity, 1)
+        XCTAssertEqual(spec.activeScaleBoost, 0.05)
+        XCTAssertEqual(spec.letterScaleBoost, 0.08)
+        XCTAssertEqual(spec.wordScaleBoost, 0.05)
+        XCTAssertEqual(spec.wordSpaceRatio, 0.26)
+        XCTAssertEqual(spec.karaokeLead, 0.05)
+        XCTAssertEqual(spec.wordSpacing, 7.54, accuracy: 0.0001)
+        XCTAssertEqual(spec.frameLeft, 38)
+        // Old column: screen width - 24 * 2 - 2 pt capsule - 12 pt gap.
+        XCTAssertEqual(spec.textColumnWidth(containerWidth: 393), 331)
+        XCTAssertEqual(spec.textColumnWidth(containerWidth: 430), 368)
+    }
+
     func testEasingCurvesHitEndpointsAndStayInRange() {
         let scroll = LinerEasing.scroll
         XCTAssertEqual(scroll(0), 0, accuracy: 0.0001)

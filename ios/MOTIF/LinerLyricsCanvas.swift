@@ -102,36 +102,40 @@ final class LinerLyricsCanvasView: UIView {
     /// -0.35 tracking, 6 pt line spacing, 10 pt row padding, a 2 pt active
     /// capsule with a 12 pt gap, and a 24 pt page margin.
     private struct Typography {
-        let size: CGFloat = 29
-        let lineSpacing: CGFloat = 6
-        let paddingY: CGFloat = 10
-        let sideInset: CGFloat = 24
-        let capsuleWidth: CGFloat = 2
-        let capsuleGap: CGFloat = 12
-        let topInset: CGFloat = 8
-        let backgroundScale: CGFloat = 0.75
-        let activeScaleBoost: CGFloat = 0.05
-        let tracking: CGFloat = -0.35
+        private let spec = OldLyricsTypography.shared
+
+        var size: CGFloat { CGFloat(spec.fontSize) }
+        var lineSpacing: CGFloat { CGFloat(spec.lineSpacing) }
+        var paddingY: CGFloat { CGFloat(spec.rowPaddingY) }
+        var sideInset: CGFloat { CGFloat(spec.pageMargin) }
+        var capsuleWidth: CGFloat { CGFloat(spec.capsuleWidth) }
+        var capsuleGap: CGFloat { CGFloat(spec.capsuleGap) }
+        var topInset: CGFloat { CGFloat(spec.topInset) }
+        var activeScaleBoost: CGFloat { CGFloat(spec.activeScaleBoost) }
+        var letterScaleBoost: CGFloat { CGFloat(spec.letterScaleBoost) }
+        var wordScaleBoost: CGFloat { CGFloat(spec.wordScaleBoost) }
+        var tracking: CGFloat { CGFloat(spec.tracking) }
+        var wordSpacing: CGFloat { CGFloat(spec.wordSpacing) }
+        var inactiveOpacity: CGFloat { CGFloat(spec.inactiveOpacity) }
+        var activeOpacity: CGFloat { CGFloat(spec.activeOpacity) }
+        var karaokeLead: Double { spec.karaokeLead }
 
         var mainKey: String { "main" }
-        var backgroundKey: String { "background" }
         var frameLeft: CGFloat { sideInset + capsuleWidth + capsuleGap }
 
-        func fontKey(background: Bool) -> String {
-            background ? backgroundKey : mainKey
-        }
+        func fontKey(background: Bool) -> String { mainKey }
+
+        /// SwiftUI's `.system(size: 29, weight: .semibold, design: .serif)`.
+        /// Keep one UIFont object and use it for both measuring and drawing,
+        /// so the canvas letters match the old Text view exactly.
+        private static let mainFont: UIFont = {
+            let base = UIFont.systemFont(ofSize: 29, weight: .semibold)
+            guard let descriptor = base.fontDescriptor.withDesign(.serif) else { return base }
+            return UIFont(descriptor: descriptor, size: 29)
+        }()
 
         func uiFont(for key: String) -> UIFont {
-            if key == backgroundKey {
-                return Self.serifFont(size: size * backgroundScale, weight: .medium)
-            }
-            return Self.serifFont(size: size, weight: .semibold)
-        }
-
-        private static func serifFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
-            let base = UIFont.systemFont(ofSize: size, weight: weight)
-            guard let descriptor = base.fontDescriptor.withDesign(.serif) else { return base }
-            return UIFont(descriptor: descriptor, size: size)
+            Self.mainFont
         }
     }
 
@@ -151,12 +155,53 @@ final class LinerLyricsCanvasView: UIView {
         let fontKey: String
     }
 
+    private struct PlainRow {
+        let line: CTLine
+        let width: CGFloat
+    }
+
+    private struct KaraokeLetterBox {
+        let character: String
+        let width: CGFloat
+        let start: Double
+        let end: Double
+        let scales: Bool
+    }
+
+    private struct KaraokePiece {
+        let text: String
+        let start: Double
+        let end: Double
+        let spaceAfter: Bool
+        let complexScript: Bool
+        let isRightToLeft: Bool
+        let letters: [KaraokeLetterBox]
+        let wordWidth: CGFloat
+        let totalWidth: CGFloat
+    }
+
+    private struct PlacedKaraokePiece {
+        let piece: KaraokePiece
+        let x: CGFloat
+        let row: Int
+    }
+
+    private struct KaraokeLayout {
+        let pieces: [PlacedKaraokePiece]
+        let rows: Int
+        let height: CGFloat
+    }
+
     private struct LayoutLine {
         let index: Int
         let line: LinerLyricLine
         let top: CGFloat
         let height: CGFloat
-        let tokens: [PlacedToken]
+        let plainRows: [PlainRow]
+        let karaoke: KaraokeLayout?
+        let wordTimed: Bool
+        let plainTextHeight: CGFloat
+        let karaokeTextHeight: CGFloat?
     }
 
     private struct VisibleLine {
@@ -176,6 +221,9 @@ final class LinerLyricsCanvasView: UIView {
 
     private let typography = Typography()
     private var model = LinerLyricsModel()
+    private var plainTexts: [String] = []
+    private var wordLines: [[LyricWord]] = []
+    private var wordTimedLines: [Bool] = []
     private var sceneSignature: Int?
     private var layouts: [LayoutLine] = []
     private var boxes: [LinerLineBox] = []
@@ -341,6 +389,9 @@ final class LinerLyricsCanvasView: UIView {
         if sceneSignature != signature {
             sceneSignature = signature
             model = Self.buildModel(document)
+            plainTexts = document.lines.map(\.text)
+            wordLines = document.lines.map(\.words)
+            wordTimedLines = document.lines.map { !$0.words.isEmpty }
             exitTracker.reset()
             cancelFollowResume()
             decelerationVelocity = 0
@@ -465,74 +516,47 @@ final class LinerLyricsCanvasView: UIView {
         sceneVersion &+= 1
         let width = bounds.width
         let height = bounds.height
-        let frameLeft = typography.frameLeft
-        let frameWidth = max(1, width - frameLeft - typography.sideInset)
+        let frameWidth = max(1, width - typography.frameLeft - typography.sideInset)
         let mainMetrics = metrics(forKey: typography.mainKey)
-        let baselineInRow = typography.paddingY + mainMetrics.ascent
-        let rowStep = mainMetrics.lineHeight + typography.lineSpacing
+        let lineHeight = mainMetrics.lineHeight
 
         var top = typography.topInset
         var nextLayouts: [LayoutLine] = []
         nextLayouts.reserveCapacity(model.lines.count)
 
         for (index, line) in model.lines.enumerated() {
-            let runs = LinerTextLayout.blockRuns(tokens: line.tokens) { [self] text in
-                Double(textLine(for: text, fontKey: typography.mainKey).width)
+            let rawText: String
+            if plainTexts.indices.contains(index) {
+                rawText = plainTexts[index]
+            } else {
+                rawText = line.tokens.map(\.text).joined()
             }
-            let placedRuns = LinerTextLayout.wrap(
-                runs: runs,
-                maxWidth: Double(frameWidth)
-            )
-            let extents = LinerTextLayout.rowExtents(runs: runs, placed: placedRuns)
-            let rows = max(extents.count, 1)
-            let align = line.rtl && line.align == .start ? LinerLineAlign.end : line.align
-            var placed: [PlacedToken] = []
+            let rows = plainRows(for: rawText, width: frameWidth)
+            let plainRowCount = max(rows.count, 1)
+            let plainTextHeight = CGFloat(plainRowCount) * lineHeight
+                + CGFloat(max(0, plainRowCount - 1)) * typography.lineSpacing
 
-            for item in placedRuns {
-                guard item.runIndex < runs.count else { continue }
-                let run = runs[item.runIndex]
-                let rowWidth = item.row < extents.count ? CGFloat(extents[item.row]) : 0
-                let shift = frameLeft + CGFloat(
-                    LinerTextLayout.alignOffset(
-                        align: align,
-                        rowWidth: Double(rowWidth),
-                        maxWidth: Double(frameWidth)
-                    )
-                )
-                var cursor = CGFloat(item.x)
-                for tokenIndex in run.tokenIndices {
-                    guard tokenIndex < line.tokens.count else { continue }
-                    let token = line.tokens[tokenIndex]
-                    let fontKey = typography.fontKey(background: token.background)
-                    let tokenWidth = textLine(for: token.text, fontKey: fontKey).width
-                    let logical = line.rtl ? rowWidth - cursor - tokenWidth : cursor
-                    let baseline = baselineInRow + CGFloat(item.row) * rowStep
-                    placed.append(
-                        PlacedToken(
-                            token: token,
-                            x: shift + CGFloat(logical),
-                            baseline: baseline,
-                            width: tokenWidth,
-                            fontKey: fontKey
-                        )
-                    )
-                    cursor += tokenWidth
-                }
-            }
-
-            let lineHeight = typography.paddingY * 2
-                + mainMetrics.lineHeight
-                + CGFloat(rows - 1) * rowStep
+            let wordTimed = wordTimedLines.indices.contains(index) && wordTimedLines[index]
+            let karaoke = wordTimed
+                ? buildKaraokeLayout(index: index, maxWidth: frameWidth, lineHeight: lineHeight)
+                : nil
+            let karaokeTextHeight = karaoke?.height
+            let textHeight = max(plainTextHeight, karaokeTextHeight ?? 0)
+            let rowHeight = typography.paddingY * 2 + textHeight
             nextLayouts.append(
                 LayoutLine(
                     index: index,
                     line: line,
                     top: top,
-                    height: lineHeight,
-                    tokens: placed
+                    height: rowHeight,
+                    plainRows: rows,
+                    karaoke: karaoke,
+                    wordTimed: wordTimed,
+                    plainTextHeight: plainTextHeight,
+                    karaokeTextHeight: karaokeTextHeight
                 )
             )
-            top += lineHeight
+            top += rowHeight
         }
 
         layouts = nextLayouts
@@ -549,6 +573,155 @@ final class LinerLyricsCanvasView: UIView {
         lastDrawnSignature = ""
     }
 
+    /// Same attributed text the old SwiftUI Text and karaoke words used, with
+    /// the exact same UIFont object and tracking value.
+    private func makeAttributedLine(_ text: String, tracking: CGFloat) -> NSAttributedString {
+        let uiFont = typography.uiFont(for: typography.mainKey)
+        let fontAttribute = NSAttributedString.Key(kCTFontAttributeName as String)
+        let colorAttribute = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+        let kernAttribute = NSAttributedString.Key(kCTKernAttributeName as String)
+        return NSAttributedString(
+            string: text,
+            attributes: [
+                fontAttribute: uiFont,
+                colorAttribute: true,
+                kernAttribute: tracking
+            ]
+        )
+    }
+
+    /// Wraps a plain lyric line with CoreText's word wrapping at the old text
+    /// column width, so the same words break on the same rows as SwiftUI Text.
+    private func plainRows(for text: String, width: CGFloat) -> [PlainRow] {
+        let attributed = makeAttributedLine(text, tracking: typography.tracking)
+        guard attributed.length > 0 else { return [] }
+        let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+        var rows: [PlainRow] = []
+        var start = 0
+        while start < attributed.length {
+            var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+            if count <= 0 { count = 1 }
+            let line = CTTypesetterCreateLine(
+                typesetter,
+                CFRange(location: start, length: count)
+            )
+            let lineWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            rows.append(PlainRow(line: line, width: lineWidth))
+            start += count
+        }
+        return rows
+    }
+
+    /// Builds the active word-synced line the same way the old KaraokeLine
+    /// and WordFlowLayout did: whole words wrap at the text column width,
+    /// letters sit -0.35 apart, and a word with a space keeps a 7.54 pt gap.
+    private func buildKaraokeLayout(
+        index: Int,
+        maxWidth: CGFloat,
+        lineHeight: CGFloat
+    ) -> KaraokeLayout? {
+        guard wordLines.indices.contains(index), !wordLines[index].isEmpty else { return nil }
+        let words = wordLines[index]
+        var pieces: [KaraokePiece] = []
+        pieces.reserveCapacity(words.count)
+
+        for (wordIndex, word) in words.enumerated() {
+            let trimmed = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nextStart = wordIndex + 1 < words.count ? words[wordIndex + 1].start : nil
+            let end = word.end ?? nextStart ?? (word.start + 0.4)
+            let spaced = word.text.last?.isWhitespace == true
+                || (wordIndex + 1 < words.count
+                    && words[wordIndex + 1].text.first?.isWhitespace == true)
+            let text = trimmed.isEmpty ? word.text : trimmed
+            let span = max(end, word.start + 0.08)
+
+            let characters = Array(text)
+            let letters: [KaraokeLetterBox]
+            if characters.isEmpty {
+                letters = []
+            } else {
+                let step = span / Double(characters.count)
+                letters = characters.enumerated().map { letterIndex, character in
+                    let characterText = String(character)
+                    let letterWidth = cachedLine(for: characterText, tracking: 0).width
+                    return KaraokeLetterBox(
+                        character: characterText,
+                        width: letterWidth,
+                        start: word.start + step * Double(letterIndex),
+                        end: word.start + step * Double(letterIndex + 1),
+                        scales: character.isLetter || character.isNumber
+                    )
+                }
+            }
+
+            let complex = Self.isComplexScript(text)
+            let wordWidth: CGFloat
+            if complex {
+                wordWidth = cachedLine(for: text, tracking: typography.tracking).width
+            } else {
+                wordWidth = letters.reduce(0) { $0 + $1.width }
+                    + CGFloat(max(0, letters.count - 1)) * typography.tracking
+            }
+            let totalWidth = wordWidth + (spaced ? typography.wordSpacing : 0)
+            pieces.append(
+                KaraokePiece(
+                    text: text,
+                    start: word.start,
+                    end: span,
+                    spaceAfter: spaced,
+                    complexScript: complex,
+                    isRightToLeft: Self.isRightToLeftText(text),
+                    letters: letters,
+                    wordWidth: wordWidth,
+                    totalWidth: totalWidth
+                )
+            )
+        }
+
+        var placed: [PlacedKaraokePiece] = []
+        placed.reserveCapacity(pieces.count)
+        var x: CGFloat = 0
+        var row = 0
+        for piece in pieces {
+            if x > 0, x + piece.totalWidth > maxWidth {
+                row += 1
+                x = 0
+            }
+            placed.append(PlacedKaraokePiece(piece: piece, x: x, row: row))
+            x += piece.totalWidth
+        }
+        let rows = row + 1
+        let height = CGFloat(rows) * lineHeight
+            + CGFloat(max(0, rows - 1)) * typography.lineSpacing
+        return KaraokeLayout(pieces: placed, rows: rows, height: height)
+    }
+
+    private static func isComplexScript(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x0590...0x08FF, 0x0900...0x0DFF, 0x0E00...0x0EFF,
+                 0x0F00...0x0FFF, 0x1000...0x109F, 0x1780...0x17FF,
+                 0x1800...0x18AF, 0x1B00...0x1B7F, 0xFB1D...0xFDFF,
+                 0xFE70...0xFEFF:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private static func isRightToLeftText(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x0590...0x05FF, 0x0600...0x08FF,
+                 0xFB1D...0xFDFF, 0xFE70...0xFEFF:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
     private func ctFont(forKey key: String) -> CTFont {
         if let cached = ctFonts[key] { return cached }
         let uiFont = typography.uiFont(for: key)
@@ -559,41 +732,31 @@ final class LinerLyricsCanvasView: UIView {
 
     private func metrics(forKey key: String) -> (ascent: CGFloat, descent: CGFloat, lineHeight: CGFloat) {
         if let cached = fontMetrics[key] { return cached }
-        let font = ctFont(forKey: key)
         let uiFont = typography.uiFont(for: key)
         let next = (
-            ascent: round(CTFontGetAscent(font)),
-            descent: round(CTFontGetDescent(font)),
+            ascent: uiFont.ascender,
+            descent: uiFont.descender,
             lineHeight: uiFont.lineHeight
         )
         fontMetrics[key] = next
         return next
     }
 
-    private func textLine(for text: String, fontKey: String) -> CachedTextLine {
-        let key = "\(fontKey)|\(text)"
+    /// Creates a text line with the one shared UIFont, optional tracking, and
+    /// context-colour drawing so the canvas paints white text.
+    private func cachedLine(for text: String, tracking: CGFloat) -> CachedTextLine {
+        let key = "\(Int((tracking * 100).rounded()))|\(text)"
         if let cached = textLines[key] { return cached }
-        let font = ctFont(forKey: fontKey)
-        let fontKeyAttribute = NSAttributedString.Key(kCTFontAttributeName as String)
-        let contextColorAttribute = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
-        let kernAttribute = NSAttributedString.Key(kCTKernAttributeName as String)
-        // CoreText defaults to black when no foreground colour is set. Draw
-        // with the context fill colour so the canvas can paint white text.
-        let attributed = NSAttributedString(
-            string: text,
-            attributes: [
-                fontKeyAttribute: font,
-                contextColorAttribute: true,
-                kernAttribute: typography.tracking
-            ]
-        )
+        let uiFont = typography.uiFont(for: typography.mainKey)
+        let font = ctFont(forKey: typography.mainKey)
+        let attributed = makeAttributedLine(text, tracking: tracking)
         let line = CTLineCreateWithAttributedString(attributed)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let cached = CachedTextLine(
             line: line,
             width: width,
-            ascent: CTFontGetAscent(font),
-            descent: CTFontGetDescent(font),
+            ascent: uiFont.ascender,
+            descent: uiFont.descender,
             font: font
         )
         if textLines.count > 4000 {
@@ -601,6 +764,10 @@ final class LinerLyricsCanvasView: UIView {
         }
         textLines[key] = cached
         return cached
+    }
+
+    private func textLine(for text: String, fontKey: String) -> CachedTextLine {
+        cachedLine(for: text, tracking: typography.tracking)
     }
 
     // MARK: - Clock and frame loop
@@ -659,7 +826,7 @@ final class LinerLyricsCanvasView: UIView {
 
     private func schedulePoll(playing: Bool) {
         guard pollTimer == nil, window != nil else { return }
-        let interval: TimeInterval = playing ? 0.05 : 0.2
+        let interval: TimeInterval = playing ? 1.0 / 30.0 : 0.2
         let timer = Timer(
             timeInterval: interval,
             target: self,
@@ -774,48 +941,54 @@ final class LinerLyricsCanvasView: UIView {
         let height = bounds.height
         let scale = contentScaleFactor > 0 ? contentScaleFactor : 2
         let moving = motion.isMoving() || decelerationVelocity != 0 || isDragging
+        let activeIndex = activeLineIndex(timeMs: timeMs)
 
         for (index, layout) in layouts.enumerated() {
             let offset = motion.offsetFor(index: index, now: now)
             let exact = CGFloat(Double(layout.top) - motion.position + offset)
             if exact + layout.height + pad < 0 || exact - pad > height { continue }
 
-            let active = index == activeLineIndex(timeMs: timeMs)
-            let live: Bool
-            if model.timed {
-                live = exitTracker.isLineAnimating(
-                    lineIndex: index,
-                    line: layout.line,
-                    timeMs: timeMs,
-                    now: now
-                ) || activePopMoving(for: layout.line, active: active, timeMs: timeMs)
-            } else {
-                live = false
-            }
+            let active = index == activeIndex
+            // Only the active line changes on its own: its pop spring and, for
+            // word-timed lines, the letter fill and glow. Everything else is
+            // static like the old SwiftUI rows.
+            let live = active
+                && (activePopMoving(for: layout.line, active: true, timeMs: timeMs)
+                    || (layout.wordTimed && karaokeIsAnimating(layout, timeMs: timeMs)))
 
             let y = (moving || offset != 0)
                 ? exact
                 : (exact * scale).rounded() / scale
-            let lit: String
-            if !model.timed {
-                lit = "static"
-            } else if timeMs >= LinerExitTracker.exitMs(for: layout.line) {
-                lit = "done"
-            } else {
-                lit = String(layout.tokens.filter { $0.token.startMs <= timeMs }.count)
-            }
+            let state = active
+                ? (layout.wordTimed ? "active-words" : "active-plain")
+                : "inactive"
             result.append(
                 VisibleLine(
                     index: index,
                     y: y,
                     live: live,
-                    stateKey: live
-                        ? "live"
-                        : "still:\(sceneVersion):\(lit)\(active ? ":active" : "")"
+                    stateKey: live ? "live" : "still:\(sceneVersion):\(state)"
                 )
             )
         }
         return result
+    }
+
+    private func karaokeIsAnimating(_ layout: LayoutLine, timeMs: Double) -> Bool {
+        guard let karaoke = layout.karaoke else { return false }
+        let time = (timeMs - model.shiftMs) / 1000 + typography.karaokeLead
+        for placed in karaoke.pieces {
+            let piece = placed.piece
+            if piece.complexScript {
+                if time > piece.start, time < piece.end + KaraokeTiming.glowTail { return true }
+            } else {
+                for letter in piece.letters
+                where time > letter.start && time < letter.end + KaraokeTiming.glowTail {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func renderSignature(visible: [VisibleLine], now: Double) -> String {
@@ -1067,34 +1240,30 @@ final class LinerLyricsCanvasView: UIView {
         if active {
             let capsule = CGRect(
                 x: typography.sideInset,
-                y: top + 4,
+                y: top + typography.capsuleTop,
                 width: typography.capsuleWidth,
-                height: 25
+                height: typography.capsuleHeight
             )
             context.setFillColor(UIColor.white.withAlphaComponent(0.92).cgColor)
             context.addPath(UIBezierPath(roundedRect: capsule, cornerRadius: 1).cgPath)
             context.fillPath()
         }
 
-        for placed in layout.tokens {
-            let y = ((top + placed.baseline) * scale).rounded() / scale
-            let baseAlpha: CGFloat = placed.token.background ? 0.38 * 0.78 : 0.38
-            let highlight = model.timed
-                ? exitTracker.tokenHighlight(
-                    token: placed.token,
-                    lineIndex: layout.index,
-                    line: line,
-                    timeMs: timeMs,
-                    now: now
-                )
-                : nil
-            drawToken(
+        if active, layout.wordTimed, let karaoke = layout.karaoke {
+            drawKaraoke(
+                karaoke,
+                layout: layout,
+                top: top,
+                timeMs: timeMs,
                 in: context,
-                placed: placed,
-                y: y,
-                baseAlpha: baseAlpha,
-                highlight: highlight,
-                rtl: line.rtl,
+                scale: scale
+            )
+        } else {
+            drawPlainRows(
+                layout,
+                top: top,
+                active: active,
+                in: context,
                 scale: scale
             )
         }
@@ -1102,6 +1271,184 @@ final class LinerLyricsCanvasView: UIView {
         if pop != 1 {
             context.restoreGState()
         }
+    }
+
+    private func drawPlainRows(
+        _ layout: LayoutLine,
+        top: CGFloat,
+        active: Bool,
+        in context: CGContext,
+        scale: CGFloat
+    ) {
+        let mainMetrics = metrics(forKey: typography.mainKey)
+        let rowStep = mainMetrics.lineHeight + typography.lineSpacing
+        let alpha = active ? typography.activeOpacity : typography.inactiveOpacity
+        let x = typography.frameLeft
+        for (rowIndex, row) in layout.plainRows.enumerated() {
+            let baseline = top + typography.paddingY + mainMetrics.ascent
+                + CGFloat(rowIndex) * rowStep
+            let y = (baseline * scale).rounded() / scale
+            drawText(row.line, x: x, y: y, alpha: alpha, in: context)
+        }
+    }
+
+    private func drawKaraoke(
+        _ karaoke: KaraokeLayout,
+        layout: LayoutLine,
+        top: CGFloat,
+        timeMs: Double,
+        in context: CGContext,
+        scale: CGFloat
+    ) {
+        let mainMetrics = metrics(forKey: typography.mainKey)
+        let rowStep = mainMetrics.lineHeight + typography.lineSpacing
+        // Match the old KaraokeLine clock: media time plus 0.05 s lead,
+        // minus the user timing delay.
+        let time = (timeMs - model.shiftMs) / 1000 + typography.karaokeLead
+
+        for placed in karaoke.pieces {
+            let piece = placed.piece
+            let rowTop = top + typography.paddingY + CGFloat(placed.row) * rowStep
+            let baseline = ((rowTop + mainMetrics.ascent) * scale).rounded() / scale
+            let x0 = typography.frameLeft + placed.x
+            let phase = KaraokeTiming.phase(start: piece.start, end: piece.end, time: time)
+
+            if piece.complexScript {
+                let cached = cachedLine(for: piece.text, tracking: typography.tracking)
+                let fill = wordFill(piece, phase: phase)
+                let glow = wordGlow(piece, phase: phase)
+                let energy = reduceMotion ? 0 : CGFloat(glow)
+                let scaleFactor = 1 + typography.wordScaleBoost * energy
+                let anchor = CGPoint(
+                    x: x0 + cached.width / 2,
+                    y: rowTop + mainMetrics.lineHeight
+                )
+                drawFilledLine(
+                    cached.line,
+                    x: x0,
+                    y: baseline,
+                    width: cached.width,
+                    fill: fill,
+                    glow: energy,
+                    scaleFactor: scaleFactor,
+                    anchor: anchor,
+                    in: context
+                )
+            } else {
+                var x = x0
+                for letter in piece.letters {
+                    let fill = letterFill(letter, phase: phase)
+                    let glow = letter.scales ? letterGlow(letter, phase: phase) : 0
+                    let energy = reduceMotion ? 0 : CGFloat(glow)
+                    let scaleFactor = 1 + typography.letterScaleBoost * energy
+                    let anchor = CGPoint(
+                        x: x + letter.width / 2,
+                        y: rowTop + mainMetrics.lineHeight
+                    )
+                    let cached = cachedLine(for: letter.character, tracking: 0)
+                    drawFilledLine(
+                        cached.line,
+                        x: x,
+                        y: baseline,
+                        width: letter.width,
+                        fill: fill,
+                        glow: energy,
+                        scaleFactor: scaleFactor,
+                        anchor: anchor,
+                        in: context
+                    )
+                    // HStack(spacing: -0.35) between letters.
+                    x += letter.width + typography.tracking
+                }
+            }
+        }
+    }
+
+    private func drawFilledLine(
+        _ line: CTLine,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        fill: Double,
+        glow: CGFloat,
+        scaleFactor: CGFloat,
+        anchor: CGPoint,
+        in context: CGContext
+    ) {
+        context.saveGState()
+        if scaleFactor != 1 {
+            context.translateBy(x: anchor.x, y: anchor.y)
+            context.scaleBy(x: scaleFactor, y: scaleFactor)
+            context.translateBy(x: -anchor.x, y: -anchor.y)
+        }
+        if glow > 0.001 {
+            context.setShadow(
+                offset: .zero,
+                blur: 9,
+                color: UIColor.white.withAlphaComponent(0.58 * glow).cgColor
+            )
+        }
+        drawText(line, x: x, y: y, alpha: typography.inactiveOpacity, in: context)
+        if fill > 0 {
+            context.saveGState()
+            // The old karaoke letter masked a bright copy of the glyph with a
+            // leading rectangle, so the fill sweeps across the letter.
+            let reveal = CGRect(
+                x: x,
+                y: y - 60,
+                width: max(1, width * CGFloat(fill)),
+                height: 120
+            )
+            context.clip(to: reveal)
+            drawText(line, x: x, y: y, alpha: typography.activeOpacity, in: context)
+            context.restoreGState()
+        }
+        context.restoreGState()
+    }
+
+    private func letterFill(_ letter: KaraokeLetterBox, phase: KaraokePhase) -> Double {
+        switch phase {
+        case .upcoming:
+            return 0
+        case .finished:
+            return 1
+        case .live(let time):
+            if time >= letter.end { return 1 }
+            if time <= letter.start { return 0 }
+            return min(max((time - letter.start) / max(letter.end - letter.start, 0.04), 0), 1)
+        }
+    }
+
+    private func letterGlow(_ letter: KaraokeLetterBox, phase: KaraokePhase) -> Double {
+        guard case .live(let time) = phase, time >= letter.start else { return 0 }
+        let sung = min(
+            max((time - letter.start) / max(letter.end - letter.start, 0.04), 0),
+            1
+        )
+        let singing = time <= letter.end ? 1.0 : 0.0
+        let tail = max(0, min(1, 1 - (time - letter.end) / KaraokeTiming.glowTail))
+        return max(singing * (0.35 + 0.65 * sung), tail)
+    }
+
+    private func wordFill(_ piece: KaraokePiece, phase: KaraokePhase) -> Double {
+        switch phase {
+        case .upcoming:
+            return 0
+        case .finished:
+            return 1
+        case .live(let time):
+            if time >= piece.end { return 1 }
+            if time <= piece.start { return 0 }
+            return min(max((time - piece.start) / max(piece.end - piece.start, 0.08), 0), 1)
+        }
+    }
+
+    private func wordGlow(_ piece: KaraokePiece, phase: KaraokePhase) -> Double {
+        guard case .live(let time) = phase, time >= piece.start else { return 0 }
+        if time <= piece.end {
+            return 0.35 + 0.65 * wordFill(piece, phase: phase)
+        }
+        return max(0, min(1, 1 - (time - piece.end) / KaraokeTiming.glowTail))
     }
 
     private func drawToken(

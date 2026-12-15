@@ -123,6 +123,55 @@ public struct LinerLyricLine: Equatable {
     }
 }
 
+/// Exact typography of the SwiftUI lyrics screen that came before the canvas
+/// port. Both the canvas and its tests read these values, so the font, size,
+/// tracking, spacing and margins stay tied to the old view.
+public struct OldLyricsTypography: Equatable, Sendable {
+    public static let shared = OldLyricsTypography()
+
+    /// SwiftUI `.font(.system(size: 29, weight: .semibold, design: .serif))`.
+    public let fontDesign: String = "serif"
+    public let fontWeight: String = "semibold"
+    public let fontSize: Double = 29
+    /// SwiftUI `.tracking(-0.35)`.
+    public let tracking: Double = -0.35
+    /// SwiftUI `.lineSpacing(6)`.
+    public let lineSpacing: Double = 6
+    /// Row `.padding(.vertical, 10)`.
+    public let rowPaddingY: Double = 10
+    /// Scroll column `.padding(.horizontal, 24)`.
+    public let pageMargin: Double = 24
+    /// `HStack(spacing: 12)` around the 2 pt leading capsule.
+    public let capsuleWidth: Double = 2
+    public let capsuleGap: Double = 12
+    public let capsuleHeight: Double = 25
+    public let capsuleTop: Double = 4
+    /// `syncedLyrics` `.padding(.top, 4)` below the header.
+    public let topInset: Double = 4
+    /// Inactive lines `.foregroundColor(.white.opacity(0.38))`.
+    public let inactiveOpacity: Double = 0.38
+    public let activeOpacity: Double = 1
+    /// Active line `.scaleEffect(1 + 0.05, anchor: .leading)`.
+    public let activeScaleBoost: Double = 0.05
+    /// Old karaoke letters grew by up to 8% and whole words by 5%.
+    public let letterScaleBoost: Double = 0.08
+    public let wordScaleBoost: Double = 0.05
+    /// Old `KaraokeLine.lead`.
+    public let karaokeLead: Double = 0.05
+    /// Old word gap `.padding(.trailing, fontSize * 0.26)`.
+    public let wordSpaceRatio: Double = 0.26
+
+    public var wordSpacing: Double { fontSize * wordSpaceRatio }
+    public var frameLeft: Double { pageMargin + capsuleWidth + capsuleGap }
+
+    /// Width of the text column after the page margin, capsule and gap.
+    public func textColumnWidth(containerWidth: Double) -> Double {
+        containerWidth - pageMargin * 2 - capsuleWidth - capsuleGap
+    }
+
+    public init() {}
+}
+
 public struct LinerLyricsModel: Equatable {
     public var lines: [LinerLyricLine]
     public var shiftMs: Double
