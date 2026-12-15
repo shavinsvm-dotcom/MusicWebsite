@@ -725,6 +725,7 @@ final class PlayerManager: ObservableObject {
     }
 
     private func prefetchMotionArtwork(for track: Track) {
+        guard !DemoMode.isEnabled else { return }
         let defaults = UserDefaults.standard
         let offline = defaults.object(forKey: "motif.offlineAnimatedCovers") as? Bool ?? true
         guard offline else { return }

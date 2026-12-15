@@ -253,6 +253,8 @@ struct MotifCover: View {
     }
 
     private func loadArtwork() async {
+        // Demo screenshots keep placeholder covers and skip all network work.
+        guard !DemoMode.isEnabled else { return }
         guard artworkURL == nil else { return }
 
         if let suppliedArtwork {
@@ -292,7 +294,7 @@ struct MotifCover: View {
     }
 
     private func loadMotion() async {
-        guard !thumbnail else { return }
+        guard !DemoMode.isEnabled, !thumbnail else { return }
 
         if motionURL == nil, let cached = motion.playbackURL(for: motionTrack) {
             motionURL = cached

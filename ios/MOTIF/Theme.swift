@@ -861,6 +861,9 @@ struct ArtworkView: View {
     }
 
     private func resolveArtwork() async {
+        // Demo screenshots use the seeded gradient and letter, never the
+        // network, so captures stay fast and identical on every run.
+        guard !DemoMode.isEnabled else { return }
         let title = lookupTitle ?? seed
         let artist = lookupArtist ?? ""
         let album = lookupAlbum ?? title

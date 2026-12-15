@@ -153,7 +153,10 @@ struct RootView: View {
                         ?? candidates.randomElement()
                 }
                 if DemoMode.isEnabled {
-                    UserDefaults.standard.set(true, forKey: "motif.animatedCovers")
+                    // Keep the demo captures offline and deterministic: no
+                    // remote cover lookups or animated cover work on the
+                    // simulator, which otherwise slow every cold launch.
+                    UserDefaults.standard.set(false, forKey: "motif.animatedCovers")
                     // The demo tracks are seeded at the end of the library load.
                     // Wait for it so the requested screen and playback always
                     // start in the same way on a cold simulator launch.

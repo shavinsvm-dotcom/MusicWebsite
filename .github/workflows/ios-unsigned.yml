@@ -23,7 +23,7 @@ jobs:
     # Standard Intel macOS 26 image with Xcode 26. The arm64 macos-latest
     # pool has had long queues and 15-minute runner-acquisition cancels.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
 
     steps:
       - name: Check out repository
@@ -288,9 +288,9 @@ jobs:
         # Manual runs always capture. A push can request the same captures by
         # putting `[screenshots]` in its commit message, like `[smoke]` above.
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]'))
-        # The Intel simulator build and first boot take about 18 minutes, then
-        # the five launches and captures need about a minute.
-        timeout-minutes: 30
+        # The Intel simulator build and first boot can take 20-25 minutes, then
+        # the launches and captures need about two minutes.
+        timeout-minutes: 45
         working-directory: ios
         run: |
           set -euo pipefail
@@ -342,7 +342,9 @@ jobs:
             xcrun simctl launch "$DEVICE_ID" com.example.motif \
               --motif-screenshots --motif-screen="$1" \
               >> /tmp/motif-screenshots.log
-            sleep 8
+            # A cold Debug launch on the Intel simulator can take several
+            # seconds to draw its first screen; give every launch room to settle.
+            sleep 15
           }
           shot() {
             stage "capture $1"
@@ -361,7 +363,7 @@ jobs:
           # A second frame a few seconds later catches the karaoke word even
           # when the first launch is slow to draw the sheet.
           stage "lyrics later"
-          sleep 4
+          sleep 5
           shot lyrics-late
           launch player
           shot player
