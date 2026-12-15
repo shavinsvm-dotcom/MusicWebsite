@@ -1605,7 +1605,12 @@ final class LinerLyricsCanvasView: UIView {
             // A fallback run can use a different font than the base line.
             // Resolve each run's own font so glyph IDs always match.
             let runAttributes = CTRunGetAttributes(run) as NSDictionary
-            let runFont = (runAttributes[kCTFontAttributeName as String] as? CTFont) ?? cached.font
+            let runFont: CTFont
+            if let value = runAttributes[kCTFontAttributeName as String] {
+                runFont = value as! CTFont
+            } else {
+                runFont = cached.font
+            }
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
