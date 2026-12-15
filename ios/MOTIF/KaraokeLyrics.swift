@@ -64,7 +64,14 @@ struct KaraokeLine: View {
                         text: piece.text,
                         start: piece.start,
                         end: piece.end,
-                        time: time,
+                        // Words outside the sung window keep the same phase
+                        // for every frame. SwiftUI can then skip their bodies
+                        // instead of rebuilding every letter on all 30 ticks.
+                        phase: KaraokeTiming.phase(
+                            start: piece.start,
+                            end: piece.end,
+                            time: time
+                        ),
                         fontSize: fontSize,
                         weight: weight,
                         reducesMotion: reduceMotion,
@@ -126,7 +133,10 @@ struct KaraokeWord: View {
     let text: String
     let start: TimeInterval
     let end: TimeInterval
-    let time: TimeInterval
+    /// Upcoming and finished words hold identical inputs from frame to frame,
+    /// which lets SwiftUI skip their letter bodies while only the live word
+    /// redraws. The phase rule lives in LyricSettleCore so it is tested.
+    let phase: KaraokePhase
     let fontSize: CGFloat
     let weight: Font.Weight
     let reducesMotion: Bool
@@ -181,20 +191,27 @@ struct KaraokeWord: View {
     }
 
     private func fill(for letter: KaraokeGlyph) -> Double {
-        if time >= letter.end { return 1 }
-        if time <= letter.start { return 0 }
-        return min(max((time - letter.start) / max(letter.end - letter.start, 0.04), 0), 1)
+        switch phase {
+        case .upcoming:
+            return 0
+        case .finished:
+            return 1
+        case .live(let time):
+            if time >= letter.end { return 1 }
+            if time <= letter.start { return 0 }
+            return min(max((time - letter.start) / max(letter.end - letter.start, 0.04), 0), 1)
+        }
     }
 
     private func glow(for letter: KaraokeGlyph) -> Double {
-        guard time >= letter.start else { return 0 }
+        guard case .live(let time) = phase, time >= letter.start else { return 0 }
 
         let sung = min(
             max((time - letter.start) / max(letter.end - letter.start, 0.04), 0),
             1
         )
         let singing = time <= letter.end ? 1.0 : 0.0
-        let tail = max(0, min(1, 1 - (time - letter.end) / 0.30))
+        let tail = max(0, min(1, 1 - (time - letter.end) / KaraokeTiming.glowTail))
         return max(singing * (0.35 + 0.65 * sung), tail)
     }
 
@@ -235,22 +252,29 @@ struct KaraokeWord: View {
     }
 
     private var wordFill: Double {
-        if time >= end { return 1 }
-        if time <= start { return 0 }
-        return min(max((time - start) / max(end - start, 0.08), 0), 1)
+        switch phase {
+        case .upcoming:
+            return 0
+        case .finished:
+            return 1
+        case .live(let time):
+            if time >= end { return 1 }
+            if time <= start { return 0 }
+            return min(max((time - start) / max(end - start, 0.08), 0), 1)
+        }
     }
 
     private var wordGlow: Double {
-        guard time >= start else { return 0 }
+        guard case .live(let time) = phase, time >= start else { return 0 }
         if time <= end {
             return 0.35 + 0.65 * wordFill
         }
-        return max(0, min(1, 1 - (time - end) / 0.30))
+        return max(0, min(1, 1 - (time - end) / KaraokeTiming.glowTail))
     }
 }
 
 /// One letter drawn twice: a dim base and a bright copy revealed by a leading
-/// mask. The active letter also scales up and carries two soft shadows, which
+/// mask. The active letter also scales up and carries one soft shadow, which
 /// is the glow that travels along the line.
 struct KaraokeLetter: View {
     let character: String
@@ -320,22 +344,19 @@ private struct KaraokeWholeWord: View {
 
 /// Shadows are only attached while a glyph is actually glowing. Dozens of
 /// letter views sit on the active line, and dark glyphs must not pay for a
-/// blur pass they cannot show.
+/// blur pass they cannot show. The shadow uses one fixed radius and changes
+/// only its opacity: a radius that changes every tick forces the blur to be
+/// rebuilt at a new size on every frame.
 private struct KaraokeGlow: ViewModifier {
     let intensity: Double
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if intensity > 0.001 {
-            content
-                .shadow(
-                    color: .white.opacity(0.55 * intensity),
-                    radius: 7 * CGFloat(intensity)
-                )
-                .shadow(
-                    color: .white.opacity(0.26 * intensity),
-                    radius: 16 * CGFloat(intensity)
-                )
+            content.shadow(
+                color: .white.opacity(0.58 * intensity),
+                radius: 9
+            )
         } else {
             content
         }

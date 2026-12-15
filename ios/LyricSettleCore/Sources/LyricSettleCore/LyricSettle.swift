@@ -33,6 +33,12 @@ public enum LyricSettle {
     public static let gapSpring = Spring(response: 0.44, dampingFraction: 0.72, delay: 0)
     /// How far plain rows start apart before their entrance settle.
     public static let plainSpreadPoints: Double = 2
+    /// How much the active line grows. This is a drawing transform, so it
+    /// never changes the row's layout size or the spacing of the column.
+    public static let activeScaleBoost: Double = 0.05
+    /// A light, underdamped spring for the active-line pop. It overshoots a
+    /// little before it rests.
+    public static let activeSpring = Spring(response: 0.36, dampingFraction: 0.58, delay: 0)
 
     /// When the gaps begin to close. Hold them through most of the scroll so
     /// the extra space is seen, then let the gap spring bring them home.
@@ -97,5 +103,87 @@ public enum LyricSettle {
     /// can clear the offsets without snapping a row that is still moving.
     public static func settleTime(spring: Spring) -> Double {
         spring.delay + spring.response * 3.4 + 0.45
+    }
+}
+
+/// Decides which lyric line is active and how long a view can sleep before
+/// the next line starts. The lyric sheet wakes at line boundaries instead of
+/// polling the audio clock on every frame.
+public enum LyricLineClock {
+    public struct Step: Equatable {
+        /// Index of the active line, or nil before the first line starts.
+        public let line: Int?
+        /// Seconds until the next line starts. Nil while paused or when no
+        /// later line follows.
+        public let wait: Double?
+
+        public init(line: Int?, wait: Double?) {
+            self.line = line
+            self.wait = wait
+        }
+    }
+
+    /// Start times must be in ascending order. The wait is never shorter than
+    /// ten milliseconds, so a clock that wakes a hair early cannot spin.
+    public static func step(
+        timestamps: [Double],
+        time: Double,
+        isPlaying: Bool
+    ) -> Step {
+        let line = lineIndex(timestamps: timestamps, time: time)
+        guard isPlaying, let next = nextTimestamp(after: time, timestamps: timestamps) else {
+            return Step(line: line, wait: nil)
+        }
+        return Step(line: line, wait: max(0.01, next - time))
+    }
+
+    /// Index of the last start time at or before `time`.
+    public static func lineIndex(timestamps: [Double], time: Double) -> Int? {
+        var low = 0
+        var high = timestamps.count - 1
+        var result: Int?
+
+        while low <= high {
+            let middle = (low + high) / 2
+            if timestamps[middle] <= time {
+                result = middle
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+
+        return result
+    }
+
+    /// The first start time strictly after `time`.
+    public static func nextTimestamp(after time: Double, timestamps: [Double]) -> Double? {
+        let index: Int
+        if let current = lineIndex(timestamps: timestamps, time: time) {
+            index = current + 1
+        } else {
+            index = 0
+        }
+        guard timestamps.indices.contains(index) else { return nil }
+        return timestamps[index]
+    }
+}
+
+/// The three visual states of a karaoke word. Upcoming and finished words do
+/// not depend on the clock, so only the live word needs a new body per tick.
+public enum KaraokePhase: Equatable {
+    case upcoming
+    case live(TimeInterval)
+    case finished
+}
+
+public enum KaraokeTiming {
+    /// How long a letter keeps glowing after its syllable ends.
+    public static let glowTail: Double = 0.30
+
+    public static func phase(start: Double, end: Double, time: Double) -> KaraokePhase {
+        if time <= start { return .upcoming }
+        if time >= end + glowTail { return .finished }
+        return .live(time)
     }
 }

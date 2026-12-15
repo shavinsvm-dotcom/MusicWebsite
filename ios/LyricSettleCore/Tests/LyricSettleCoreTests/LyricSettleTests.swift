@@ -119,4 +119,136 @@ final class LyricSettleTests: XCTestCase {
                               "plain row \(index) must land at rest")
         }
     }
+
+    /// The active line must pop past its resting scale and come home. An
+    /// overdamped or missing curve would leave the line static or slow.
+    func testActiveLinePopsPastRestAndComesHome() {
+        let spring = LyricSettle.activeSpring
+        XCTAssertGreaterThan(spring.dampingFraction, 0)
+        XCTAssertLessThan(spring.dampingFraction, 1, "the active pop needs an overshoot")
+        XCTAssertEqual(LyricSettle.progress(elapsed: 0, spring: spring), 0, accuracy: 0.0001)
+
+        let settled = LyricSettle.settleTime(spring: spring)
+        var peak = 0.0
+        var peakAt = 0.0
+        var elapsed = 0.0
+        while elapsed <= settled {
+            let value = LyricSettle.progress(elapsed: elapsed, spring: spring)
+            if value > peak {
+                peak = value
+                peakAt = elapsed
+            }
+            elapsed += 0.005
+        }
+
+        let rest = LyricSettle.progress(elapsed: settled, spring: spring)
+        XCTAssertGreaterThan(peak, 1.04, "the active line must overshoot its final scale")
+        XCTAssertEqual(rest, 1, accuracy: 0.002, "the active line must come home")
+        print(String(
+            format: "active pop: boost %.2f%%, overshoot %.2f%% at %.3fs, rest %.4f at %.3fs",
+            LyricSettle.activeScaleBoost * 100,
+            (peak - 1) * 100,
+            peakAt,
+            rest,
+            settled
+        ))
+    }
+
+    /// The lyric sheet must wake at line starts, not thirty times a second.
+    /// This walks a three-minute song both ways and counts clock reads.
+    func testLineClockWakesAtLineStartsInsteadOfPolling() {
+        let timestamps = stride(from: 0.0, to: 180.0, by: 4.0).map { $0 }
+        let before = Int(180.0 * 30.0)
+
+        var time = 0.3
+        var wakes = 0
+        while true {
+            let step = LyricLineClock.step(timestamps: timestamps, time: time, isPlaying: true)
+            wakes += 1
+            guard let wait = step.wait else { break }
+            time += wait
+        }
+
+        XCTAssertEqual(wakes, timestamps.count,
+                       "one clock read for the starting line and one for each later line")
+        XCTAssertLessThan(wakes, before / 100,
+                          "line scheduling must remove almost all clock reads")
+        print("line clock: \(wakes) clock reads over 180s instead of \(before) at 30 Hz")
+    }
+
+    /// Before the first line, on a line, in a gap and after the last line.
+    /// A paused singer wakes for nothing.
+    func testLineClockFindsTheActiveLineAndRestsWhenPaused() {
+        let timestamps = [1.0, 3.0, 8.0]
+
+        XCTAssertNil(LyricLineClock.lineIndex(timestamps: timestamps, time: 0.5))
+        XCTAssertEqual(LyricLineClock.lineIndex(timestamps: timestamps, time: 1.0), 0)
+        XCTAssertEqual(LyricLineClock.lineIndex(timestamps: timestamps, time: 7.9), 1)
+        XCTAssertEqual(LyricLineClock.lineIndex(timestamps: timestamps, time: 8.0), 2)
+        XCTAssertEqual(LyricLineClock.lineIndex(timestamps: timestamps, time: 99), 2)
+        XCTAssertNil(LyricLineClock.lineIndex(timestamps: [], time: 2))
+
+        let before = LyricLineClock.step(timestamps: timestamps, time: 0.5, isPlaying: true)
+        XCTAssertNil(before.line)
+        XCTAssertEqual(before.wait ?? 0, 0.5, accuracy: 0.0001)
+
+        let onLine = LyricLineClock.step(timestamps: timestamps, time: 3.0, isPlaying: true)
+        XCTAssertEqual(onLine.line, 1)
+        XCTAssertEqual(onLine.wait ?? 0, 5.0, accuracy: 0.0001)
+
+        let paused = LyricLineClock.step(timestamps: timestamps, time: 2.0, isPlaying: false)
+        XCTAssertEqual(paused.line, 0)
+        XCTAssertNil(paused.wait, "a paused line must not schedule clock reads")
+
+        let afterLast = LyricLineClock.step(timestamps: timestamps, time: 9.0, isPlaying: true)
+        XCTAssertEqual(afterLast.line, 2)
+        XCTAssertNil(afterLast.wait, "the last line has nothing left to wake for")
+
+        let early = LyricLineClock.step(timestamps: [1.0], time: 0.9999, isPlaying: true)
+        XCTAssertEqual(early.wait ?? 0, 0.01, accuracy: 0.0001,
+                       "a clock that wakes early must not spin")
+    }
+
+    /// A karaoke line must not hand a fresh clock value to every word on every
+    /// tick. This walks ten .45 s words at 30 Hz and counts how many words change
+    /// phase per frame. The old all-words path changed all ten on every frame.
+    func testKaraokeOnlyLiveWordsChangeEachTick() {
+        let wordCount = 10
+        let wordLength = 0.45
+        let end = wordLength * Double(wordCount)
+
+        var previous: [KaraokePhase]?
+        var changedTotal = 0
+        var maxChanged = 0
+        var frames = 0
+        var time = 0.0
+        while time <= end + KaraokeTiming.glowTail + 0.05 {
+            var current: [KaraokePhase] = []
+            current.reserveCapacity(wordCount)
+            for index in 0..<wordCount {
+                let start = wordLength * Double(index)
+                current.append(
+                    KaraokeTiming.phase(start: start, end: start + wordLength, time: time)
+                )
+            }
+            if let previous {
+                let changed = zip(previous, current).filter { $0 != $1 }.count
+                changedTotal += changed
+                maxChanged = max(maxChanged, changed)
+            }
+            previous = current
+            frames += 1
+            time += 1.0 / 30.0
+        }
+
+        let allWordsPath = frames * wordCount
+        XCTAssertLessThanOrEqual(maxChanged, 3,
+                                 "only the live words and their tails may change on one tick")
+        XCTAssertLessThan(changedTotal, allWordsPath / 4,
+                          "static words must not redraw on every frame")
+        XCTAssertEqual(KaraokeTiming.phase(start: 1.0, end: 2.0, time: 0.5), .upcoming)
+        XCTAssertEqual(KaraokeTiming.phase(start: 1.0, end: 2.0, time: 1.5), .live(1.5))
+        XCTAssertEqual(KaraokeTiming.phase(start: 1.0, end: 2.0, time: 2.3), .finished)
+        print("karaoke phases: \(changedTotal) word changes over \(frames) frames (max \(maxChanged) per frame); all-words path would be \(allWordsPath)")
+    }
 }

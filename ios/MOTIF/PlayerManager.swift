@@ -188,6 +188,18 @@ final class PlayerManager: ObservableObject {
     private var nowPlayingAnimatedArtworkIDs: [String: String] = [:]
     private var artworkCacheObserver: NSObjectProtocol?
     private var artworkPrefetchTask: Task<Void, Never>?
+    /// The widget copy of the now-playing cover is encoded on one background
+    /// worker. New covers replace the pending job, so the newest image is
+    /// always written last and an old song can never win the file race.
+    private struct ArtworkFileJob {
+        let image: UIImage
+        let url: URL
+        let serial: Int
+    }
+    private var artworkFileTask: Task<Void, Never>?
+    private var artworkFilePending: ArtworkFileJob?
+    private var artworkFileTargetURL: URL?
+    private var artworkFileSerial = 0
     private var crossfadeTask: Task<Void, Never>?
     private var streamResolutionTask: Task<Void, Never>?
     private var tempoRestoreTask: Task<Void, Never>?
@@ -478,6 +490,7 @@ final class PlayerManager: ObservableObject {
         tempoRestoreTask = nil
         artworkPrefetchTask?.cancel()
         artworkPrefetchTask = nil
+        clearPendingArtworkFileSave()
         sleepTask?.cancel()
         sleepTask = nil
         sleepTimerEnd = nil
@@ -1412,6 +1425,7 @@ final class PlayerManager: ObservableObject {
             nowPlayingArtworkFileName = nil
             nowPlayingArtworkURL = nil
             nowPlayingArtworkLoadingURL = nil
+            clearPendingArtworkFileSave()
             lastWidgetElapsed = nil
             nowPlayingAnimatedArtwork.removeAll()
             nowPlayingAnimatedArtworkIDs.removeAll()
@@ -1468,6 +1482,7 @@ final class PlayerManager: ObservableObject {
             nowPlayingArtworkFileName = nil
             nowPlayingArtworkURL = nil
             nowPlayingArtworkLoadingURL = nil
+            clearPendingArtworkFileSave()
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             return
         }
@@ -1478,18 +1493,26 @@ final class PlayerManager: ObservableObject {
             return
         }
 
-        nowPlayingArtworkURL = artworkURL
-        nowPlayingArtwork = nil
-        nowPlayingArtworkImage = nil
-        nowPlayingArtworkFileName = nil
+        // Keep the live cover and any finished widget file when only playback
+        // state changed. Only a new artwork URL resets them.
+        if nowPlayingArtworkURL != artworkURL {
+            clearPendingArtworkFileSave()
+            nowPlayingArtworkURL = artworkURL
+            nowPlayingArtwork = nil
+            nowPlayingArtworkImage = nil
+            nowPlayingArtworkFileName = nil
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
         // Hand the widget a cover immediately from the decoded cache instead
-        // of leaving it empty until the network round trip finishes.
-        if let cached = ArtworkImageCache.shared.image(for: artworkURL)
+        // of leaving it empty until the network round trip finishes. The
+        // encode and blur run off the main actor.
+        if nowPlayingArtworkFileName == nil,
+           artworkFileTargetURL != artworkURL,
+           let cached = ArtworkImageCache.shared.image(for: artworkURL)
             ?? ArtworkImageCache.shared.card(for: artworkURL)
             ?? ArtworkImageCache.shared.thumbnail(for: artworkURL) {
-            nowPlayingArtworkFileName = SharedArtwork.saveNowPlaying(cached)
+            scheduleArtworkFileSave(cached, for: artworkURL)
         }
 
         if nowPlayingArtworkLoadingURL == artworkURL { return }
@@ -1507,13 +1530,52 @@ final class PlayerManager: ObservableObject {
                 else { return }
                 self.nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.nowPlayingArtworkImage = image
-                self.nowPlayingArtworkFileName = SharedArtwork.saveNowPlaying(image)
+                self.scheduleArtworkFileSave(image, for: artworkURL)
                 self.updateNowPlaying()
                 // A fresh cover file needs its own reload; elapsed-time
                 // gating would otherwise keep the old image on screen.
                 WidgetCenter.shared.reloadTimelines(ofKind: "MOTIFNowPlaying")
             }
         }.resume()
+    }
+
+    /// Encodes the widget's copy of the cover, including its blurred backdrop,
+    /// on a background worker. This used to block the main actor for every
+    /// song change and again when the network cover arrived. Only one job runs
+    /// at a time; a newer cover replaces a waiting job, so the newest image is
+    /// always the one left on disk.
+    private func scheduleArtworkFileSave(_ image: UIImage, for url: URL) {
+        artworkFileSerial &+= 1
+        artworkFileTargetURL = url
+        artworkFilePending = ArtworkFileJob(image: image, url: url, serial: artworkFileSerial)
+        guard artworkFileTask == nil else { return }
+        artworkFileTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.drainArtworkFileJobs()
+        }
+    }
+
+    private func drainArtworkFileJobs() async {
+        while let job = artworkFilePending {
+            artworkFilePending = nil
+            let name = await Task.detached(priority: .utility) {
+                SharedArtwork.saveNowPlaying(job.image)
+            }.value
+            guard job.serial == artworkFileSerial else { continue }
+            nowPlayingArtworkFileName = name
+            artworkFileTargetURL = nil
+            guard let current, current.artworkURL == job.url else { continue }
+            updatePlaybackSurfaces(for: current, reloadWidget: true)
+        }
+        artworkFileTask = nil
+    }
+
+    /// Drops waiting artwork writes and makes any write already in flight
+    /// stale, so it cannot change the now-playing snapshot for a newer track.
+    private func clearPendingArtworkFileSave() {
+        artworkFileSerial &+= 1
+        artworkFilePending = nil
+        artworkFileTargetURL = nil
     }
 
     @available(iOS 26.0, *)
@@ -1609,7 +1671,7 @@ final class PlayerManager: ObservableObject {
         return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
     }
 
-    private func updatePlaybackSurfaces(for track: Track) {
+    private func updatePlaybackSurfaces(for track: Track, reloadWidget: Bool = false) {
         let upcoming = upNextTracks.prefix(3).map {
             SharedNowPlaying.NextItem(
                 id: $0.id.uuidString,
@@ -1637,7 +1699,7 @@ final class PlayerManager: ObservableObject {
         // Always persist the latest anchor. A seek should never be hidden by a
         // 15-second refresh gate; only the WidgetKit reload is throttled.
         SharedNowPlaying.save(snapshot)
-        if trackChanged || playbackChanged || elapsedChanged {
+        if reloadWidget || trackChanged || playbackChanged || elapsedChanged {
             WidgetCenter.shared.reloadTimelines(ofKind: "MOTIFNowPlaying")
         }
         lastWidgetTrackID = track.id

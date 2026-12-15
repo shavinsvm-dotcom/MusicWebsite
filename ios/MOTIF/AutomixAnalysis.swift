@@ -96,15 +96,38 @@ final class AutomixAnalysisStore {
 final class AutomixAnalysisService {
     static let shared = AutomixAnalysisService()
 
+    private struct CachedKey {
+        let path: String
+        let remoteID: String?
+        let value: String
+    }
+
     private let store = AutomixAnalysisStore.shared
     private var tasks: [String: Task<BeatGrid?, Never>] = [:]
     private var memory: [UUID: BeatGrid] = [:]
+    private var keys: [UUID: CachedKey] = [:]
+
+    /// Building the file identity key stats the audio file. That stat is
+    /// cached per row and file path. The 0.25 s crossfade check runs on the
+    /// main actor, and a missing grid used to repeat the stat four times a
+    /// second for both the current song and the next one.
+    private func key(for track: Track) -> String {
+        let path = track.mediaURL.path
+        if let cached = keys[track.id],
+           cached.path == path,
+           cached.remoteID == track.remoteID {
+            return cached.value
+        }
+        let value = AutomixAnalysisStore.key(for: track)
+        keys[track.id] = CachedKey(path: path, remoteID: track.remoteID, value: value)
+        return value
+    }
 
     func grid(for track: Track) -> BeatGrid? {
         if let cached = memory[track.id] {
             return cached
         }
-        guard let cached = store.grid(for: AutomixAnalysisStore.key(for: track)) else {
+        guard let cached = store.grid(for: key(for: track)) else {
             return nil
         }
         memory[track.id] = cached
@@ -114,11 +137,11 @@ final class AutomixAnalysisService {
     func analyze(_ track: Track) async -> BeatGrid? {
         guard track.mediaURL.isFileURL else { return nil }
 
-        let key = AutomixAnalysisStore.key(for: track)
+        let gridKey = key(for: track)
         if let cached = grid(for: track) {
             return cached
         }
-        if let existing = tasks[key] {
+        if let existing = tasks[gridKey] {
             return await existing.value
         }
 
@@ -127,12 +150,12 @@ final class AutomixAnalysisService {
         let task = Task {
             await AudioBeatAnalyzer.analyze(url: url, duration: duration)
         }
-        tasks[key] = task
+        tasks[gridKey] = task
 
         let result = await task.value
-        tasks[key] = nil
+        tasks[gridKey] = nil
         if let result {
-            store.store(result, for: key)
+            store.store(result, for: gridKey)
             memory[track.id] = result
         }
         return result
