@@ -167,6 +167,21 @@ struct RootView: View {
                     case .lyrics:
                         if let track = player.current ?? library.tracks.first {
                             lyricsPreview = track
+#if DEBUG
+                            if DemoMode.isEnabled {
+                                // Park playback inside the long word on the first
+                                // line so the captured sheet always shows the
+                                // karaoke fill and glow, even when the simulator
+                                // starts the audio clock slowly. The second seek
+                                // covers an item that was not ready for the first.
+                                player.seek(to: 7.0)
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 600_000_000)
+                                    guard player.current?.id == track.id else { return }
+                                    player.seek(to: 7.0)
+                                }
+                            }
+#endif
                         }
                     case .player:
                         showNowPlaying = true

@@ -358,6 +358,11 @@ jobs:
           shot library
           launch lyrics
           shot lyrics
+          # A second frame a few seconds later catches the karaoke word even
+          # when the first launch is slow to draw the sheet.
+          stage "lyrics later"
+          sleep 4
+          shot lyrics-late
           launch player
           shot player
           launch settings
