@@ -110,6 +110,8 @@ final class LinerLyricsCanvasView: UIView {
         var sideInset: CGFloat { CGFloat(spec.pageMargin) }
         var capsuleWidth: CGFloat { CGFloat(spec.capsuleWidth) }
         var capsuleGap: CGFloat { CGFloat(spec.capsuleGap) }
+        var capsuleHeight: CGFloat { CGFloat(spec.capsuleHeight) }
+        var capsuleTop: CGFloat { CGFloat(spec.capsuleTop) }
         var topInset: CGFloat { CGFloat(spec.topInset) }
         var activeScaleBoost: CGFloat { CGFloat(spec.activeScaleBoost) }
         var letterScaleBoost: CGFloat { CGFloat(spec.letterScaleBoost) }
