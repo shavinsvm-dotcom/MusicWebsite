@@ -205,10 +205,21 @@ private struct LyricPlayheadState: Equatable {
 /// One owner for how the lyric column moves, so the scroll, the stagger and
 /// the settle stay in step and the feel of the page is a single edit.
 private enum LyricMotion {
-    /// Liner's glide curve.
+    /// Liner's weighty scroll landing, on a spring instead of a linear slide.
     static func glide(duration: Double) -> Animation {
-        .timingCurve(0.86, 0, 0.2, 1, duration: duration)
+        .spring(
+            response: min(max(duration, 0.42), 0.68),
+            dampingFraction: 0.86
+        )
     }
+
+    /// Background rows shrink and dim on their own spring when a line ends
+    /// or becomes current.
+    static let backgroundSpring = Animation.spring(response: 0.42, dampingFraction: 0.82)
+
+    /// Liner draws inactive lines at 75% size and about 30% brightness.
+    static let backgroundScale: CGFloat = 0.75
+    static let backgroundOpacity: Double = 0.30
 
     static let glideDuration: Double = 0.78
     static let shortestGlide: Double = 0.22
@@ -796,6 +807,18 @@ struct LyricsView: View {
                         .animation(reduceMotion ? nil : LyricMotion.capsuleSpring, value: isActive)
 
                     lyricLineView(line, isActive: isActive)
+                        // Inactive lines are smaller and darker like Liner's
+                        // canvas. This is a drawing transform, so the exact
+                        // old text typography and row layout never change.
+                        .scaleEffect(
+                            isActive ? 1 : LyricMotion.backgroundScale,
+                            anchor: .leading
+                        )
+                        .opacity(isActive ? 1 : LyricMotion.backgroundOpacity)
+                        .animation(
+                            reduceMotion ? nil : LyricMotion.backgroundSpring,
+                            value: isActive
+                        )
                         // The sung line pops through a drawing transform, so
                         // the bounce never changes the row's layout size and
                         // the column never reflows or jumps.
@@ -881,7 +904,7 @@ struct LyricsView: View {
                 .font(.system(size: fontSize, weight: weight, design: .serif))
                 .tracking(-0.35)
                 .lineSpacing(6)
-                .foregroundColor(.white.opacity(isActive ? 1 : 0.38))
+                .foregroundColor(.white)
         }
     }
 

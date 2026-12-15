@@ -60,6 +60,7 @@ struct KaraokeLine: View {
                     KaraokeWordFill(
                         text: piece.text,
                         progress: Self.progress(for: piece, time: time),
+                        glow: reduceMotion ? 0 : Self.glow(for: piece, time: time),
                         fontSize: fontSize,
                         weight: weight
                     )
@@ -98,6 +99,20 @@ struct KaraokeLine: View {
             end: piece.end
         )
     }
+
+    /// Liner's word glow: brightest while the word is sung, then a short
+    /// fade after it ends. Upcoming and long-finished words stay dark.
+    private static func glow(for piece: Piece, time: Double) -> Double {
+        switch KaraokeTiming.phase(start: piece.start, end: piece.end, time: time) {
+        case .upcoming, .finished:
+            return 0
+        case .live(let liveTime):
+            if liveTime <= piece.end {
+                return 0.35 + 0.65 * progress(for: piece, time: liveTime)
+            }
+            return max(0, min(1, 1 - (liveTime - piece.end) / KaraokeTiming.glowTail))
+        }
+    }
 }
 
 /// One word drawn as a dim base and a bright copy clipped to the sung part.
@@ -106,11 +121,18 @@ struct KaraokeLine: View {
 private struct KaraokeWordFill: View, Equatable {
     let text: String
     let progress: Double
+    let glow: Double
     let fontSize: CGFloat
     let weight: Font.Weight
 
+    /// Liner's word pop and halo around the part that is being sung.
+    private static let scaleBoost: Double = 0.05
+    private static let glowAlpha: Double = 0.58
+    private static let glowRadius: CGFloat = 9
+
     var body: some View {
         let clamped = min(max(progress, 0), 1)
+        let energy = min(max(glow, 0), 1)
 
         ZStack(alignment: .leading) {
             word
@@ -121,6 +143,15 @@ private struct KaraokeWordFill: View, Equatable {
                     Rectangle()
                         .scaleEffect(x: max(clamped, 0.001), anchor: .leading)
                 }
+                .shadow(
+                    color: .white.opacity(Self.glowAlpha * energy),
+                    radius: Self.glowRadius
+                )
+                .opacity(clamped > 0 ? 1 : 0)
+                .scaleEffect(
+                    CGFloat(1 + Self.scaleBoost * energy),
+                    anchor: .center
+                )
         }
         .fixedSize()
         .accessibilityHidden(true)
@@ -135,6 +166,7 @@ private struct KaraokeWordFill: View, Equatable {
     static func == (lhs: KaraokeWordFill, rhs: KaraokeWordFill) -> Bool {
         lhs.text == rhs.text
             && lhs.progress == rhs.progress
+            && lhs.glow == rhs.glow
             && lhs.fontSize == rhs.fontSize
             && lhs.weight == rhs.weight
     }
