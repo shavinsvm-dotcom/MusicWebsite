@@ -196,6 +196,148 @@ enum LyricsParser {
     }
 }
 
+private struct LyricPlayheadState: Equatable {
+    var line: Int?
+
+    static let none = LyricPlayheadState(line: nil)
+}
+
+/// One owner for how the lyric column moves, so the scroll, the stagger and
+/// the settle stay in step and the feel of the page is a single edit.
+private enum LyricMotion {
+    /// Liner's glide curve.
+    static func glide(duration: Double) -> Animation {
+        .timingCurve(0.86, 0, 0.2, 1, duration: duration)
+    }
+
+    static let glideDuration: Double = 0.78
+    static let shortestGlide: Double = 0.22
+    /// A glide covers this share of the line's own sung duration.
+    static let glideShare: Double = 0.6
+
+    static let capsuleSpring = Animation
+        .interpolatingSpring(mass: 1, stiffness: 240, damping: 18, initialVelocity: 0)
+
+    /// The pop of the sung line. The settle tests use the same spring, so the
+    /// view and the tests agree on the bounce.
+    static let activeSpring = Animation.spring(
+        response: LyricSettle.activeSpring.response,
+        dampingFraction: LyricSettle.activeSpring.dampingFraction
+    )
+
+    /// One spring for the line gaps. It is wider than the row travel, so the
+    /// space opens under the column and closes as the scroll lands.
+    static let spreadSpring = Animation.spring(
+        response: LyricSettle.gapSpring.response,
+        dampingFraction: LyricSettle.gapSpring.dampingFraction
+    )
+}
+
+/// One line-by-line settle. The lyric rows cancel the scroll's own move and
+/// then travel to the new line on their own damped spring. Lines further along
+/// the scroll direction leave later, so the column stretches into the move,
+/// settles line by line and overshoots a little before it comes to rest.
+private struct LyricGlide: Equatable {
+    let serial: Int
+    let anchor: Int
+    let delta: CGFloat
+    let gap: Double
+
+    /// How many rows behind the scroll anchor this row is. The pure settle
+    /// model owns the cap so the view and the tests agree on the stagger.
+    func steps(for index: Int) -> Int {
+        LyricSettle.steps(index: index, anchor: anchor, delta: Double(delta))
+    }
+
+    /// The same damped spring on every row, with a delay that grows for the
+    /// rows further along the scroll direction.
+    func settleAnimation(for index: Int) -> Animation {
+        let spring = LyricSettle.spring(distance: steps(for: index), gap: gap)
+        return .spring(response: spring.response, dampingFraction: spring.dampingFraction)
+            .delay(spring.delay)
+    }
+
+    /// Long enough for the slowest row to finish its overshoot, so clearing the
+    /// two offsets afterwards cannot snap a row that is still moving.
+    var settleTime: Double {
+        LyricSettle.settleTime(
+            spring: LyricSettle.spring(distance: LyricSettle.maxSteps, gap: gap)
+        )
+    }
+}
+
+/// Facts owned by the drag gesture. They sit in a reference box, not SwiftUI
+/// state, so a scroll frame or a finger move never redraws the lyric list.
+private final class LyricGestureState {
+    var freeScrollOffset: CGFloat?
+    var lastDragActivity = Date.distantPast
+    var isDragging = false
+    /// Identifies the one follow-resume timer. A cancelled timer that wakes
+    /// late must not clear the reference to a newer timer.
+    var followResumeToken = 0
+}
+
+private struct LyricRowFrameKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private struct LyricViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct LyricContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// The column's top relative to the visible scroll view. While follow is off,
+/// this is the only state that changes as the user scrolls.
+private struct LyricScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Keeps the per-row spring scoped to this row's own travel offset. Applying
+/// `.animation(_:value:)` beside the cancel offset would give the cancel
+/// offset the row's spring too, so it could no longer track the scroll.
+private struct LyricRowTravel: ViewModifier {
+    let offset: CGFloat
+    let animation: Animation?
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: offset)
+            .animation(animation, value: offset)
+    }
+}
+
+/// The gap offset has its own spring, separate from the row travel, so the
+/// spacing can open and close on a different curve.
+private struct LyricRowSpread: ViewModifier {
+    let offset: CGFloat
+    let animation: Animation?
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: offset)
+            .animation(animation, value: offset)
+    }
+}
+
 struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -204,17 +346,46 @@ struct LyricsView: View {
 
     let track: Track
 
-    @StateObject private var lyricsHandle = LyricsRendererHandle()
+    /// Liner's free-scroll window before follow comes back on its own.
+    private static let freeScrollWindow: Double = 6
 
+    @State private var playhead = LyricPlayheadState.none
+    @State private var followsPlayback = true
     @State private var showFinder = false
     @State private var contentRevealed = false
     /// The pre-blurred cover from the player cache. It is drawn as a plain
     /// image, so the lyric sheet never runs a live full-screen blur.
     @State private var backdropImage: UIImage?
     @State private var selectedDetent: PresentationDetent = .large
+    /// A follow glide cancels the scroll's own move and puts each row on its
+    /// own spring. The two offsets always sum to zero at rest.
+    @State private var scrollCancel: CGFloat = 0
+    @State private var rowTravel: CGFloat = 0
+    /// Extra row space while the column moves. It starts at each glide and
+    /// springs back to zero, so the gaps open around the sung line.
+    @State private var rowSpread: CGFloat = 0
+    @State private var spreadResetTask: Task<Void, Never>?
+    @State private var glide: LyricGlide?
+    @State private var glideSerial = 0
+    @State private var glideResetTask: Task<Void, Never>?
+    @State private var followResumeTask: Task<Void, Never>?
+    /// Free scroll position, drag activity and finger state live in a
+    /// reference box, so scrolling or dragging never writes SwiftUI state and
+    /// never redraws the whole sheet.
+    @State private var gesture = LyricGestureState()
+    @State private var followPausedByDrag = false
+    /// A resume that lands in an instrumental has no line to scroll to. The
+    /// measured position waits here for the next sung line.
+    @State private var pendingResumeOffset: CGFloat?
+    /// Row frames in the column's own space. They do not move with the scroll,
+    /// so measuring them cannot feed the glide back into itself.
+    @State private var rowFrames: [Int: CGRect] = [:]
+    @State private var viewportHeight: CGFloat = 0
+    @State private var contentHeight: CGFloat = 0
+    @State private var lastScrollLine: Int?
     /// Positive values show each line later, for lyric files that run ahead.
     @State private var timingDelay: Double = 0
-    /// The tapped row on the untimed sheet. It keeps the same pop and open
+    /// The tapped row on the untimed sheet. It gets the same pop and open
     /// gaps as a sung line, but there is no playback time to seek to.
     @State private var plainFocus: Int?
 
@@ -230,64 +401,169 @@ struct LyricsView: View {
     }
 
     var body: some View {
-        // Resolve the row and its parsed lyrics once per body pass.
+        // Resolve the row and its parsed lyrics once per body pass. The old
+        // path rebuilt the cache key for every branch, badge and helper call.
         let track = currentTrack
         let document = LyricsDocumentCache.document(for: track)
-        let activePlayer = player
 
         NavigationStack {
-            VStack(spacing: 0) {
-                header(track: track, document: document)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header(track: track, document: document)
+                            // The header belongs to the same column, so it
+                            // resists and settles with the lines instead of
+                            // sliding ahead of them on the scroll's curve.
+                            .modifier(
+                                LyricRowTravel(
+                                    offset: rowTravel,
+                                    animation: glide?.settleAnimation(for: -1)
+                                )
+                            )
+                            .modifier(
+                                LyricRowSpread(
+                                    offset: spreadOffset(for: -1),
+                                    animation: glide == nil ? nil : LyricMotion.spreadSpring
+                                )
+                            )
+                            .offset(y: scrollCancel)
+
+                        if document.lines.isEmpty {
+                            emptyState
+                        } else if document.isSynced {
+                            syncedLyrics(document)
+                        } else {
+                            plainLyrics(document)
+                        }
+                    }
                     .padding(.horizontal, 24)
                     .padding(.top, 8)
-                    .padding(.bottom, 12)
-
-                if document.lines.isEmpty {
-                    ScrollView {
-                        emptyState
-                            .padding(.horizontal, 24)
-                            .padding(.top, 8)
-                            .padding(.bottom, 100)
-                    }
-                    .scrollIndicators(.hidden)
-                } else if document.isSynced {
-                    // One Core Graphics canvas draws the whole lyric column:
-                    // cached static line bitmaps, the live karaoke line,
-                    // Liner's staggered scroll glides, edge fog and the drag
-                    // and tap gestures. No SwiftUI row or letter views sit in
-                    // the per-frame path.
-                    LinerLyricsView(
-                        document: document,
-                        trackID: track.id,
-                        delay: timingDelay,
-                        reduceMotion: reduceMotion,
-                        isPlaying: activePlayer.isPlaying,
-                        handle: lyricsHandle,
-                        timeProvider: {
-                            (activePlayer.liveElapsed, activePlayer.isPlaying)
-                        },
-                        onSeek: { seconds in
-                            guard activePlayer.current?.id == track.id else { return }
-                            activePlayer.seek(to: max(0, seconds))
+                    .padding(.bottom, 120)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear
+                                .preference(
+                                    key: LyricContentHeightKey.self,
+                                    value: proxy.size.height
+                                )
+                                .preference(
+                                    key: LyricScrollOffsetKey.self,
+                                    value: -proxy.frame(in: .named("lyricsViewport")).minY
+                                )
                         }
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("lyrics.canvas")
-                } else {
-                    ScrollView {
-                        plainLyrics(document)
-                            .padding(.horizontal, 24)
-                            .padding(.top, 4)
-                            .padding(.bottom, 100)
+                    .coordinateSpace(name: "lyricsContent")
+                    .onPreferenceChange(LyricRowFrameKey.self) { frames in
+                        // Offsets move the measured frame, so only trust the
+                        // rows when the column is at rest.
+                        guard glide == nil, scrollCancel == 0, rowTravel == 0, rowSpread == 0 else { return }
+                        guard frames != rowFrames else { return }
+                        rowFrames = frames
                     }
-                    .scrollIndicators(.hidden)
+                    .onPreferenceChange(LyricContentHeightKey.self) { height in
+                        guard height != contentHeight else { return }
+                        contentHeight = height
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .coordinateSpace(name: "lyricsViewport")
+                .background(lyricsBackdrop(for: track))
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: LyricViewportHeightKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                )
+                .onPreferenceChange(LyricViewportHeightKey.self) { height in
+                    guard height != viewportHeight else { return }
+                    let hadHeight = viewportHeight > 0
+                    viewportHeight = height
+                    // A detent change moves the centre without moving the rows;
+                    // start the next follow with a clean native glide.
+                    if hadHeight {
+                        resetFollowOffsets()
+                        lastScrollLine = nil
+                    }
+                }
+                .onPreferenceChange(LyricScrollOffsetKey.self) { offset in
+                    // The position is recorded in the gesture box, not in
+                    // SwiftUI state, so free scrolling does not redraw the sheet.
+                    guard !followsPlayback else { return }
+                    gesture.freeScrollOffset = offset
+                }
+                // Live outside the scrolling content so the clock keeps
+                // working when the active line is far from the top.
+                .overlay(alignment: .topLeading) {
+                    LyricsPlayhead(
+                        timestamps: document.lines.compactMap { $0.timestamp },
+                        delay: timingDelay
+                    ) { next in
+                        guard next != playhead else { return }
+                        playhead = next
+                    }
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { _ in
+                            guard document.isSynced else { return }
+                            if followsPlayback {
+                                followsPlayback = false
+                                followPausedByDrag = true
+                                pendingResumeOffset = nil
+                                resetFollowOffsets()
+                            }
+                            guard followPausedByDrag else { return }
+                            gesture.isDragging = true
+                            gesture.lastDragActivity = Date()
+                            scheduleFollowResume()
+                        }
+                        .onEnded { _ in
+                            guard followPausedByDrag, !followsPlayback else { return }
+                            gesture.isDragging = false
+                            gesture.lastDragActivity = Date()
+                            scheduleFollowResume()
+                        }
+                )
+                .task {
+                    // The first layout pass must exist before scrolling to a
+                    // line in the middle of the song.
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    advanceLyrics(to: playhead.line, proxy: proxy, animated: false)
+                }
+                .onChange(of: playhead.line) { _ in
+                    let fromOffset = pendingResumeOffset
+                    pendingResumeOffset = nil
+                    advanceLyrics(
+                        to: playhead.line,
+                        proxy: proxy,
+                        animated: true,
+                        fromOffset: fromOffset
+                    )
+                }
+                .onChange(of: followsPlayback) { follows in
+                    guard follows else { return }
+                    cancelFollowResume()
+                    gesture.isDragging = false
+                    // Resuming after any free scroll (a drag or the toolbar
+                    // toggle) starts from the measured scroll position, so the
+                    // first move still settles on the row springs.
+                    let fromOffset = gesture.freeScrollOffset
+                    gesture.freeScrollOffset = nil
+                    followPausedByDrag = false
+                    guard playhead.line != nil else {
+                        pendingResumeOffset = fromOffset
+                        return
+                    }
+                    advanceLyrics(
+                        to: playhead.line,
+                        proxy: proxy,
+                        animated: true,
+                        fromOffset: fromOffset
+                    )
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topLeading) {
-                LyricsWakeObserver(handle: lyricsHandle)
-            }
-            .background(lyricsBackdrop(for: track))
             .navigationTitle("Lyrics")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
@@ -326,12 +602,11 @@ struct LyricsView: View {
                 if document.isSynced {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            lyricsHandle.setFollowing(!lyricsHandle.isFollowing)
+                            setFollowing(!followsPlayback)
                         } label: {
-                            Image(systemName: lyricsHandle.isFollowing ? "location.fill" : "location.slash")
+                            Image(systemName: followsPlayback ? "location.fill" : "location.slash")
                         }
-                        .accessibilityLabel(lyricsHandle.isFollowing ? "Stop following lyrics" : "Follow lyrics")
-                        .accessibilityIdentifier("lyrics.follow")
+                        .accessibilityLabel(followsPlayback ? "Stop following lyrics" : "Follow lyrics")
                     }
                 }
 
@@ -345,6 +620,14 @@ struct LyricsView: View {
         .presentationDetents([.medium, .large], selection: $selectedDetent)
         .onAppear {
             withAnimation(.easeOut(duration: 0.55)) { contentRevealed = true }
+        }
+        .onDisappear {
+            glideResetTask?.cancel()
+            glideResetTask = nil
+            cancelFollowResume()
+            spreadResetTask?.cancel()
+            spreadResetTask = nil
+            gesture.isDragging = false
         }
         .task(id: track.id) {
             timingDelay = LyricsTiming.delay(for: track.id)
@@ -462,6 +745,7 @@ struct LyricsView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
         }
+        .padding(.bottom, 24)
     }
 
     private func syncBadge(_ document: LyricsDocument) -> String? {
@@ -498,6 +782,109 @@ struct LyricsView: View {
             }
     }
 
+    private func syncedLyrics(_ document: LyricsDocument) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                let isActive = index == playhead.line
+                let settle = glide?.settleAnimation(for: index)
+
+                HStack(alignment: .top, spacing: 12) {
+                    Capsule()
+                        .fill(isActive ? Color.white.opacity(0.92) : Color.clear)
+                        .frame(width: 2, height: isActive ? 25 : 0)
+                        .padding(.top, 4)
+                        .animation(reduceMotion ? nil : LyricMotion.capsuleSpring, value: isActive)
+
+                    lyricLineView(line, isActive: isActive)
+                        // The sung line pops through a drawing transform, so
+                        // the bounce never changes the row's layout size and
+                        // the column never reflows or jumps.
+                        .scaleEffect(
+                            isActive && !reduceMotion
+                                ? 1 + CGFloat(LyricSettle.activeScaleBoost)
+                                : 1,
+                            anchor: .leading
+                        )
+                        .animation(
+                            reduceMotion ? nil : LyricMotion.activeSpring,
+                            value: isActive
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 10)
+                // Measured before any glide offset is applied, so the stored
+                // top is the row's real place in the column.
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: LyricRowFrameKey.self,
+                            value: [line.id: proxy.frame(in: .named("lyricsContent"))]
+                        )
+                    }
+                )
+                // The scroll moves the whole column; the cancel offset outside
+                // the row spring removes that move, and `rowTravel` puts each
+                // line back on its own spring so every line settles at its own
+                // time.
+                .modifier(LyricRowTravel(offset: rowTravel, animation: settle))
+                .modifier(
+                    LyricRowSpread(
+                        offset: spreadOffset(for: index),
+                        animation: glide == nil ? nil : LyricMotion.spreadSpring
+                    )
+                )
+                .offset(y: scrollCancel)
+                .opacity(contentRevealed ? 1 : 0)
+                .offset(y: contentRevealed ? 0 : 9)
+                .animation(
+                    reduceMotion
+                        ? nil
+                        : .interpolatingSpring(stiffness: 150, damping: 16)
+                            .delay(min(Double(index) * 0.012, 0.36)),
+                    value: contentRevealed
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    seek(to: line)
+                }
+                .id(line.id)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func seek(to line: LyricLine) {
+        guard let timestamp = line.timestamp,
+              player.current?.id == currentTrack.id
+        else { return }
+        player.seek(to: max(0, timestamp))
+    }
+
+    /// The active word-synced line is drawn one word at a time, and each word
+    /// one letter at a time, so letters fill and glow as they are sung.
+    /// Untimed and inactive lines stay a single Text.
+    @ViewBuilder
+    private func lyricLineView(_ line: LyricLine, isActive: Bool) -> some View {
+        let fontSize: CGFloat = 29
+        let weight: Font.Weight = .semibold
+
+        if isActive, !line.words.isEmpty {
+            KaraokeLine(
+                line: line,
+                delay: timingDelay,
+                fontSize: fontSize,
+                weight: weight,
+                lineSpacing: 6
+            )
+        } else {
+            Text(line.text)
+                .font(.system(size: fontSize, weight: weight, design: .serif))
+                .tracking(-0.35)
+                .lineSpacing(6)
+                .foregroundColor(.white.opacity(isActive ? 1 : 0.38))
+        }
+    }
+
     private func plainLyrics(_ document: LyricsDocument) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
@@ -512,10 +899,12 @@ struct LyricsView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
         }
+        .padding(.top, 4)
     }
 
     /// One untimed row. The tapped row pops on the active spring and the gaps
-    /// around it open and close on the gap spring.
+    /// around it open and close on the gap spring, so plain lyrics get the
+    /// same weight as a sung line without a playback clock.
     private func plainLyricRow(_ line: LyricLine, index: Int) -> some View {
         let isFocused = plainFocus == index
         let steps = LyricSettle.spreadSteps(index: index, anchor: 0)
@@ -525,16 +914,8 @@ struct LyricsView: View {
         let focusScale: CGFloat = isFocused && !reduceMotion
             ? 1 + CGFloat(LyricSettle.activeScaleBoost)
             : 1
-        let activeSpring = Animation.spring(
-            response: LyricSettle.activeSpring.response,
-            dampingFraction: LyricSettle.activeSpring.dampingFraction
-        )
-        let spreadSpring = Animation.spring(
-            response: LyricSettle.gapSpring.response,
-            dampingFraction: LyricSettle.gapSpring.dampingFraction
-        )
-        let activeAnimation = reduceMotion ? nil : activeSpring
-        let spreadAnimation = reduceMotion ? nil : spreadSpring
+        let activeAnimation = reduceMotion ? nil : LyricMotion.activeSpring
+        let spreadAnimation = reduceMotion ? nil : LyricMotion.spreadSpring
 
         return Text(line.text)
             .font(.system(size: 25, weight: .regular, design: .serif))
@@ -564,6 +945,7 @@ struct LyricsView: View {
 
     /// Plain lyrics have no clock to follow, so every row lifts in on the
     /// same spring when the sheet opens and the tapped row pops afterwards.
+    /// The rows are separate views, so each one can overshoot and rest alone.
     private func plainSettleAnimation(for index: Int) -> Animation? {
         guard !reduceMotion else { return nil }
         let spring = LyricSettle.spring(distance: index, gap: 2.5)
@@ -609,22 +991,341 @@ struct LyricsView: View {
         }
         .padding(.top, 4)
     }
+
+    /// The one path that advances the highlight. It scrolls the active row to
+    /// the centre and arms the row springs from the same measured distance, so
+    /// no caller repeats the motion setup.
+    private func advanceLyrics(
+        to line: Int?,
+        proxy: ScrollViewProxy,
+        animated: Bool,
+        fromOffset: CGFloat? = nil
+    ) {
+        guard followsPlayback,
+              let line,
+              document.lines.indices.contains(line)
+        else { return }
+
+        let id = document.lines[line].id
+
+        guard animated, !reduceMotion else {
+            resetFollowOffsets()
+            proxy.scrollTo(id, anchor: .center)
+            lastScrollLine = line
+            return
+        }
+
+        let duration = glideDuration(for: line)
+        let delta = settleDelta(to: line, fromOffset: fromOffset)
+
+        if delta != 0 {
+            glideResetTask?.cancel()
+            glideSerial &+= 1
+            let motion = LyricGlide(
+                serial: glideSerial,
+                anchor: line,
+                delta: delta,
+                gap: lineGap(for: line)
+            )
+            glide = motion
+            // The row spring lives in each row's own animation modifier, so
+            // changing the value here starts every line on its own settle.
+            rowTravel -= delta
+            armSpread(serial: motion.serial, duration: duration)
+            withAnimation(LyricMotion.glide(duration: duration)) {
+                // The same transaction animates the scroll and the matching
+                // offset, so the rows move only by their springs while the
+                // header still glides on Liner's curve.
+                scrollCancel += delta
+                proxy.scrollTo(id, anchor: .center)
+            }
+            scheduleGlideReset(for: motion)
+        } else {
+            // The scroll may not move (the last lines clamp at the bottom, a
+            // seek jumps, or the target is already centred). The gaps still
+            // open and close around the new sung line.
+            resetFollowOffsets()
+            glideSerial &+= 1
+            let motion = LyricGlide(
+                serial: glideSerial,
+                anchor: line,
+                delta: 0,
+                gap: lineGap(for: line)
+            )
+            glide = motion
+            armSpread(serial: motion.serial, duration: duration)
+            withAnimation(LyricMotion.glide(duration: duration)) {
+                proxy.scrollTo(id, anchor: .center)
+            }
+            scheduleGlideReset(for: motion)
+        }
+
+        lastScrollLine = line
+    }
+
+    /// The actual scroll distance to the new line. Normal line changes use the
+    /// previous target; a resume after free scrolling starts from the measured
+    /// scroll position, which can be anywhere in the song.
+    private func settleDelta(to line: Int, fromOffset: CGFloat?) -> CGFloat {
+        guard viewportHeight > 0,
+              contentHeight > 0,
+              let toFrame = rowFrames[document.lines[line].id]
+        else { return 0 }
+
+        let maxOffset = max(0, contentHeight - viewportHeight)
+        let center = viewportHeight / 2
+        let toOffset = min(max(toFrame.midY - center, 0), maxOffset)
+
+        let from: CGFloat
+        if let fromOffset {
+            from = fromOffset
+        } else {
+            guard let previous = lastScrollLine,
+                  previous != line,
+                  document.lines.indices.contains(previous),
+                  let fromFrame = rowFrames[document.lines[previous].id]
+            else { return 0 }
+            from = min(max(fromFrame.midY - center, 0), maxOffset)
+        }
+
+        let delta = toOffset - from
+
+        // A normal seek across the screen is a jump, not a line change; the
+        // native glide is calmer there than a very fast spring. A resume after
+        // a manual scroll must always settle, however far the user travelled.
+        if fromOffset == nil {
+            guard abs(delta) <= viewportHeight else { return 0 }
+        }
+        return abs(delta) > 0.5 ? delta : 0
+    }
+
+    private func setFollowing(_ follows: Bool) {
+        guard follows != followsPlayback else { return }
+        cancelFollowResume()
+        if follows {
+            gesture.isDragging = false
+            followsPlayback = true
+        } else {
+            gesture.isDragging = false
+            gesture.freeScrollOffset = nil
+            followPausedByDrag = false
+            pendingResumeOffset = nil
+            followsPlayback = false
+        }
+    }
+
+    private func cancelFollowResume() {
+        gesture.followResumeToken &+= 1
+        followResumeTask?.cancel()
+        followResumeTask = nil
+    }
+
+    /// Liner turns follow back on after six quiet seconds. One task watches
+    /// the last finger movement, so holding the finger down cannot resume
+    /// follow early and a cancelled gesture still recovers. The end of a
+    /// normal drag starts the six seconds from that moment.
+    private func scheduleFollowResume() {
+        guard followResumeTask == nil else { return }
+        gesture.followResumeToken &+= 1
+        let token = gesture.followResumeToken
+        followResumeTask = Task { @MainActor in
+            defer {
+                if gesture.followResumeToken == token { followResumeTask = nil }
+            }
+            while !Task.isCancelled {
+                guard followPausedByDrag, !followsPlayback else { return }
+                if gesture.isDragging {
+                    // A drag that never sends its end event releases after the
+                    // same quiet window. Waking four times a second here costs
+                    // nothing visible and never touches SwiftUI state.
+                    if Date().timeIntervalSince(gesture.lastDragActivity) >= Self.freeScrollWindow {
+                        gesture.isDragging = false
+                    }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    continue
+                }
+                let remaining = Self.freeScrollWindow
+                    - Date().timeIntervalSince(gesture.lastDragActivity)
+                if remaining <= 0 {
+                    // The onChange handler owns the scroll and the settle.
+                    followsPlayback = true
+                    return
+                }
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            }
+        }
+    }
+
+    private func glideDuration(for line: Int) -> Double {
+        // One scroll on Liner's curve. When lines come faster than the full
+        // glide, the scroll is capped to the time the line is actually sung
+        // so it is never still moving as the next line arrives.
+        guard let start = document.lines[line].timestamp else {
+            return LyricMotion.glideDuration
+        }
+        let next = line + 1 < document.lines.count
+            ? document.lines[line + 1].timestamp
+            : nil
+        guard let next, next > start else { return LyricMotion.glideDuration }
+        let share = (next - start) * LyricMotion.glideShare
+        return min(LyricMotion.glideDuration, max(LyricMotion.shortestGlide, share))
+    }
+
+    private func lineGap(for line: Int) -> Double {
+        guard let start = document.lines[line].timestamp else { return 2.5 }
+        let next = line + 1 < document.lines.count
+            ? document.lines[line + 1].timestamp
+            : nil
+        guard let next, next > start else { return 2.5 }
+        return next - start
+    }
+
+    /// Opens the gaps around the sung line on the row springs, then closes
+    /// them before the settle ends. One state change opens every gap; no row
+    /// gets its own timer.
+    private func armSpread(serial: Int, duration: Double) {
+        spreadResetTask?.cancel()
+        rowSpread = CGFloat(LyricSettle.spreadPoints)
+        let closeAfter = LyricSettle.gapCloseDelay(glideDuration: duration)
+        spreadResetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(closeAfter * 1_000_000_000))
+            guard !Task.isCancelled, serial == glideSerial else { return }
+            rowSpread = 0
+        }
+    }
+
+    /// Extra vertical space for this row. Rows above the sung line move up and
+    /// rows below move down, so the gaps between them stretch and spring back.
+    private func spreadOffset(for index: Int) -> CGFloat {
+        guard let anchor = glide?.anchor else { return 0 }
+        let steps = LyricSettle.spreadSteps(index: index, anchor: anchor)
+        return rowSpread * CGFloat(steps)
+    }
+
+    private func scheduleGlideReset(for motion: LyricGlide) {
+        glideResetTask?.cancel()
+        let serial = motion.serial
+        let seconds = motion.settleTime
+        glideResetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, serial == glideSerial else { return }
+            glide = nil
+            spreadResetTask?.cancel()
+            spreadResetTask = nil
+            clearFollowOffsets()
+        }
+    }
+
+    private func clearFollowOffsets() {
+        var transaction = Transaction()
+        transaction.animation = nil
+        withTransaction(transaction) {
+            scrollCancel = 0
+            rowTravel = 0
+            rowSpread = 0
+        }
+    }
+
+    private func resetFollowOffsets() {
+        glideResetTask?.cancel()
+        glideResetTask = nil
+        spreadResetTask?.cancel()
+        spreadResetTask = nil
+        glideSerial &+= 1
+        glide = nil
+        pendingResumeOffset = nil
+        clearFollowOffsets()
+    }
 }
 
-/// A tiny observer that wakes the canvas after a seek. It keeps the paused
-/// sheet free of timers without making the whole lyric screen redraw.
-private struct LyricsWakeObserver: View {
+/// Small invisible observer so the large lyric list does not redraw on every
+/// playback tick. It sleeps until the next line start, publishes only when the
+/// active line changes, and wakes again when playback pauses, seeks or shifts
+/// timing. No frame-by-frame polling while the text is steady.
+private struct LyricsPlayhead: View {
+    @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var progress: PlaybackProgress
-    let handle: LyricsRendererHandle
+
+    let timestamps: [Double]
+    let delay: Double
+    let onChange: (LyricPlayheadState) -> Void
+
+    @State private var nudge = 0
+    @State private var delivered = LyricPlayheadState.none
+    @State private var sample = LyricPlayheadSample()
+
+    /// A small head start, matched to the karaoke fill.
+    private static let lead: Double = 0.05
+    /// A forward jump bigger than normal 4 Hz tick lag is a seek.
+    private static let seekThreshold: Double = 0.6
+
+    private struct TaskKey: Equatable {
+        let timestamps: [Double]
+        let delay: Double
+        let nudge: Int
+        let seekSerial: Int
+    }
 
     var body: some View {
         Color.clear
             .frame(width: 1, height: 1)
             .allowsHitTesting(false)
-            .onChange(of: progress.seekSerial) { _ in
-                handle.wake()
+            .task(id: TaskKey(
+                timestamps: timestamps,
+                delay: delay,
+                nudge: nudge,
+                seekSerial: progress.seekSerial
+            )) {
+                await followLines()
+            }
+            .onChange(of: player.isPlaying) { _ in
+                nudge &+= 1
+            }
+            .onChange(of: progress.elapsed) { elapsed in
+                // Explicit seeks bump `seekSerial` and restart the wake loop
+                // exactly. Track loops and crossfades can also move the clock
+                // without a seek, so catch a backward move or a large forward
+                // jump here. The ordinary four samples a second are ignored
+                // without touching view state.
+                let previous = sample.elapsed
+                sample.elapsed = elapsed
+                guard let previous else {
+                    nudge &+= 1
+                    return
+                }
+                if !player.isPlaying
+                    || elapsed < previous - 0.01
+                    || elapsed - previous > Self.seekThreshold {
+                    nudge &+= 1
+                }
             }
     }
+
+    @MainActor
+    private func followLines() async {
+        while !Task.isCancelled {
+            let audioTime = player.liveElapsed
+            let time = audioTime + Self.lead - delay
+            let step = LyricLineClock.step(
+                timestamps: timestamps,
+                time: time,
+                isPlaying: player.isPlaying
+            )
+            let next = LyricPlayheadState(line: step.line)
+            if next != delivered {
+                delivered = next
+                onChange(next)
+            }
+            guard let wait = step.wait else { return }
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        }
+    }
+}
+
+/// Last published progress sample. It is a reference box so a 4 Hz progress
+/// tick can be compared with the previous one without redrawing the sheet.
+private final class LyricPlayheadSample {
+    var elapsed: Double?
 }
 
 /// Per-song lyric timing nudge, stored on this device. Most LRC files line up
