@@ -16,6 +16,15 @@ final class CatalogFeaturedModel: ObservableObject {
 
     private var hasLoaded = false
 
+    init() {
+        #if DEBUG
+        if DemoMode.isEnabled {
+            highlights = DemoMode.highlights
+            hasLoaded = true
+        }
+        #endif
+    }
+
     func loadIfNeeded() async {
         guard !hasLoaded else { return }
         await reload()
@@ -31,6 +40,16 @@ final class CatalogFeaturedModel: ObservableObject {
 
     func reload() async {
         guard !isLoading else { return }
+        #if DEBUG
+        if DemoMode.isEnabled {
+            highlights = DemoMode.highlights
+            hasLoaded = true
+            didFail = false
+            errorMessage = nil
+            isLoading = false
+            return
+        }
+        #endif
         isLoading = true
         didFail = false
         errorMessage = nil
@@ -208,7 +227,7 @@ struct CatalogView: View {
     /// this off the launch burst and limit it: downloading the whole shelf
     /// while the catalog was still parsing is what made first open fragile.
     private func prefetchPopularSongs() {
-        guard !startedPrefetch else { return }
+        guard !DemoMode.isEnabled, !startedPrefetch else { return }
         let tracks = Array(featured.tracks.prefix(2))
         guard !tracks.isEmpty else { return }
         startedPrefetch = true

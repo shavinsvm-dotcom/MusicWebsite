@@ -23,7 +23,7 @@ jobs:
     # Standard Intel macOS 26 image with Xcode 26. The arm64 macos-latest
     # pool has had long queues and 15-minute runner-acquisition cancels.
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: Check out repository
@@ -288,7 +288,9 @@ jobs:
         # Manual runs always capture. A push can request the same captures by
         # putting `[screenshots]` in its commit message, like `[smoke]` above.
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]'))
-        timeout-minutes: 18
+        # The Intel simulator build and first boot take about 18 minutes, then
+        # the five launches and captures need about a minute.
+        timeout-minutes: 30
         working-directory: ios
         run: |
           set -euo pipefail
