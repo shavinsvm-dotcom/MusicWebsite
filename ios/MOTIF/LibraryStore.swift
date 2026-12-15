@@ -108,6 +108,148 @@ final class LibraryStore: ObservableObject {
     }
 
 #if DEBUG
+    /// Word-timed lyrics for the first demo track. The second line spans ten
+    /// seconds, so a word is always filling and glowing around the screenshot
+    /// capture that happens a few seconds after launch.
+    private static let demoWordSyncedLyrics = """
+    version: "1.0"
+    lines:
+      - text: "Neon on the windshield"
+        start_ms: 0
+        end_ms: 3000
+        words:
+          - text: "Neon "
+            start_ms: 0
+            end_ms: 700
+          - text: "on "
+            start_ms: 700
+            end_ms: 1100
+          - text: "the "
+            start_ms: 1100
+            end_ms: 1600
+          - text: "windshield"
+            start_ms: 1600
+            end_ms: 3000
+      - text: "City breathing slow"
+        start_ms: 3000
+        end_ms: 13000
+        words:
+          - text: "City "
+            start_ms: 3000
+            end_ms: 6200
+          - text: "breathing "
+            start_ms: 6200
+            end_ms: 9400
+          - text: "slow"
+            start_ms: 9400
+            end_ms: 13000
+      - text: "We are just the headlights"
+        start_ms: 13000
+        end_ms: 19000
+        words:
+          - text: "We "
+            start_ms: 13000
+            end_ms: 13600
+          - text: "are "
+            start_ms: 13600
+            end_ms: 14400
+          - text: "just "
+            start_ms: 14400
+            end_ms: 15400
+          - text: "the "
+            start_ms: 15400
+            end_ms: 16400
+          - text: "headlights"
+            start_ms: 16400
+            end_ms: 19000
+      - text: "Learning where to go"
+        start_ms: 19000
+        end_ms: 24500
+        words:
+          - text: "Learning "
+            start_ms: 19000
+            end_ms: 20800
+          - text: "where "
+            start_ms: 20800
+            end_ms: 22100
+          - text: "to "
+            start_ms: 22100
+            end_ms: 23000
+          - text: "go"
+            start_ms: 23000
+            end_ms: 24500
+      - text: "Every empty highway"
+        start_ms: 24500
+        end_ms: 30500
+        words:
+          - text: "Every "
+            start_ms: 24500
+            end_ms: 26100
+          - text: "empty "
+            start_ms: 26100
+            end_ms: 27900
+          - text: "highway"
+            start_ms: 27900
+            end_ms: 30500
+      - text: "Turns into a song"
+        start_ms: 30500
+        end_ms: 36000
+        words:
+          - text: "Turns "
+            start_ms: 30500
+            end_ms: 32000
+          - text: "into "
+            start_ms: 32000
+            end_ms: 33500
+          - text: "a "
+            start_ms: 33500
+            end_ms: 34300
+          - text: "song"
+            start_ms: 34300
+            end_ms: 36000
+      - text: "Hold the night a little longer"
+        start_ms: 36000
+        end_ms: 43500
+        words:
+          - text: "Hold "
+            start_ms: 36000
+            end_ms: 37400
+          - text: "the "
+            start_ms: 37400
+            end_ms: 38400
+          - text: "night "
+            start_ms: 38400
+            end_ms: 40000
+          - text: "a "
+            start_ms: 40000
+            end_ms: 40800
+          - text: "little "
+            start_ms: 40800
+            end_ms: 42100
+          - text: "longer"
+            start_ms: 42100
+            end_ms: 43500
+      - text: "Let the city sing along"
+        start_ms: 43500
+        end_ms: 50000
+        words:
+          - text: "Let "
+            start_ms: 43500
+            end_ms: 44800
+          - text: "the "
+            start_ms: 44800
+            end_ms: 45800
+          - text: "city "
+            start_ms: 45800
+            end_ms: 47300
+          - text: "sing "
+            start_ms: 47300
+            end_ms: 48700
+          - text: "along"
+            start_ms: 48700
+            end_ms: 50000
+    """
+
     /// One local, silent, lyric-bearing track so simulator screenshots have
     /// deterministic content without network access or imports.
     private func seedDemoLibraryIfNeeded() {
@@ -135,12 +277,15 @@ final class LibraryStore: ObservableObject {
                 source: .local,
                 lyrics: index == 0 ? """
                 [00:00.00]Neon on the windshield
-                [00:10.00]City breathing slow
-                [00:20.00]We are just the headlights
-                [00:30.00]Learning where to go
-                [00:40.00]Every empty highway
-                [00:50.00]Turns into a song
+                [00:03.00]City breathing slow
+                [00:13.00]We are just the headlights
+                [00:19.00]Learning where to go
+                [00:24.50]Every empty highway
+                [00:30.50]Turns into a song
+                [00:36.00]Hold the night a little longer
+                [00:43.50]Let the city sing along
                 """ : "",
+                lyricsFile: index == 0 ? Self.demoWordSyncedLyrics : nil,
                 lyricsSource: index == 0 ? .manual : nil
             )
             tracks.insert(track, at: 0)

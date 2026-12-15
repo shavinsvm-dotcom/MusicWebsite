@@ -285,7 +285,9 @@ jobs:
           cat audit/report.txt >> "$GITHUB_STEP_SUMMARY"
 
       - name: Capture simulator screenshots
-        if: github.event_name == 'workflow_dispatch'
+        # Manual runs always capture. A push can request the same captures by
+        # putting `[screenshots]` in its commit message, like `[smoke]` above.
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[screenshots]'))
         timeout-minutes: 18
         working-directory: ios
         run: |

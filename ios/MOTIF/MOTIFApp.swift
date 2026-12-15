@@ -5,7 +5,11 @@ struct MOTIFApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
-        LaunchTrace.start()
+        // The screenshot job stops each launch after a few seconds, which is
+        // not a crash and must not raise the previous-launch alert next time.
+        if !DemoMode.isEnabled {
+            LaunchTrace.start()
+        }
         MotifHaptics.prepare()
     }
 

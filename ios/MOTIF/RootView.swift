@@ -35,7 +35,8 @@ struct RootView: View {
     @State private var lyricsPreview: Track?
     @State private var showRootSettings = false
     @State private var pendingWidgetURL: URL?
-    @State private var previousLaunchStage = LaunchTrace.priorStage()
+    @State private var previousLaunchStage: String? =
+        DemoMode.isEnabled ? nil : LaunchTrace.priorStage()
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
     @Namespace private var playerTransition
@@ -153,6 +154,10 @@ struct RootView: View {
                 }
                 if DemoMode.isEnabled {
                     UserDefaults.standard.set(true, forKey: "motif.animatedCovers")
+                    // The demo tracks are seeded at the end of the library load.
+                    // Wait for it so the requested screen and playback always
+                    // start in the same way on a cold simulator launch.
+                    await library.ensureLoaded()
                     if player.current == nil, let first = library.tracks.first {
                         player.play(first, queue: library.tracks)
                     }
