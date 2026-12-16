@@ -1,0 +1,224 @@
+/*!
+ * glass.css — Lilt glass-lab kit v1.0.0
+ *
+ * Drop-in glass styles that pair with glass.js. The look follows Apple's Liquid Glass:
+ * a clear, nearly untinted body, strong lens bend at the rim, a crisp gradient rim
+ * highlight, richer and slightly brighter colours behind the glass, and only a whisper of grain.
+ *
+ *   .glass              base glass layer
+ *   .glass--clear       clear glass panel        -> filter lg-clear
+ *   .glass--frosted     frosted glass            -> filter lg-frosted
+ *   .glass--lens        button / toggle lens     -> filter lg-lens
+ *   .glass--pill        pill / capsule           -> filter lg-pill
+ *   .glass--circle      circular button          -> filter lg-circle
+ *   .glass--chroma      chromatic edge highlight -> filter lg-chroma
+ *   .glass-btn          content/layout helper for buttons
+ *   .glass--live        set by glass.js when the SVG filter is active (inline backdrop-filter: url(#...))
+ *   .glass--fallback    set by glass.js on engines without SVG backdrop-filter support
+ *
+ * glass.js sets `backdrop-filter: url("#lg-...")` and nothing else: blur, saturation,
+ * brightness and the specular pass all run inside the SVG filter. Do not append
+ * blur() or saturate() in CSS; Chromium drops the SVG filter when they follow url().
+ *
+ * Keep this rule in mind for anything that wraps a .glass element:
+ * do NOT put overflow:hidden, opacity < 1, filter, mask, clip-path,
+ * mix-blend-mode, isolation:isolate or transform on .glass or on an ancestor.
+ * Each of those turns the element into a backdrop root, and the glass then
+ * only refracts what is inside itself instead of the page behind it.
+ */
+
+.glass {
+  --glass-ink: #ffffff;
+  --glass-ink-dim: rgba(255, 255, 255, 0.76);
+  --glass-radius: 30px;
+  --glass-tint: rgba(255, 255, 255, 0.035);
+  --glass-sheen: rgba(255, 255, 255, 0.11);
+  --glass-grain-opacity: 0.07;
+  --glass-fallback: blur(16px) saturate(1.6) brightness(1.06);
+  --glass-shadow: 0 18px 40px -18px rgba(2, 4, 20, 0.55), 0 3px 8px -3px rgba(2, 4, 20, 0.32);
+  --glass-rim: linear-gradient(150deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(255, 255, 255, 0.62) 9%,
+    rgba(255, 255, 255, 0.2) 26%,
+    rgba(255, 255, 255, 0.08) 54%,
+    rgba(255, 255, 255, 0.24) 78%,
+    rgba(255, 255, 255, 0.72) 100%);
+
+  position: relative;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--glass-radius);
+  background-color: var(--glass-tint);
+  /* Faint top-down gloss on the surface itself. Very light: the scene must stay clear. */
+  background-image: linear-gradient(180deg, var(--glass-sheen) 0%, rgba(255, 255, 255, 0.02) 20%, rgba(255, 255, 255, 0) 46%);
+  color: var(--glass-ink);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -10px 14px -10px rgba(3, 5, 22, 0.24),
+    0 0 0 0.5px rgba(0, 0, 0, 0.24),
+    var(--glass-shadow);
+  /* CSS fallback only. glass.js overwrites this inline with url("#lg-..."). */
+  -webkit-backdrop-filter: var(--glass-fallback);
+  backdrop-filter: var(--glass-fallback);
+}
+
+/* Specular rim: a gradient ring (border-box minus content-box) that is brightest top-left. */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: var(--glass-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* Fine grain only. No blend mode (a blend mode on a glass layer breaks the backdrop). */
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--glass-grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.1 -0.42'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 140px 140px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Presets. Each class sets the shape, tint and CSS fallback for its preset.
+ * glass.js picks the SVG filter from data-glass="<preset>" or the class name.
+ * data-glass wins, so `data-glass="chroma" class="glass glass--pill"` gives a
+ * chroma-filtered capsule.
+ * ------------------------------------------------------------------------- */
+
+.glass--clear {
+  --glass-radius: 30px;
+  --glass-tint: rgba(255, 255, 255, 0.03);
+  --glass-fallback: blur(14px) saturate(1.5) brightness(1.06);
+}
+
+.glass--frosted {
+  --glass-radius: 30px;
+  --glass-tint: rgba(255, 255, 255, 0.065);
+  --glass-sheen: rgba(255, 255, 255, 0.14);
+  --glass-grain-opacity: 0.13;
+  --glass-fallback: blur(22px) saturate(1.7) brightness(1.07);
+}
+
+.glass--lens {
+  --glass-radius: 22px;
+  --glass-tint: rgba(255, 255, 255, 0.045);
+  --glass-fallback: blur(10px) saturate(1.5) brightness(1.07);
+}
+
+.glass--pill {
+  --glass-radius: 999px;
+  --glass-tint: rgba(255, 255, 255, 0.045);
+  --glass-fallback: blur(14px) saturate(1.5) brightness(1.06);
+}
+
+.glass--circle {
+  --glass-radius: 50%;
+  --glass-tint: rgba(255, 255, 255, 0.045);
+  --glass-fallback: blur(12px) saturate(1.5) brightness(1.06);
+  aspect-ratio: 1 / 1;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.glass--chroma {
+  --glass-radius: 30px;
+  --glass-tint: rgba(255, 255, 255, 0.03);
+  --glass-fallback: blur(12px) saturate(1.6) brightness(1.06);
+}
+
+/* ---------------------------------------------------------------------------
+ * Content helpers
+ * ------------------------------------------------------------------------- */
+
+/* Interactive glass control: button, link or label with the glass material. */
+.glass-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 22px;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.glass-btn:hover {
+  background-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -10px 14px -10px rgba(3, 5, 22, 0.2),
+    0 0 0 0.5px rgba(0, 0, 0, 0.22),
+    0 22px 46px -18px rgba(2, 4, 20, 0.6),
+    0 4px 10px -3px rgba(2, 4, 20, 0.34);
+}
+
+.glass-btn:active {
+  background-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.26),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 8px 20px -12px rgba(2, 4, 20, 0.6);
+}
+
+.glass-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 3px;
+}
+
+/* Small text chips used on glass cards. */
+.glass-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(10, 8, 30, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  color: var(--glass-ink);
+  white-space: nowrap;
+}
+
+.glass-chip--mono {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+/* ---------------------------------------------------------------------------
+ * Accessibility: no transparency requested -> opaque panels, no backdrop filter.
+ * glass.js also skips the SVG filter in that case.
+ * ------------------------------------------------------------------------- */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: rgba(26, 22, 48, 0.92);
+  }
+}

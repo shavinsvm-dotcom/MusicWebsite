@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  filters.svg - canonical filter definitions for the Lilt glass-lab kit.
+  Generated from glass.js by `node sync-filters.mjs`. Do not edit by hand.
+  glass.js mounts the same six filters per element (ids lg-<preset>-<n>), fills
+  in the element-sized map and bump images, and sets the scale per element.
+  Used alone, the 1x1 placeholders are neutral: no displacement, no specular.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <defs>
+    <filter id="lg-clear" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage data-lg="map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scale" scale="40" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feImage data-lg="bump" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGhgAAAEhQGBROiCrwAAAABJRU5ErkJggg==" result="bump"/>
+      <feSpecularLighting in="bump" surfaceScale="9" specularConstant="1.5" specularExponent="40" lighting-color="#ffffff" result="spec"><feDistantLight azimuth="225" elevation="22"/><feDistantLight azimuth="45" elevation="8"/></feSpecularLighting>
+      <feComposite in="spec" in2="bent" operator="in" result="specMasked"/>
+      <feBlend in="bent" in2="specMasked" mode="screen" result="lit"/>
+      <feColorMatrix in="lit" type="matrix" values="1.5188 -0.4168 -0.042 0 0 -0.1242 1.2262 -0.042 0 0 -0.1242 -0.4168 1.601 0 0 0 0 0 1 0"/>
+    </filter>
+    <filter id="lg-frosted" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage data-lg="map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scale" scale="24" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feGaussianBlur in="bent" stdDeviation="14" result="soft"/>
+      <feImage data-lg="bump" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGhgAAAEhQGBROiCrwAAAABJRU5ErkJggg==" result="bump"/>
+      <feSpecularLighting in="bump" surfaceScale="7" specularConstant="1.3" specularExponent="34" lighting-color="#ffffff" result="spec"><feDistantLight azimuth="225" elevation="22"/><feDistantLight azimuth="45" elevation="8"/></feSpecularLighting>
+      <feComposite in="spec" in2="soft" operator="in" result="specMasked"/>
+      <feBlend in="soft" in2="specMasked" mode="screen" result="lit"/>
+      <feColorMatrix in="lit" type="matrix" values="1.6174 -0.4973 -0.0501 0 0 -0.1481 1.2682 -0.0501 0 0 -0.1481 -0.4973 1.7154 0 0 0 0 0 1 0"/>
+    </filter>
+    <filter id="lg-lens" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage data-lg="map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scale" scale="44" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feImage data-lg="bump" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGhgAAAEhQGBROiCrwAAAABJRU5ErkJggg==" result="bump"/>
+      <feSpecularLighting in="bump" surfaceScale="10" specularConstant="1.7" specularExponent="42" lighting-color="#ffffff" result="spec"><feDistantLight azimuth="225" elevation="22"/><feDistantLight azimuth="45" elevation="8"/></feSpecularLighting>
+      <feComposite in="spec" in2="bent" operator="in" result="specMasked"/>
+      <feBlend in="bent" in2="specMasked" mode="screen" result="lit"/>
+      <feColorMatrix in="lit" type="matrix" values="1.5331 -0.4208 -0.0424 0 0 -0.1254 1.2377 -0.0424 0 0 -0.1254 -0.4208 1.6161 0 0 0 0 0 1 0"/>
+    </filter>
+    <filter id="lg-pill" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage data-lg="map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scale" scale="42" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feImage data-lg="bump" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGhgAAAEhQGBROiCrwAAAABJRU5ErkJggg==" result="bump"/>
+      <feSpecularLighting in="bump" surfaceScale="9.5" specularConstant="1.6" specularExponent="40" lighting-color="#ffffff" result="spec"><feDistantLight azimuth="225" elevation="22"/><feDistantLight azimuth="45" elevation="8"/></feSpecularLighting>
+      <feComposite in="spec" in2="bent" operator="in" result="specMasked"/>
+      <feBlend in="bent" in2="specMasked" mode="screen" result="lit"/>
+      <feColorMatrix in="lit" type="matrix" values="1.5188 -0.4168 -0.042 0 0 -0.1242 1.2262 -0.042 0 0 -0.1242 -0.4168 1.601 0 0 0 0 0 1 0"/>
+    </filter>
+    <filter id="lg-circle" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage data-lg="map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scale" scale="42" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feImage data-lg="bump" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGhgAAAEhQGBROiCrwAAAABJRU5ErkJggg==" result="bump"/>
+      <feSpecularLighting in="bump" surfaceScale="10" specularConstant="1.6" specularExponent="42" lighting-color="#ffffff" result="spec"><feDistantLight azimuth="225" elevation="22"/><feDistantLight azimuth="45" elevation="8"/></feSpecularLighting>
+      <feComposite in="spec" in2="bent" operator="in" result="specMasked"/>
+      <feBlend in="bent" in2="specMasked" mode="screen" result="lit"/>
+      <feColorMatrix in="lit" type="matrix" values="1.5188 -0.4168 -0.042 0 0 -0.1242 1.2262 -0.042 0 0 -0.1242 -0.4168 1.601 0 0 0 0 0 1 0"/>
+    </filter>
+    <filter id="lg-chroma" x="0" y="0" width="1" height="1" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage data-lg="map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGj4DwAFhAKAjM1mJgAAAABJRU5ErkJggg==" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scaleR" scale="48.72" xChannelSelector="R" yChannelSelector="G" result="bentR"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scale" scale="42" xChannelSelector="R" yChannelSelector="G" result="bentG"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" data-lg="scaleB" scale="35.28" xChannelSelector="R" yChannelSelector="G" result="bentB"/>
+      <feColorMatrix in="bentR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="onlyR"/>
+      <feColorMatrix in="bentG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="onlyG"/>
+      <feColorMatrix in="bentB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="onlyB"/>
+      <feComposite in="onlyR" in2="onlyG" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>
+      <feComposite in="rg" in2="onlyB" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="bent"/>
+      <feImage data-lg="bump" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoaGhgAAAEhQGBROiCrwAAAABJRU5ErkJggg==" result="bump"/>
+      <feSpecularLighting in="bump" surfaceScale="10.5" specularConstant="1.8" specularExponent="46" lighting-color="#ffffff" result="spec"><feDistantLight azimuth="225" elevation="22"/><feDistantLight azimuth="45" elevation="8"/></feSpecularLighting>
+      <feComposite in="spec" in2="bent" operator="in" result="specMasked"/>
+      <feBlend in="bent" in2="specMasked" mode="screen" result="lit"/>
+      <feColorMatrix in="lit" type="matrix" values="1.5605 -0.4547 -0.0458 0 0 -0.1355 1.2413 -0.0458 0 0 -0.1355 -0.4547 1.6502 0 0 0 0 0 1 0"/>
+    </filter>
+  </defs>
+</svg>
