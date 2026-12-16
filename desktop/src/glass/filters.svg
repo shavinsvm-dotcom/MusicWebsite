@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- Soft lens refraction for panels, cards and pills. A low-frequency
+         turbulence gently bends the sheen and rim highlight, like glass. -->
+    <filter id="lilt-glass-lens" x="-12%" y="-12%" width="124%" height="124%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.010 0.018" numOctaves="2" seed="7" result="noise" />
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="12" xChannelSelector="R" yChannelSelector="G" result="bent" />
+      <feGaussianBlur in="bent" stdDeviation="0.35" />
+    </filter>
+
+    <!-- Stronger refraction for the floating lyric and player bars. -->
+    <filter id="lilt-glass-refract" x="-12%" y="-16%" width="124%" height="132%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.014" numOctaves="2" seed="3" result="noise" />
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="20" xChannelSelector="R" yChannelSelector="G" result="bent" />
+      <feGaussianBlur in="bent" stdDeviation="0.4" />
+    </filter>
+
+    <!-- Frosted plate for modals and dense overlays. -->
+    <filter id="lilt-glass-frost" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="0.6" />
+    </filter>
+
+    <!-- Specular rim light built from the source alpha. -->
+    <filter id="lilt-glass-edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.2" result="blur" />
+      <feSpecularLighting in="blur" surfaceScale="2" specularConstant="0.75" specularExponent="22" lighting-color="#ffffff" result="spec">
+        <feDistantLight azimuth="225" elevation="58" />
+      </feSpecularLighting>
+      <feComposite in="spec" in2="SourceAlpha" operator="in" result="rim" />
+      <feComposite in="SourceGraphic" in2="rim" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" />
+    </filter>
+  </defs>
+</svg>

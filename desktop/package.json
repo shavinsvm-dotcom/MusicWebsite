@@ -1,0 +1,18 @@
+{
+  "name": "lilt-desktop",
+  "productName": "Lilt",
+  "version": "1.0.0",
+  "description": "Lilt for Windows: the desktop companion to the iOS Lilt player.",
+  "main": "main.js",
+  "private": true,
+  "author": "Lilt",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "check": "node --check main.js && node --check preload.js && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "electron": "^38.2.0"
+  }
+}
