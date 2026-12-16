@@ -1,12 +1,18 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, safeStorage, net, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 
+const { createYouTubeProvider } = require('./lib/youtubeProvider.cjs');
+const { createYouTubeCatalog } = require('./lib/youtubeCatalog.cjs');
+const { createSoundCloudProvider } = require('./lib/soundcloudProvider.cjs');
+const { createCatalog } = require('./lib/catalog.cjs');
+const { createResolver } = require('./lib/resolver.cjs');
+const { createHlsProxy } = require('./lib/hlsProxy.cjs');
+
 const SRC_DIR = path.join(__dirname, 'src');
-const KEY_FILE_NAME = 'lilt-key.bin';
 
 // A custom app:// origin lets ES modules, fetch() and the SVG glass filters load
 // from disk without the file:// CORS restrictions.
@@ -24,62 +30,54 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow = null;
+let hlsProxy = null;
+let catalogServices = null;
 
-function keyFilePath() {
-  return path.join(app.getPath('userData'), KEY_FILE_NAME);
+function services() {
+  if (catalogServices) return catalogServices;
+  const soundcloud = createSoundCloudProvider();
+  const youtubeCatalog = createYouTubeCatalog();
+  const youtube = createYouTubeProvider();
+  const catalog = createCatalog({ youtubeCatalog, soundcloud });
+  const resolver = createResolver({ catalog, youtube, soundcloud, hlsProxy });
+  catalogServices = { catalog, resolver };
+  return catalogServices;
 }
 
-function safeStatus() {
-  const available = safeStorage.isEncryptionAvailable();
-  let backend = '';
-  if (available && typeof safeStorage.getSelectedStorageBackend === 'function') {
-    try {
-      backend = safeStorage.getSelectedStorageBackend();
-    } catch {
-      backend = '';
-    }
+async function handleCatalog(action, params) {
+  const { catalog, resolver } = services();
+  const options = params && typeof params === 'object' ? params : {};
+  switch (String(action || '')) {
+    case 'search':
+      return catalog.search(options.query ?? options.q ?? '');
+    case 'featured':
+      return catalog.featured(Number(options.limit) || 12);
+    case 'collection':
+      return catalog.collection(options.kind || 'album', options.browseId);
+    case 'radio':
+      return catalog.radio(options.trackId, Number(options.limit) || 25);
+    case 'track':
+      return catalog.track(options.trackId);
+    case 'resolve':
+      return resolver.resolveStream(options.track || {});
+    default:
+      throw new Error('Unknown catalog action.');
   }
-  return {
-    available,
-    configured: fs.existsSync(keyFilePath()),
-    backend,
-    platform: process.platform,
-  };
+}
+
+function cleanIpcMessage(error) {
+  const raw = String(error?.message || error || 'The request failed.');
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '').trim() || 'The request failed.';
 }
 
 function registerIpc() {
-  ipcMain.handle('lilt:secret-status', () => safeStatus());
-
-  ipcMain.handle('lilt:secret-set', (_event, rawKey) => {
-    const key = typeof rawKey === 'string' ? rawKey.trim() : '';
-    if (!key) throw new Error('Enter your Lilt app key.');
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error('Encrypted storage is not available on this PC. Lilt will not save the key without it.');
-    }
-    const encrypted = safeStorage.encryptString(key);
-    fs.writeFileSync(keyFilePath(), encrypted, { mode: 0o600 });
-    return { ok: true };
-  });
-
-  ipcMain.handle('lilt:secret-get', () => {
-    if (!fs.existsSync(keyFilePath())) return null;
-    if (!safeStorage.isEncryptionAvailable()) return null;
+  ipcMain.handle('lilt:catalog-request', async (_event, payload) => {
+    const request = payload && typeof payload === 'object' ? payload : {};
     try {
-      const encrypted = fs.readFileSync(keyFilePath());
-      const key = safeStorage.decryptString(encrypted);
-      return key || null;
-    } catch {
-      return null;
+      return await handleCatalog(request.action, request.params);
+    } catch (error) {
+      throw new Error(cleanIpcMessage(error));
     }
-  });
-
-  ipcMain.handle('lilt:secret-clear', () => {
-    try {
-      fs.rmSync(keyFilePath(), { force: true });
-    } catch {
-      // Nothing to remove.
-    }
-    return { ok: true };
   });
 
   ipcMain.handle('lilt:net-request', async (_event, payload) => {
@@ -218,9 +216,16 @@ if (!gotLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     if (process.platform === 'win32') {
       app.setAppUserModelId('com.lilt.desktop');
+    }
+    hlsProxy = createHlsProxy();
+    try {
+      await hlsProxy.start();
+    } catch (error) {
+      console.error('Lilt stream proxy did not start', error);
+      hlsProxy = null;
     }
     registerIpc();
     registerAppProtocol();
@@ -229,6 +234,10 @@ if (!gotLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('before-quit', () => {
+    hlsProxy?.close();
   });
 
   app.on('window-all-closed', () => {

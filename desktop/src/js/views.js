@@ -316,7 +316,7 @@ export function renderSidebar(ctx) {
     }
   }
 
-  const name = appInfo?.name || 'Lilt listener';
+  const name = appInfo?.name || 'This PC';
   const initial = (name.trim()[0] || 'L').toUpperCase();
 
   const footer = h('div', { class: 'sidebar-footer' },
@@ -328,7 +328,7 @@ export function renderSidebar(ctx) {
     h('div', { class: 'avatar', text: initial }),
     h('div', { style: { minWidth: '0' } },
       h('div', { class: 'sidebar-account-name', text: name }),
-      h('div', { class: 'sidebar-account-sub', text: 'Lilt API v1 · Connected' })
+      h('div', { class: 'sidebar-account-sub', text: 'On this PC · local library' })
     )),
     circleButton({
       iconName: 'gear',
@@ -1350,11 +1350,8 @@ function settingSwitch(ctx, value, onChange, label) {
 }
 
 export function renderSettings(ctx) {
-  const { store, player, appInfo, secretStatus } = ctx;
+  const { store, player } = ctx;
   const prefs = ctx.prefs;
-  const backend = secretStatus?.backend
-    ? secretStatus.backend.replace(/_/g, ' ')
-    : 'system encryption (DPAPI)';
 
   const appearanceSeg = h('div', { class: 'segmented' });
   for (const option of APPEARANCE_OPTIONS) {
@@ -1471,44 +1468,23 @@ export function renderSettings(ctx) {
       h('div', { class: 'panel-title' }, iconSpan('headphones', 14), 'Not on desktop'),
       h('div', { class: 'panel-padded desktop-note' },
         h('div', { class: 'desktop-note-item' }, iconSpan('headphones', 15), h('span', { text: 'AirPods and AirPlay output picker — use the Windows sound settings instead.' })),
-        h('div', { class: 'desktop-note-item' }, iconSpan('waveform', 15), h('span', { text: 'Shazam song identify — Lilt API v1 does not provide it for desktop.' })),
+        h('div', { class: 'desktop-note-item' }, iconSpan('waveform', 15), h('span', { text: 'Shazam song identify — not built for desktop.' })),
         h('div', { class: 'desktop-note-item' }, iconSpan('download', 15), h('span', { text: 'Offline downloads — streamed tracks need a connection on desktop.' })),
         h('div', { class: 'desktop-note-item' }, iconSpan('lock', 15), h('span', { text: 'Animated Apple Music artwork, home screen widgets and Google sign-in are iOS only.' }))
       )
     ),
     h('div', { class: 'panel' },
-      h('div', { class: 'panel-title' }, iconSpan('key', 14), 'Lilt API account'),
-      h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'Connected app' }),
-        h('span', { class: 'setting-value', text: appInfo?.name || 'Lilt' })
-      ),
-      h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'Key ID' }),
-        h('span', { class: 'setting-value', style: { fontFamily: 'var(--font-mono)', fontSize: '12px' }, text: appInfo?.keyId || '—' })
-      ),
-      h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'Key storage' }),
-        h('span', { class: 'setting-value', text: `Encrypted · ${backend}` })
+      h('div', { class: 'panel-title' }, iconSpan('disc', 14), 'Sources'),
+      h('div', { class: 'panel-padded desktop-note' },
+        h('div', { class: 'desktop-note-item' }, iconSpan('search', 15), h('span', { text: 'Search and catalog — YouTube Music, merged with SoundCloud.' })),
+        h('div', { class: 'desktop-note-item' }, iconSpan('play', 15), h('span', { text: 'Playback — YouTube Music first, with automatic fallback to SoundCloud (and back) when a source fails.' })),
+        h('div', { class: 'desktop-note-item' }, iconSpan('quote', 15), h('span', { text: 'Lyrics — LRCLIB with lyricsfile as the second source.' }))
       ),
       h('div', { class: 'setting-row' },
         h('span', { class: 'setting-label', text: 'Local cache' }),
         h('span', { class: 'setting-value', text: bytesText(cacheBytes) })
       ),
-      h('div', { class: 'panel-footer' },
-        glassButton({
-          label: 'Disconnect',
-          iconName: 'trash',
-          onClick: async () => {
-            const ok = await confirmDialog({
-              title: 'Disconnect this PC?',
-              message: 'Lilt removes the saved app key from this PC. Your library, playlists and catalog stay on the server.',
-              confirmLabel: 'Disconnect',
-              danger: true,
-            });
-            if (ok) ctx.disconnect();
-          },
-        })
-      )
+      h('div', { class: 'panel-footer', text: 'No account or API key is needed. Your library, playlists and progress stay on this PC.' })
     ),
     h('div', { class: 'panel' },
       h('div', { class: 'panel-title' }, iconSpan('info', 14), 'About'),
@@ -1517,8 +1493,12 @@ export function renderSettings(ctx) {
         h('span', { class: 'setting-value', text: '1.0.0' })
       ),
       h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'API' }),
-        h('span', { class: 'setting-value', style: { fontFamily: 'var(--font-mono)', fontSize: '11.5px' }, text: ctx.api.base })
+        h('span', { class: 'setting-label', text: 'Catalog' }),
+        h('span', { class: 'setting-value', text: 'YouTube Music · SoundCloud' })
+      ),
+      h('div', { class: 'setting-row' },
+        h('span', { class: 'setting-label', text: 'Lyrics' }),
+        h('span', { class: 'setting-value', text: 'LRCLIB · lyricsfile' })
       ),
       ctx.appRuntime?.electron
         ? h('div', { class: 'setting-row' },
@@ -1537,20 +1517,17 @@ export function renderSettings(ctx) {
 }
 
 export function renderProfile(ctx) {
-  const { store, appInfo, secretStatus } = ctx;
+  const { store } = ctx;
   const stats = store.state.stats || {};
-  const name = appInfo?.name || 'Lilt listener';
-  const initial = (name.trim()[0] || 'L').toUpperCase();
-  const scopes = Array.isArray(appInfo?.scopes) && appInfo.scopes.length > 0 ? appInfo.scopes.join(', ') : '—';
 
   return h('div', { class: 'page settings-page' },
     backHeader(ctx, 'Profile'),
     h('div', { class: 'profile-card' },
-      h('div', { class: 'avatar profile-avatar', text: initial }),
+      h('div', { class: 'avatar profile-avatar', text: 'T' }),
       h('div', { style: { minWidth: '0' } },
-        h('div', { class: 'profile-name', text: name }),
-        h('div', { class: 'profile-sub', text: `Connected to Lilt API v1 · ${appInfo?.keyId ? `key ${appInfo.keyId}` : 'app key'}` }),
-        h('div', { class: 'profile-note', text: 'Your library, playlists and listens live on the Lilt API.' })
+        h('div', { class: 'profile-name', text: 'This PC' }),
+        h('div', { class: 'profile-sub', text: 'Local library · no account needed' }),
+        h('div', { class: 'profile-note', text: 'Your library, playlists and listens stay on this PC.' })
       )
     ),
     h('section', { class: 'section' },
@@ -1563,117 +1540,24 @@ export function renderProfile(ctx) {
       )
     ),
     h('div', { class: 'panel' },
-      h('div', { class: 'panel-title' }, iconSpan('key', 14), 'Account'),
+      h('div', { class: 'panel-title' }, iconSpan('disc', 14), 'This PC'),
       h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'App' }),
-        h('span', { class: 'setting-value', text: name })
+        h('span', { class: 'setting-label', text: 'Catalog' }),
+        h('span', { class: 'setting-value', text: 'YouTube Music · SoundCloud' })
       ),
       h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'Scopes' }),
-        h('span', { class: 'setting-value', text: scopes })
+        h('span', { class: 'setting-label', text: 'Lyrics' }),
+        h('span', { class: 'setting-value', text: 'LRCLIB · lyricsfile' })
       ),
       h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'Rate limit' }),
-        h('span', { class: 'setting-value', text: appInfo?.rateLimitPerMinute ? `${appInfo.rateLimitPerMinute} requests / min` : '—' })
-      ),
-      h('div', { class: 'setting-row' },
-        h('span', { class: 'setting-label', text: 'Key storage' }),
-        h('span', { class: 'setting-value', text: secretStatus?.available === false ? 'Not available' : 'Encrypted on this PC' })
-      ),
-      h('div', { class: 'panel-footer' },
-        glassButton({
-          label: 'Disconnect',
-          iconName: 'trash',
-          onClick: async () => {
-            const ok = await confirmDialog({
-              title: 'Disconnect this PC?',
-              message: 'Lilt removes the saved app key from this PC.',
-              confirmLabel: 'Disconnect',
-              danger: true,
-            });
-            if (ok) ctx.disconnect();
-          },
-        })
+        h('span', { class: 'setting-label', text: 'Saved data' }),
+        h('span', { class: 'setting-value', text: 'Library, playlists and progress on this PC' })
       )
     ),
     h('div', { class: 'desktop-note', style: { padding: '0 4px' } },
-      h('div', { class: 'desktop-note-item' }, iconSpan('lock', 14), h('span', { text: 'Your app key is encrypted with Electron safeStorage and stays on this PC. It is only sent to the Lilt API with your requests.' }))
+      h('div', { class: 'desktop-note-item' }, iconSpan('lock', 14), h('span', { text: 'No app key is stored or sent. Lilt reads public catalog data and plays songs from YouTube Music and SoundCloud, with automatic fallback between them.' }))
     )
   );
-}
-
-// ---- Connect screen --------------------------------------------------------
-
-export function renderConnect(ctx, initialMessage = '') {
-  const input = h('input', {
-    class: 'input',
-    attrs: {
-      type: 'password',
-      id: 'app-key',
-      placeholder: 'lk_…',
-      autocomplete: 'off',
-      spellcheck: 'false',
-      'aria-label': 'Lilt app key',
-    },
-  });
-  const errorEl = h('div', { class: 'form-error', text: initialMessage, attrs: { role: 'alert' } });
-  const connectBtn = glassButton({ label: 'Connect', iconName: 'key', prominent: true });
-
-  async function submit() {
-    const key = input.value.trim();
-    if (!key) {
-      errorEl.textContent = 'Enter your Lilt app key.';
-      input.focus();
-      return;
-    }
-    connectBtn.disabled = true;
-    const label = connectBtn.querySelector('.btn-label');
-    if (label) label.textContent = 'Connecting…';
-    errorEl.textContent = '';
-    try {
-      await ctx.connect(key);
-    } catch (error) {
-      errorEl.textContent = error?.message || 'Could not connect. Check the key and your connection.';
-      connectBtn.disabled = false;
-      if (label) label.textContent = 'Connect';
-      input.focus();
-      input.select();
-    }
-  }
-
-  connectBtn.addEventListener('click', submit);
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') submit();
-  });
-
-  const secureNote = ctx.secretStatus?.available === false
-    ? 'Secure key storage is not available on this PC, so Lilt cannot save the key.'
-    : 'Your key is saved encrypted on this PC with Electron safeStorage (Windows DPAPI).';
-
-  const card = h('div', { class: 'connect-card glass-panel' },
-    h('div', { class: 'connect-brand' },
-      brandMark(),
-      h('div', {},
-        h('div', { class: 'brand-name', text: 'Lilt' }),
-        h('div', { class: 'brand-sub', text: 'DESKTOP' })
-      )
-    ),
-    h('h1', { class: 'connect-title', text: 'Connect to Lilt' }),
-    h('p', { class: 'connect-text', text: 'Type your Lilt app key to load your library, playlists, artists and the catalog. Lilt API v1 at lilt-api-girrfa-preview.freebuff.site.' }),
-    h('div', { class: 'field' },
-      h('label', { attrs: { for: 'app-key' }, text: 'Lilt app key' }),
-      input
-    ),
-    errorEl,
-    h('div', { class: 'connect-actions' }, connectBtn),
-    h('div', { class: 'connect-lock' }, iconSpan('lock', 14), h('span', { text: secureNote }))
-  );
-
-  const root = h('div', { class: 'connect-screen' }, card);
-  requestAnimationFrame(() => {
-    if (document.activeElement !== input) input.focus();
-  });
-  return root;
 }
 
 // ---- Modals ----------------------------------------------------------------

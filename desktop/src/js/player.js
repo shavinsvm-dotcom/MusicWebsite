@@ -33,6 +33,9 @@ export class Player extends Emitter {
     this._frameSubs = new Set();
     this._loadSerial = 0;
     this._retriedStream = false;
+    this._retryingStream = false;
+    this._hls = null;
+    this._hlsUrl = null;
     this._sleepTimeout = null;
     this._sleepFade = null;
     this._lastProgressAt = 0;
@@ -197,10 +200,11 @@ export class Player extends Emitter {
     this.error = null;
     this.emit('state');
     const startedAt = this.now();
+    this._destroyHls();
     try {
-      const url = await this.api.resolvePlayUrl(track.trackId);
+      const stream = await this._resolveStream(track);
       if (serial !== this._loadSerial || this.current?.trackId !== track.trackId) return;
-      this._playUrl(url, startedAt);
+      this._playStream(stream, startedAt);
     } catch (error) {
       if (serial !== this._loadSerial) return;
       this.isLoadingStream = false;
@@ -213,45 +217,158 @@ export class Player extends Emitter {
     }
   }
 
+  async _resolveStream(track) {
+    if (this.api && typeof this.api.resolveStream === 'function') {
+      const stream = await this.api.resolveStream(track);
+      if (stream && typeof stream === 'object') {
+        if (typeof stream.url !== 'string' || !stream.url) {
+          throw new Error('The stream link could not be made.');
+        }
+        return {
+          url: stream.url,
+          isHLS: stream.isHLS === true,
+          codec: stream.codec || '',
+          mimeType: stream.mimeType || '',
+          source: stream.source || '',
+        };
+      }
+      if (typeof stream === 'string' && stream) return { url: stream, isHLS: false };
+    }
+    const url = await this.api.resolvePlayUrl(track.trackId);
+    return { url, isHLS: false };
+  }
+
+  _canUseHls() {
+    return Boolean(globalThis.Hls && typeof globalThis.Hls.isSupported === 'function' && globalThis.Hls.isSupported());
+  }
+
+  _supportsNativeHls() {
+    try {
+      return typeof this.audio.canPlayType === 'function' && Boolean(this.audio.canPlayType('application/vnd.apple.mpegurl'));
+    } catch {
+      return false;
+    }
+  }
+
+  _destroyHls() {
+    if (this._hls) {
+      const hls = this._hls;
+      this._hls = null;
+      this._hlsUrl = null;
+      try {
+        hls.destroy();
+      } catch {
+        // The instance may already be torn down.
+      }
+    }
+    this._hlsUrl = null;
+  }
+
+  _playStream(stream, startedAt) {
+    if (!stream || !stream.url) throw new Error('The stream link could not be made.');
+    if (stream.isHLS) {
+      if (this._canUseHls()) {
+        this._startHls(stream.url, startedAt);
+        return;
+      }
+      if (this._supportsNativeHls()) {
+        this._playUrl(stream.url, startedAt);
+        return;
+      }
+      throw new Error('This song streams in HLS, which this window cannot play.');
+    }
+    this._playUrl(stream.url, startedAt);
+  }
+
+  _startHls(url, startedAt) {
+    const Hls = globalThis.Hls;
+    this._destroyHls();
+    const hls = new Hls({ enableWorker: false, lowLatencyMode: false });
+    this._hls = hls;
+    this._hlsUrl = url;
+    this.isLoadingStream = true;
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+      if (this._hls !== hls) return;
+      hls.loadSource(url);
+    });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (this._hls !== hls) return;
+      this.isLoadingStream = true;
+      this._pendingLoadStartedAt = startedAt;
+      const promise = this.audio.play();
+      if (promise && typeof promise.catch === 'function') {
+        promise.catch((error) => this._handlePlayRejection(error));
+      }
+    });
+    hls.on(Hls.Events.ERROR, (_event, data) => {
+      if (this._hls !== hls) return;
+      if (data && data.fatal) {
+        this._handleStreamFailure();
+      }
+    });
+    try {
+      hls.attachMedia(this.audio);
+    } catch (error) {
+      this._hls = null;
+      try {
+        hls.destroy();
+      } catch {
+        // Ignore.
+      }
+      throw error;
+    }
+  }
+
   _playUrl(url, startedAt) {
+    this._destroyHls();
     const audio = this.audio;
     audio.src = url;
     this.isLoadingStream = true;
     this._pendingLoadStartedAt = startedAt;
     const promise = audio.play();
     if (promise && typeof promise.catch === 'function') {
-      promise.catch((error) => {
-        // AbortError happens when a newer track replaces this one; it is not a
-        // failure the listener needs to see.
-        if (error && error.name === 'AbortError') return;
-        if (!this.error && this.current) {
-          this.isLoadingStream = false;
-          this.isPlaying = false;
-          this._stopLoop();
-          this.error = `Couldn’t play “${this.current.title}”. The audio could not start. Tap play to try again.`;
-          this.emit('state');
-          this.emit('error', this.error);
-        }
-      });
+      promise.catch((error) => this._handlePlayRejection(error));
     }
   }
 
-  async _handleAudioError() {
+  _handlePlayRejection(error) {
+    // AbortError happens when a newer track replaces this one; it is not a
+    // failure the listener needs to see.
+    if (error && error.name === 'AbortError') return;
+    if (!this.error && this.current) {
+      this.isLoadingStream = false;
+      this.isPlaying = false;
+      this._stopLoop();
+      this.error = `Couldn’t play “${this.current.title}”. The audio could not start. Tap play to try again.`;
+      this.emit('state');
+      this.emit('error', this.error);
+    }
+  }
+
+  async _handleStreamFailure() {
     const track = this.current;
     if (!track) return;
+    if (this._retryingStream) return;
+    const serial = this._loadSerial;
+    this._destroyHls();
     if (!this._retriedStream) {
-      // A /play token can expire; mint one fresh stream link once.
+      // A stream link can expire or the source can fail mid-song; resolve one
+      // fresh stream (with its own source fallback) before showing an error.
       this._retriedStream = true;
+      this._retryingStream = true;
       this.error = null;
       try {
-        const url = await this.api.resolvePlayUrl(track.trackId);
-        if (this.current?.trackId !== track.trackId) return;
-        this._playUrl(url, this.now());
+        const stream = await this._resolveStream(track);
+        if (serial !== this._loadSerial || this.current?.trackId !== track.trackId) return;
+        this._playStream(stream, this.now());
         return;
       } catch {
         // Fall through to the readable error.
+      } finally {
+        this._retryingStream = false;
       }
     }
+    if (serial !== this._loadSerial || this.current?.trackId !== track.trackId) return;
     this.isLoadingStream = false;
     this.isPlaying = false;
     this._stopLoop();
@@ -266,6 +383,10 @@ export class Player extends Emitter {
     this.error = `Couldn’t play “${track.title}”. ${detail}`;
     this.emit('state');
     this.emit('error', this.error);
+  }
+
+  async _handleAudioError() {
+    await this._handleStreamFailure();
   }
 
   async toggle() {
@@ -614,6 +735,8 @@ export class Player extends Emitter {
 
   reset() {
     this._loadSerial += 1;
+    this._retryingStream = false;
+    this._destroyHls();
     this.cancelSleepTimer();
     this._suppressPauseSave = true;
     try {

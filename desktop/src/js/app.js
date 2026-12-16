@@ -1,10 +1,12 @@
-// Lilt Desktop entry point: glass, key handling, API wiring, routing and the
-// overlay stack (Now Playing, Lyrics, Up Next, mini player).
+// Lilt Desktop entry point: glass, local API wiring, routing and the overlay
+// stack (Now Playing, Lyrics, Up Next, mini player). No account or API key is
+// needed: the catalog comes from public sources through the Electron main
+// process, and the library lives on this PC.
 
 import { mountGlass } from '../glass/index.js';
 import { mount, h, toast, closeMenu } from './dom.js';
 import { createLocal } from './local.js';
-import { LiltApi, API_BASE, API_ORIGIN, playbackUrl } from './api.js';
+import { LocalApi } from './localApi.js';
 import { Store } from './store.js';
 import { Player } from './player.js';
 import {
@@ -28,7 +30,6 @@ import {
   renderCatalogCollection,
   renderSettings,
   renderProfile,
-  renderConnect,
 } from './views.js';
 import { createMiniPlayer, openNowPlaying, openQueueDrawer } from './player-views.js';
 import { createLyricsView } from './karaoke.js';
@@ -40,42 +41,9 @@ const bgLayer = document.getElementById('bg');
 const electron = window.lilt || null;
 const isElectron = Boolean(electron);
 
-const secretStore = electron?.secrets || {
-  async status() {
-    return { available: true, configured: Boolean(localKey()), backend: 'browser-local', platform: 'web' };
-  },
-  async get() {
-    return localKey();
-  },
-  async set(key) {
-    try {
-      localStorage.setItem('lilt.devkey', key);
-    } catch {
-      throw new Error('The key could not be stored.');
-    }
-    return { ok: true };
-  },
-  async clear() {
-    try {
-      localStorage.removeItem('lilt.devkey');
-    } catch {
-      // Ignore.
-    }
-    return { ok: true };
-  },
-};
-
-function localKey() {
-  try {
-    return localStorage.getItem('lilt.devkey') || null;
-  } catch {
-    return null;
-  }
-}
-
 async function transport(request) {
   if (electron?.net?.request) return electron.net.request(request);
-  // Browser fallback (development only).
+  // Browser fallback (development only) for LRCLIB / lyricsfile.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), request.timeoutMs || 20000);
   try {
@@ -98,6 +66,11 @@ async function transport(request) {
   }
 }
 
+async function catalogRequest(action, params) {
+  if (electron?.catalog?.request) return electron.catalog.request({ action, params });
+  throw new Error('The catalog needs the Lilt desktop app.');
+}
+
 function cleanErrorMessage(error) {
   const raw = String(error?.message || error || '');
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
@@ -113,10 +86,8 @@ const ctx = {
   local,
   prefs,
   transport,
-  key: null,
   appInfo: null,
   appRuntime: null,
-  secretStatus: { available: true, configured: false, backend: '' },
   connected: false,
   route: { name: 'home' },
   navStack: [],
@@ -262,7 +233,7 @@ ctx.back = () => {
 
 ctx.refreshView = (options = {}) => refreshView(options);
 ctx.applyPrefs = applyPrefs;
-ctx.handleAuthError = (error) => handleAuthError(error);
+ctx.handleAuthError = () => false;
 
 ctx.findTrack = (trackId) => {
   if (!trackId) return null;
@@ -379,59 +350,13 @@ ctx.ensureLyrics = (track, { force = false } = {}) => {
   return task;
 };
 
-// ---- Connect / disconnect --------------------------------------------------
+// ---- Boot ------------------------------------------------------------------
 
-function handleAuthError(error) {
-  if (!error) return false;
-  if (error.code === 'invalid_key' || error.code === 'missing_key') {
-    disconnectWithMessage(error.message || 'That API key is not valid. Enter it again.');
-    return true;
-  }
-  return false;
-}
-
-function showConnect(message = '') {
-  ctx.connected = false;
-  if (ctx.miniPlayer) {
-    ctx.miniPlayer.destroy();
-    ctx.miniPlayer = null;
-  }
-  renderOverlays();
-  mount(root, renderConnect(ctx, message));
-  applyPrefs();
-}
-
-ctx.connect = async (rawKey) => {
-  const key = String(rawKey || '').trim();
-  if (!key) throw new Error('Enter your Lilt app key.');
-  ctx.secretStatus = await secretStore.status().catch(() => ctx.secretStatus);
-  if (ctx.secretStatus.available === false) {
-    throw new Error('Encrypted key storage is not available on this PC, so Lilt will not save the key.');
-  }
-  const testApi = new LiltApi({ transport, getKey: () => key });
-  let appInfo;
-  try {
-    appInfo = await testApi.app();
-  } catch (error) {
-    throw new Error(cleanErrorMessage(error));
-  }
-  try {
-    await secretStore.set(key);
-  } catch (error) {
-    throw new Error(cleanErrorMessage(error));
-  }
-  await establish(key, appInfo);
-};
-
-async function establish(key, appInfo = null) {
-  ctx.key = key;
-  const api = new LiltApi({ transport, getKey: () => ctx.key });
+async function establish() {
+  const api = new LocalApi({ local, request: catalogRequest });
   ctx.api = api;
-  ctx.appInfo = appInfo || (await api.app());
-  ctx.secretStatus = await secretStore.status().catch(() => ctx.secretStatus);
-  if (!ctx.appRuntime) {
-    ctx.appRuntime = electron?.info ? await electron.info().catch(() => null) : { isElectron: false };
-  }
+  ctx.appInfo = { name: 'This PC' };
+  ctx.appRuntime = electron?.info ? await electron.info().catch(() => null) : { isElectron: false };
 
   const store = new Store({ api, local });
   store.hydrate();
@@ -445,9 +370,6 @@ async function establish(key, appInfo = null) {
 
   store.on('change', () => {
     if (ctx.connected) refreshView({ keepFocus: true });
-  });
-  store.on('authError', (error) => {
-    handleAuthError(error);
   });
 
   player.on('state', () => {
@@ -485,46 +407,6 @@ function renderShellSafe() {
   refreshView({ resetScroll: true });
 }
 
-async function disconnectWithMessage(message = '') {
-  const wasConnected = ctx.connected;
-  ctx.connected = false;
-  try {
-    await secretStore.clear();
-  } catch {
-    // Ignore.
-  }
-  if (ctx.player) {
-    try {
-      ctx.player.reset();
-    } catch {
-      // Ignore.
-    }
-  }
-  ctx.miniPlayer?.destroy();
-  ctx.miniPlayer = null;
-  ctx.closeLyrics();
-  ctx.queueDrawer?.close();
-  ctx.queueDrawer = null;
-  ctx.nowPlaying?.close();
-  ctx.nowPlaying = null;
-  ctx.key = null;
-  ctx.store = null;
-  ctx.player = null;
-  ctx.api = null;
-  ctx.appInfo = null;
-  ctx.secretStatus = await secretStore.status().catch(() => ctx.secretStatus);
-  closeMenu();
-  mount(overlays);
-  mount(root, renderConnect(ctx, message));
-  if (wasConnected) applyPrefs();
-}
-
-ctx.disconnect = () => {
-  disconnectWithMessage('');
-};
-
-// ---- Boot ------------------------------------------------------------------
-
 async function boot() {
   document.documentElement.dataset.theme = darkQuery.matches ? 'dark' : 'light';
   bgLayer.dataset.canvas = prefs.canvas || 'gradient';
@@ -532,38 +414,10 @@ async function boot() {
   applyPrefs();
   mount(root, h('div', { class: 'loading-row', style: { justifyContent: 'center', height: '100vh' } }, h('span', { class: 'spinner' }), 'Opening Lilt…'));
 
-  try {
-    ctx.secretStatus = await secretStore.status();
-  } catch {
-    ctx.secretStatus = { available: false, configured: false, backend: '' };
-  }
-
   if (!isElectron) {
     ctx.appRuntime = { isElectron: false };
   }
-
-  if (ctx.secretStatus.available !== false && ctx.secretStatus.configured) {
-    const saved = await secretStore.get().catch(() => null);
-    if (saved) {
-      try {
-        await establish(saved);
-        return;
-      } catch (error) {
-        if (error?.code === 'invalid_key' || /not valid/i.test(error?.message || '')) {
-          try {
-            await secretStore.clear();
-          } catch {
-            // Ignore.
-          }
-          showConnect('That API key is not valid anymore. Enter it again.');
-          return;
-        }
-        showConnect(cleanErrorMessage(error));
-        return;
-      }
-    }
-  }
-  showConnect('');
+  await establish();
 }
 
 // Collect renderer errors so the headless smoke check can report them.
@@ -579,14 +433,11 @@ window.addEventListener('unhandledrejection', (event) => {
 window.__lilt = {
   ctx,
   get ready() {
-    return Boolean(ctx.connected || root.querySelector('.connect-screen'));
+    return Boolean(ctx.connected);
   },
   get route() {
-    return ctx.route?.name || (root.querySelector('.connect-screen') ? 'connect' : 'loading');
+    return ctx.route?.name || 'loading';
   },
-  playbackUrl,
-  API_BASE,
-  API_ORIGIN,
 };
 
 boot().catch((error) => {

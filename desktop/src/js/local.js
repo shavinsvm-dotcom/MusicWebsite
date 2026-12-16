@@ -1,5 +1,5 @@
-// Local preferences and caches. Everything here is device-local: the Lilt API
-// stays the source of truth for the library, playlists and progress.
+// Local preferences, caches and library state. Everything here stays on this
+// PC: preferences, cached library, lyrics, local API data and play counts.
 
 export const DEFAULT_PREFS = {
   appearance: 'system',
@@ -123,6 +123,22 @@ export function createLocal(storage) {
       map[trackId] = (Number(map[trackId]) || 0) + 1;
       write(KEYS.plays, map);
       return map;
+    },
+
+    // Local library state for the desktop LocalApi (songs, playlists, recent,
+    // progress). Stored under lilt.local.<key>.v1.
+    getLocal(key, fallback) {
+      return read(`lilt.local.${key}.v1`, fallback);
+    },
+    setLocal(key, value) {
+      write(`lilt.local.${key}.v1`, value);
+    },
+    removeLocal(key) {
+      try {
+        backend.removeItem(`lilt.local.${key}.v1`);
+      } catch {
+        // Ignore.
+      }
     },
   };
 }

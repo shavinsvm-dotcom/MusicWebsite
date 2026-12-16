@@ -3,11 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('lilt', {
-  secrets: {
-    status: () => ipcRenderer.invoke('lilt:secret-status'),
-    set: (key) => ipcRenderer.invoke('lilt:secret-set', key),
-    get: () => ipcRenderer.invoke('lilt:secret-get'),
-    clear: () => ipcRenderer.invoke('lilt:secret-clear'),
+  catalog: {
+    request: (payload) => ipcRenderer.invoke('lilt:catalog-request', payload),
   },
   net: {
     request: (payload) => ipcRenderer.invoke('lilt:net-request', payload),

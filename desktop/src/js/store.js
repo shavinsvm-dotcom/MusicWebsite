@@ -1,6 +1,6 @@
-// App data store: Lilt API v1 library, playlists, progress, recent plays,
-// stats and the "For You" catalog shelves. A local snapshot makes the next
-// launch instant; the API stays the source of truth.
+// App data store: library, playlists, progress, recent plays, stats and the
+// "For You" catalog shelves. The local API owns the stored library and a local
+// snapshot makes the next launch instant.
 
 import { Emitter } from './emitter.js';
 import { uniqueId } from './ids.js';
@@ -180,14 +180,24 @@ export class Store extends Emitter {
     this.state.featuredError = null;
     this.emit('change');
     try {
-      const requests = FEATURED_SEEDS.map((seed) =>
-        this.api.search({ q: seed, type: 'all', limit: 6 }).catch(() => null)
-      );
-      const settled = await Promise.all(requests);
-      const results = settled.filter(Boolean);
-      const tracks = dedupeTracks(results.flatMap((result) => result.tracks)).slice(0, 10);
-      const albums = dedupeCollections(results.flatMap((result) => result.albums)).slice(0, 8);
-      const artists = dedupeCollections(results.flatMap((result) => result.artists)).slice(0, 6);
+      let tracks;
+      let albums;
+      let artists;
+      if (typeof this.api.featured === 'function') {
+        const data = await this.api.featured();
+        tracks = dedupeTracks(Array.isArray(data?.tracks) ? data.tracks : []).slice(0, 10);
+        albums = dedupeCollections(Array.isArray(data?.albums) ? data.albums : []).slice(0, 8);
+        artists = dedupeCollections(Array.isArray(data?.artists) ? data.artists : []).slice(0, 6);
+      } else {
+        const requests = FEATURED_SEEDS.map((seed) =>
+          this.api.search({ q: seed, type: 'all', limit: 6 }).catch(() => null)
+        );
+        const settled = await Promise.all(requests);
+        const results = settled.filter(Boolean);
+        tracks = dedupeTracks(results.flatMap((result) => result.tracks)).slice(0, 10);
+        albums = dedupeCollections(results.flatMap((result) => result.albums)).slice(0, 8);
+        artists = dedupeCollections(results.flatMap((result) => result.artists)).slice(0, 6);
+      }
       if (tracks.length > 0 || albums.length > 0 || artists.length > 0) {
         this.state.featured = { tracks, albums, artists, loadedAt: Date.now() };
         this.state.featuredError = null;
@@ -235,7 +245,7 @@ export class Store extends Emitter {
   async saveTrack(track) {
     if (!track) return;
     if (this.isSaved(track.trackId)) return;
-    const result = await this.api.saveTrack(track.trackId, false);
+    const result = await this.api.saveTrack(track.trackId, false, track);
     const existing = this.findLibraryTrack(track.trackId);
     if (!existing) {
       this.state.library = [
@@ -260,7 +270,7 @@ export class Store extends Emitter {
     if (!track) return;
     const saved = this.findLibraryTrack(track.trackId);
     if (!saved) {
-      const result = await this.api.saveTrack(track.trackId, true);
+      const result = await this.api.saveTrack(track.trackId, true, track);
       this.state.library = [
         { ...track, favorite: result?.favorite !== false, savedAt: result?.savedAt || new Date().toISOString() },
         ...this.state.library,
