@@ -118,8 +118,8 @@ enum PCMDecoder {
 
         var left: [Int16] = []
         var right: [Int16] = []
-        left.reserveCapacity(sampleRate * 180)
-        right.reserveCapacity(sampleRate * 180)
+        left.reserveCapacity(Int(sampleRate * 180))
+        right.reserveCapacity(Int(sampleRate * 180))
 
         while let sampleBuffer = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
@@ -164,12 +164,12 @@ private final class AutomixDeck {
     var rate: Double = 1
     var playing = false
 
-    var lowPassL = Biquad()
-    var lowPassR = Biquad()
-    var highPassL = Biquad()
-    var highPassR = Biquad()
-    var sweepL = Biquad()
-    var sweepR = Biquad()
+    var lowPassL = AutomixBiquad()
+    var lowPassR = AutomixBiquad()
+    var highPassL = AutomixBiquad()
+    var highPassR = AutomixBiquad()
+    var sweepL = AutomixBiquad()
+    var sweepR = AutomixBiquad()
 
     var lowGain = 1.0
     var highGain = 1.0

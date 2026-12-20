@@ -453,7 +453,7 @@ public enum Automix {
 }
 
 /// RBJ cookbook biquad, direct form II transposed. Use one instance per channel.
-public struct Biquad: Equatable {
+public struct AutomixBiquad: Equatable {
     public var b0 = 1.0
     public var b1 = 0.0
     public var b2 = 0.0

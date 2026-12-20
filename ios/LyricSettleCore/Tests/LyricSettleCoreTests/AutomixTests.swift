@@ -194,20 +194,20 @@ final class AutomixTests: XCTestCase {
         XCTAssertEqual(Automix.sampleCurve(full.bHigh, at: 0.5), 1 / sqrt(2), accuracy: 1e-4)
     }
 
-    func testBiquadResponses() {
-        var low = Biquad()
+    func testAutomixBiquadResponses() {
+        var low = AutomixBiquad()
         low.setLowpass(fc: 250, q: 0.707, sr: 48_000)
         XCTAssertEqual(low.magnitude(at: 250, sampleRate: 48_000), 1 / sqrt(2), accuracy: 0.02)
         XCTAssertEqual(low.magnitude(at: 20, sampleRate: 48_000), 1, accuracy: 0.02)
         XCTAssertLessThan(low.magnitude(at: 8_000, sampleRate: 48_000), 0.01)
 
-        var high = Biquad()
+        var high = AutomixBiquad()
         high.setHighpass(fc: 250, q: 0.707, sr: 48_000)
         XCTAssertEqual(high.magnitude(at: 250, sampleRate: 48_000), 1 / sqrt(2), accuracy: 0.02)
         XCTAssertEqual(high.magnitude(at: 10_000, sampleRate: 48_000), 1, accuracy: 0.05)
         XCTAssertLessThan(high.magnitude(at: 20, sampleRate: 48_000), 0.02)
 
-        var sweep = Biquad()
+        var sweep = AutomixBiquad()
         sweep.setLowpass(fc: 320, q: 0.6, sr: 48_000)
         // A biquad's magnitude at its cutoff equals Q (0.6 for the sweep).
         XCTAssertEqual(sweep.magnitude(at: 320, sampleRate: 48_000), 0.6, accuracy: 0.02)
@@ -215,7 +215,7 @@ final class AutomixTests: XCTestCase {
         XCTAssertEqual(sweep.magnitude(at: 400, sampleRate: 48_000), 1, accuracy: 0.02)
 
         // A sine through the low-pass keeps its passband level.
-        var filter = Biquad()
+        var filter = AutomixBiquad()
         filter.setLowpass(fc: 250, q: 0.707, sr: 48_000)
         var peak = 0.0
         for i in 0..<4_800 {
