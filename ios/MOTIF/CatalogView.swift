@@ -100,6 +100,7 @@ struct CatalogView: View {
     @Binding var showNowPlaying: Bool
 
     @StateObject private var featured = CatalogFeaturedModel()
+    @StateObject private var recommendations = ForYouRecommender()
     @ObservedObject private var profile = ProfileStore.shared
     @State private var startedPrefetch = false
     @State private var showProfile = false
@@ -116,6 +117,7 @@ struct CatalogView: View {
                         if featured.didFail {
                             errorBanner
                         }
+                        recommendationsSection
                         trendingSongs
                         topAlbums
                         artistSection
@@ -130,6 +132,7 @@ struct CatalogView: View {
             .background(AppBackground())
             .refreshable {
                 await featured.reload()
+                await recommendations.load(library: library, force: true)
                 prefetchPopularSongs()
             }
             .navigationTitle("For You")
@@ -168,7 +171,17 @@ struct CatalogView: View {
             .task {
                 LaunchTrace.mark("for you appeared")
                 await featured.loadIfNeeded()
+                await recommendations.load(library: library)
                 prefetchPopularSongs()
+            }
+            .onChange(of: library.favorites.count) { _ in
+                Task { await recommendations.load(library: library) }
+            }
+            .onChange(of: library.recentTrackIDs) { _ in
+                Task { await recommendations.load(library: library) }
+            }
+            .onChange(of: library.playlists.count) { _ in
+                Task { await recommendations.load(library: library) }
             }
             .onAppear {
                 guard featured.didFail, !featured.isLoading else { return }
@@ -180,6 +193,39 @@ struct CatalogView: View {
             .sheet(isPresented: $showShazam) {
                 ShazamView(showNowPlaying: $showNowPlaying)
             }
+        }
+    }
+
+    /// Lilt's recommendation engine: "Made for you" plus "More like …"
+    /// shelves built from the listener's saved songs, playlists, plays and
+    /// recent history. The row styling and motion stay the same.
+    @ViewBuilder
+    private var recommendationsSection: some View {
+        if !recommendations.sections.isEmpty {
+            ForEach(recommendations.sections) { section in
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(title: section.title)
+                    VStack(spacing: 2) {
+                        ForEach(section.tracks) { track in
+                            CatalogTrackRow(
+                                track: track,
+                                queue: section.tracks,
+                                player: player,
+                                showNowPlaying: $showNowPlaying
+                            )
+                            .padding(.vertical, 6)
+                        }
+                    }
+                }
+            }
+        } else if case .error(let message) = recommendations.status {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else if recommendations.status == .ready {
+            Text(RecommendationCore.emptyPicksMessage)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 

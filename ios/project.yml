@@ -28,6 +28,8 @@ targets:
           - PrivacyInfo.xcprivacy
       - path: LyricSettleCore/Sources/LyricSettleCore/LyricSettle.swift
       - path: LyricSettleCore/Sources/LyricSettleCore/LinerLyricsCore.swift
+      - path: LyricSettleCore/Sources/LyricSettleCore/Automix.swift
+      - path: LyricSettleCore/Sources/LyricSettleCore/RecommendationCore.swift
       - path: MOTIF/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:

@@ -4,8 +4,37 @@ import Foundation
 struct BeatGrid: Codable, Equatable {
     let bpm: Double
     let firstBeat: TimeInterval
+    /// Grid phase from `Automix.analyzeSamples`. Older caches fall back to `firstBeat`.
+    let offset: TimeInterval
     let confidence: Double
     let duration: TimeInterval
+
+    init(
+        bpm: Double,
+        firstBeat: TimeInterval,
+        offset: TimeInterval = 0,
+        confidence: Double,
+        duration: TimeInterval
+    ) {
+        self.bpm = bpm
+        self.firstBeat = firstBeat
+        self.offset = offset
+        self.confidence = confidence
+        self.duration = duration
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bpm, firstBeat, offset, confidence, duration
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bpm = try container.decode(Double.self, forKey: .bpm)
+        firstBeat = try container.decode(Double.self, forKey: .firstBeat)
+        offset = try container.decodeIfPresent(TimeInterval.self, forKey: .offset) ?? firstBeat
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        duration = try container.decode(Double.self, forKey: .duration)
+    }
 
     var beatInterval: TimeInterval {
         60 / max(bpm, 1)
@@ -22,8 +51,6 @@ struct BeatGrid: Codable, Equatable {
         let steps = ceil((time - firstBeat) / beatInterval)
         return firstBeat + steps * beatInterval
     }
-
-
 
     /// Start of the phrase (a group of bars) containing `time`. Two bars is a
     /// common, conservative phrase length for a short crossfade.
@@ -57,7 +84,8 @@ final class AutomixAnalysisStore {
         if let support {
             let folder = support.appendingPathComponent("MOTIF", isDirectory: true)
             try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            fileURL = folder.appendingPathComponent("automix-grids.json")
+            // Version 2 analysis (Lilt port): older grids used a different detector.
+            fileURL = folder.appendingPathComponent("automix-analysis-v2.json")
         } else {
             fileURL = nil
         }
@@ -111,7 +139,7 @@ final class AutomixAnalysisService {
     /// A rewritten download or trim can reuse the same path, so a cached file
     /// identity is trusted for only a short time before it is checked again.
     private static let keyLifetime: TimeInterval = 2
-    private static let cacheLimit = 128
+    private static let cacheLimit = Automix.analysisCacheLimit
 
     private let store = AutomixAnalysisStore.shared
     private var tasks: [String: Task<BeatGrid?, Never>] = [:]
@@ -192,13 +220,12 @@ final class AutomixAnalysisService {
     }
 }
 
+/// Decodes an audio file to mono 22.05 kHz Float32 and runs the Lilt AutoMix
+/// analyser (`Automix.analyzeSamples`) off the main thread.
 enum AudioBeatAnalyzer {
-    private static let sampleRate: Double = 22_050
-    private static let frameSize = 512
-    private static let hopSize = 256
-    private static let maxAnalysisSeconds: TimeInterval = 90
-    private static let minimumBPM: Double = 70
-    private static let maximumBPM: Double = 160
+    private static let sampleRate: Double = Automix.analysisSampleRate
+    /// Analysis runs over the whole track, capped at 15 minutes of samples.
+    private static let maxAnalysisSeconds: TimeInterval = 900
 
     static func analyze(url: URL, duration: TimeInterval) async -> BeatGrid? {
         await Task.detached(priority: .utility) {
@@ -231,7 +258,8 @@ enum AudioBeatAnalyzer {
         guard reader.canAdd(output) else { return nil }
         reader.add(output)
 
-        let analysisDuration = min(max(duration, 8), maxAnalysisSeconds)
+        let requested = duration.isFinite && duration > 0 ? duration : 600
+        let analysisDuration = min(max(requested, 8), maxAnalysisSeconds)
         reader.timeRange = CMTimeRange(
             start: .zero,
             duration: CMTime(seconds: analysisDuration, preferredTimescale: 600)
@@ -239,8 +267,8 @@ enum AudioBeatAnalyzer {
         guard reader.startReading() else { return nil }
 
         var samples: [Float] = []
-        samples.reserveCapacity(Int(sampleRate * analysisDuration))
         let maximumSamples = Int(sampleRate * analysisDuration)
+        samples.reserveCapacity(min(maximumSamples, Int(sampleRate * 240)))
 
         while let sampleBuffer = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
@@ -248,138 +276,32 @@ enum AudioBeatAnalyzer {
             guard byteCount >= MemoryLayout<Float>.size else { continue }
 
             let count = byteCount / MemoryLayout<Float>.size
-            var chunk = [Float](repeating: 0, count: count)
-            chunk.withUnsafeMutableBytes { raw in
+            let start = samples.count
+            samples.append(contentsOf: repeatElement(Float(0), count: count))
+            samples.withUnsafeMutableBytes { raw in
                 guard let destination = raw.baseAddress else { return }
                 _ = CMBlockBufferCopyDataBytes(
                     block,
                     atOffset: 0,
                     dataLength: byteCount,
-                    destination: destination
+                    destination: destination.advanced(by: start * MemoryLayout<Float>.size)
                 )
             }
-            samples.append(contentsOf: chunk)
             if samples.count >= maximumSamples { break }
         }
         reader.cancelReading()
 
-        guard samples.count >= Int(sampleRate * 8) else { return nil }
-        return analyze(samples: samples, duration: duration)
-    }
-
-    private static func analyze(samples: [Float], duration: TimeInterval) -> BeatGrid? {
-        guard samples.count > frameSize else { return nil }
-
-        var energy: [Float] = []
-        energy.reserveCapacity(samples.count / hopSize)
-        var previousRMS: Float = 0
-
-        for start in stride(from: 0, through: samples.count - frameSize, by: hopSize) {
-            var sum: Float = 0
-            for index in start..<(start + frameSize) {
-                let value = samples[index]
-                sum += value * value
-            }
-            let rms = sqrt(sum / Float(frameSize))
-            energy.append(max(0, rms - previousRMS))
-            previousRMS = rms
-        }
-
-        guard energy.count > 2 else { return nil }
-
-        let smoothed = (0..<energy.count).map { index -> Float in
-            let previous = energy[max(0, index - 1)]
-            let next = energy[min(energy.count - 1, index + 1)]
-            return previous * 0.25 + energy[index] * 0.5 + next * 0.25
-        }
-
-        let mean = smoothed.reduce(0, +) / Float(smoothed.count)
-        var envelope = smoothed.map { max(0, $0 - mean) }
-        let peak = envelope.max() ?? 0
-        guard peak > 0.0001 else { return nil }
-        envelope = envelope.map { $0 / peak }
-
-        let hopSeconds = Double(hopSize) / sampleRate
-        let minLag = max(1, Int((60 / maximumBPM) / hopSeconds))
-        let maxLag = min(envelope.count / 2, Int((60 / minimumBPM) / hopSeconds))
-        guard maxLag > minLag else { return nil }
-
-        var bestLag = minLag
-        var bestScore: Double = 0
-        var scores = [Double](repeating: 0, count: maxLag + 1)
-
-        for lag in minLag...maxLag {
-            var dot: Double = 0
-            var leftEnergy: Double = 0
-            var rightEnergy: Double = 0
-
-            for index in 0..<(envelope.count - lag) {
-                let left = Double(envelope[index])
-                let right = Double(envelope[index + lag])
-                dot += left * right
-                leftEnergy += left * left
-                rightEnergy += right * right
-            }
-
-            let score = dot / sqrt(leftEnergy * rightEnergy + 0.0000001)
-            scores[lag] = score
-            if score > bestScore {
-                bestScore = score
-                bestLag = lag
-            }
-        }
-
-        guard bestScore > 0.12 else { return nil }
-
-        var refinedLag = Double(bestLag)
-        if bestLag > minLag, bestLag < maxLag {
-            let left = scores[bestLag - 1]
-            let right = scores[bestLag + 1]
-            let denominator = left - 2 * bestScore + right
-            if abs(denominator) > 0.0000001 {
-                refinedLag += 0.5 * (left - right) / denominator
-            }
-        }
-
-        var bpm = 60 / (refinedLag * hopSeconds)
-        while bpm < minimumBPM { bpm *= 2 }
-        while bpm > maximumBPM { bpm /= 2 }
-
-        let beatPeriod = 60 / (bpm * hopSeconds)
-        let phaseCount = max(1, Int(ceil(beatPeriod)))
-        var bestPhase = 0
-        var bestPhaseScore: Double = 0
-
-        for phase in 0..<phaseCount {
-            var score: Double = 0
-            var count = 0
-            var index = Double(phase)
-            while index < Double(envelope.count - 1) {
-                let lower = Int(index)
-                let fraction = index - Double(lower)
-                score += Double(envelope[lower]) * (1 - fraction)
-                    + Double(envelope[lower + 1]) * fraction
-                count += 1
-                index += beatPeriod
-            }
-            let normalized = score / Double(max(count, 1))
-            if normalized > bestPhaseScore {
-                bestPhaseScore = normalized
-                bestPhase = phase
-            }
-        }
-
-        let confidence = min(1, max(0, (bestScore - 0.08) * 2.4))
-        guard confidence >= 0.12 else { return nil }
-
-        let interval = 60 / bpm
-        let firstBeat = (Double(bestPhase) * hopSeconds).truncatingRemainder(dividingBy: interval)
+        guard samples.count >= Automix.frame * 8,
+              let analysis = Automix.analyzeSamples(mono: samples, sampleRate: sampleRate),
+              analysis.bpm > 0
+        else { return nil }
 
         return BeatGrid(
-            bpm: bpm,
-            firstBeat: firstBeat,
-            confidence: confidence,
-            duration: duration
+            bpm: analysis.bpm,
+            firstBeat: analysis.firstBeat,
+            offset: analysis.offset,
+            confidence: min(1, max(0, analysis.confidence)),
+            duration: max(duration, analysis.duration)
         )
     }
 }

@@ -1,0 +1,157 @@
+import CoreImage
+import SwiftUI
+import UIKit
+
+/// Loads and caches the pre-blurred cover for the ambient background.
+///
+/// CSS: `filter: blur(48px) saturate(1.3); transform: scale(1.3)` with a 0.7 s
+/// opacity fade. The blur runs once on a small copy, never live per frame.
+@MainActor
+final class AmbientModel: ObservableObject {
+    @Published private(set) var cover: UIImage?
+    @Published private(set) var coverKey = ""
+
+    private var loadTask: Task<Void, Never>?
+    private let cache = NSCache<NSString, UIImage>()
+    private let ciContext = CIContext()
+
+    init() {
+        cache.countLimit = 24
+        cache.totalCostLimit = 24 * 1024 * 1024
+    }
+
+    func setArtwork(url: URL?) {
+        loadTask?.cancel()
+        loadTask = nil
+
+        guard let url else {
+            setCover(nil, key: "")
+            return
+        }
+
+        let key = url.absoluteString
+        if let cached = cache.object(forKey: key as NSString) {
+            setCover(cached, key: key)
+            return
+        }
+
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            let data = try? await URLSession.shared.data(from: url).0
+            guard !Task.isCancelled,
+                  let data,
+                  let image = UIImage(data: data)
+            else { return }
+
+            let context = self.ciContext
+            let processed = await Task.detached(priority: .utility) {
+                Self.blurredCover(image, ciContext: context)
+            }.value
+            guard !Task.isCancelled else { return }
+
+            if let processed {
+                let cost = Int(processed.size.width * processed.size.height * processed.scale * processed.scale * 4)
+                self.cache.setObject(processed, forKey: key as NSString, cost: cost)
+            }
+            self.setCover(processed, key: key)
+        }
+    }
+
+    private func setCover(_ image: UIImage?, key: String) {
+        if UIAccessibility.isReduceMotionEnabled {
+            cover = image
+            coverKey = key
+        } else {
+            withAnimation(.easeInOut(duration: 0.7)) {
+                cover = image
+                coverKey = key
+            }
+        }
+    }
+
+    /// Blurs a small copy (cheap), then the view scales it up to fill.
+    nonisolated static func blurredCover(_ image: UIImage, ciContext: CIContext) -> UIImage? {
+        let size = image.size
+        guard size.width > 0, size.height > 0,
+              size.width.isFinite, size.height.isFinite
+        else { return nil }
+
+        let target: CGFloat = 96
+        let scale = min(1, target / max(size.width, size.height))
+        let small = CGSize(
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let tiny = UIGraphicsImageRenderer(size: small, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: small))
+        }
+
+        // Use the actual downscale ratio so the blur matches 48 px at full size.
+        let actualScale = Double(min(small.width / size.width, small.height / size.height))
+        guard let ci = CIImage(image: tiny) else { return nil }
+        let extent = ci.extent
+        guard extent.width > 1, extent.height > 1 else { return nil }
+        let blurred = ci
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: 48.0 * actualScale)
+            .cropped(to: extent)
+        let saturated = blurred.applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: 1.3
+        ])
+        guard let cg = ciContext.createCGImage(saturated, from: extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+/// Full-screen blurred cover with the desktop shade: 40% black plus a radial
+/// vignette that is clear to 50% and 50% black at the corners.
+struct AmbientBackground: View {
+    @EnvironmentObject private var ambient: AmbientModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                Color.black
+
+                if let cover = ambient.cover, !reduceTransparency {
+                    Image(uiImage: cover)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(1.3)
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
+                        .id(ambient.coverKey)
+                        .transition(.opacity)
+                }
+
+                Color.black.opacity(0.4)
+                    .allowsHitTesting(false)
+
+                RadialGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .clear, location: 0.5),
+                        .init(color: .black.opacity(0.5), location: 1)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.45),
+                    startRadius: 0,
+                    endRadius: max(size.width, size.height) * 0.68
+                )
+                .allowsHitTesting(false)
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.7), value: ambient.coverKey)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}

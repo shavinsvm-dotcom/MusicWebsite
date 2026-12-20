@@ -117,6 +117,7 @@ final class PlayerManager: ObservableObject {
     /// makes word-by-word lyrics visibly trail the recording.
     var liveElapsed: Double {
         guard isPlaying else { return elapsed }
+        if usesPCMEngine { return max(0, pcmEngine.currentTime) }
         let seconds = player.currentTime().seconds
         guard seconds.isFinite else { return elapsed }
         // While a fresh item opens the player's clock sits at zero until it
@@ -215,6 +216,17 @@ final class PlayerManager: ObservableObject {
     private var preloadedNextID: UUID?
     private var preloadedItem: AVPlayerItem?
     private var isCrossfading = false
+    private var audioRetried = false
+    private var skipStreak = 0
+    private let pcmEngine = AutomixEngine()
+    private var usesPCMEngine = false
+    private var engineTickTask: Task<Void, Never>?
+    private var pendingEngineBlend: (nextIndex: Int, next: Track)?
+    private var engineFadeOutTrackID: UUID?
+    private var engineMeasureTrackID: UUID?
+    private var engineLoadDate = Date()
+    private var engineSettled = false
+    private var engineLoudnessRawSquares: [Double] = []
     private var sleepTask: Task<Void, Never>?
     private let automixAnalysis = AutomixAnalysisService.shared
 
@@ -233,6 +245,16 @@ final class PlayerManager: ObservableObject {
             Task { @MainActor in
                 self?.updateNowPlaying()
             }
+        }
+
+        pcmEngine.onEnded = { [weak self] in
+            Task { @MainActor in self?.handleTrackEnded() }
+        }
+        pcmEngine.onBlendFinished = { [weak self] resumeAt in
+            Task { @MainActor in self?.finishEngineBlend(resumeAt: resumeAt) }
+        }
+        pcmEngine.onError = { [weak self] error in
+            Task { @MainActor in self?.handlePlaybackFailure(error) }
         }
     }
 
@@ -390,8 +412,21 @@ final class PlayerManager: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: "motif.automixEnabled")
         if enabled {
             prepareAutomixAnalysis()
+            if usesPCMEngine, let track = current {
+                engineSettled = false
+                pcmEngine.setActiveTargetGain(
+                    AutomixLevelStore.shared.targetGain(forTrackID: track.id),
+                    ramp: nil
+                )
+            }
         } else {
             cancelCrossfade()
+            if usesPCMEngine {
+                pcmEngine.abortBlend(restoreGain: false)
+                pendingEngineBlend = nil
+                engineFadeOutTrackID = nil
+                pcmEngine.rampActiveGain(to: 1, over: 0.2)
+            }
         }
     }
 
@@ -403,7 +438,7 @@ final class PlayerManager: ObservableObject {
         sleepTask?.cancel()
         sleepTask = nil
         cancelCrossfade()
-        player.volume = 1
+        setTransportVolume(1)
         guard minutes > 0 else {
             sleepTimerEnd = nil
             return
@@ -426,12 +461,12 @@ final class PlayerManager: ObservableObject {
                 )
                 guard !Task.isCancelled else { return }
                 let progress = Double(step) / Double(steps)
-                self.player.volume = Float(1 - progress)
+                self.setTransportVolume(Float(1 - progress))
             }
 
             guard !Task.isCancelled else { return }
             self.pause()
-            self.player.volume = 1
+            self.setTransportVolume(1)
             self.sleepTimerEnd = nil
             self.sleepTask = nil
         }
@@ -441,7 +476,12 @@ final class PlayerManager: ObservableObject {
         sleepTask?.cancel()
         sleepTask = nil
         sleepTimerEnd = nil
-        player.volume = 1
+        setTransportVolume(1)
+    }
+
+    private func setTransportVolume(_ volume: Float) {
+        player.volume = volume
+        if usesPCMEngine { pcmEngine.setOutputVolume(volume) }
     }
 
     func toggle() {
@@ -468,6 +508,12 @@ final class PlayerManager: ObservableObject {
         }
         playbackError = nil
         try? AVAudioSession.sharedInstance().setActive(true)
+        if usesPCMEngine {
+            pcmEngine.play()
+            isPlaying = true
+            updateNowPlaying()
+            return
+        }
         player.play()
         isPlaying = true
         updateNowPlaying()
@@ -481,6 +527,12 @@ final class PlayerManager: ObservableObject {
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
         cancelCrossfade()
+        if usesPCMEngine {
+            pcmEngine.pause()
+            isPlaying = false
+            updateNowPlaying()
+            return
+        }
         player.pause()
         isPlaying = false
         updateNowPlaying()
@@ -490,6 +542,14 @@ final class PlayerManager: ObservableObject {
     /// listener resets all app data, so no row points at a deleted library.
     func resetPlayback() {
         pause()
+        stopEngineTick()
+        pcmEngine.stop()
+        usesPCMEngine = false
+        pendingEngineBlend = nil
+        engineFadeOutTrackID = nil
+        engineMeasureTrackID = nil
+        engineSettled = false
+        engineLoudnessRawSquares = []
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
         crossfadeTask?.cancel()
@@ -620,6 +680,15 @@ final class PlayerManager: ObservableObject {
         guard duration > 0 || seconds == 0 else { return }
         cancelCrossfade()
         let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
+        if usesPCMEngine {
+            pcmEngine.seek(to: clamped)
+            pendingEngineBlend = nil
+            engineFadeOutTrackID = nil
+            engineSettled = false
+            progress.markSeek(to: clamped)
+            updateNowPlaying()
+            return
+        }
         player.seek(
             to: CMTime(seconds: clamped, preferredTimescale: 600),
             toleranceBefore: .zero,
@@ -629,10 +698,12 @@ final class PlayerManager: ObservableObject {
         updateNowPlaying()
     }
 
-    private func load(_ track: Track) {
+    private func load(_ track: Track, autoSkip: Bool = false) {
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
         hasLoadedCurrentItem = false
+        audioRetried = false
+        if !autoSkip { skipStreak = 0 }
 
         // Catalog and provider rows carry their page URL until the stream is
         // resolved. Resolve it here so a global search result can be played
@@ -648,6 +719,7 @@ final class PlayerManager: ObservableObject {
     private func resolveAndLoad(_ track: Track) {
         cancelCrossfade()
         player.pause()
+        if usesPCMEngine { pcmEngine.pause() }
         hasLoadedCurrentItem = false
         playbackError = nil
         current = track
@@ -695,6 +767,12 @@ final class PlayerManager: ObservableObject {
     private func loadResolved(_ track: Track) {
         cancelCrossfade()
         automixNextIndex = nil
+        pendingEngineBlend = nil
+        engineFadeOutTrackID = nil
+        engineMeasureTrackID = nil
+        engineSettled = false
+        engineLoudnessRawSquares = []
+        stopEngineTick()
         playbackError = nil
         current = track
         shuffleBag.removeAll { $0 == track.id }
@@ -708,6 +786,55 @@ final class PlayerManager: ObservableObject {
             self.endObserver = nil
         }
 
+        if canUsePCMEngine(track) {
+            usesPCMEngine = true
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            hasLoadedCurrentItem = true
+            let target = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
+            let autoMix = automixEnabled
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.pcmEngine.load(
+                        track: track,
+                        url: track.mediaURL,
+                        rate: 1,
+                        startAt: 0,
+                        targetGain: target,
+                        fadeIn: autoMix,
+                        autoMixEnabled: autoMix
+                    )
+                    guard self.current?.id == track.id else { return }
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    self.pcmEngine.setOutputVolume(1)
+                    self.pcmEngine.play()
+                    self.isPlaying = true
+                    self.audioRetried = false
+                    self.skipStreak = 0
+                    self.engineLoadDate = Date()
+                    self.onTrackStarted?(track)
+                    self.prepareAutomixAnalysis()
+                    self.prepareNextTrack()
+                    self.updateNowPlaying()
+                    self.startEngineTick(for: track)
+                    self.prefetchMotionArtwork(for: track)
+                } catch {
+                    guard self.current?.id == track.id else { return }
+                    self.pcmEngine.stop()
+                    self.usesPCMEngine = false
+                    self.loadWithAVPlayer(track)
+                }
+            }
+            return
+        }
+        usesPCMEngine = false
+        pcmEngine.stop()
+        loadWithAVPlayer(track)
+    }
+
+    /// Fallback transport for HLS packages and files the PCM decoder cannot read.
+    private func loadWithAVPlayer(_ track: Track) {
         let item = makePlayerItem(for: track)
         player.replaceCurrentItem(with: item)
         hasLoadedCurrentItem = true
@@ -737,6 +864,15 @@ final class PlayerManager: ObservableObject {
     }
 
     private func handleTrackEnded() {
+        if usesPCMEngine {
+            if repeatMode == .one {
+                pcmEngine.seek(to: 0)
+                pcmEngine.play()
+                return
+            }
+            advance(by: 1)
+            return
+        }
         if isCrossfading { return }
         if repeatMode == .one {
             seek(to: 0)
@@ -863,16 +999,51 @@ final class PlayerManager: ObservableObject {
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self, weak item] _, _ in
             guard let self, let item else { return }
             Task { @MainActor in
-                guard self.player.currentItem === item,
-                      item.status == .failed
-                else { return }
-                self.handlePlaybackFailure(item.error)
+                guard self.player.currentItem === item else { return }
+                switch item.status {
+                case .failed:
+                    self.handlePlaybackFailure(item.error)
+                case .readyToPlay:
+                    self.audioRetried = false
+                    self.skipStreak = 0
+                default:
+                    break
+                }
             }
         }
     }
 
+    /// Desktop playback error rule: retry once with a fresh load, then skip up
+    /// to three unplayable tracks in a row before showing the error.
     private func handlePlaybackFailure(_ error: Error?) {
+        guard let track = current else {
+            cancelCrossfade()
+            player.pause()
+            isPlaying = false
+            playbackError = error?.localizedDescription ?? "This track couldn’t be played."
+            updateNowPlaying()
+            return
+        }
         cancelCrossfade()
+        if !audioRetried {
+            audioRetried = true
+            if track.needsStreamResolution || !track.isOffline {
+                resolveAndLoad(track)
+            } else {
+                loadResolved(track)
+            }
+            return
+        }
+        if skipStreak < 3,
+           let nextIndex = upcomingIndex(),
+           queue.indices.contains(nextIndex),
+           queue[nextIndex].id != track.id {
+            skipStreak += 1
+            if nextIndex < currentIndex { navigationHistory.append(currentIndex) }
+            currentIndex = nextIndex
+            load(queue[nextIndex], autoSkip: true)
+            return
+        }
         player.pause()
         isPlaying = false
         playbackError = error?.localizedDescription ?? "This track couldn’t be played."
@@ -880,6 +1051,7 @@ final class PlayerManager: ObservableObject {
     }
 
     private func maybeBeginCrossfade() {
+        guard !usesPCMEngine else { return }
         guard isPlaying,
               !isCrossfading,
               sleepTimerEnd == nil,
@@ -889,12 +1061,25 @@ final class PlayerManager: ObservableObject {
 
         if automixEnabled,
            let plan = automixPlan() {
-            if elapsed >= plan.outgoingStart,
-               elapsed < plan.outgoingStart + 0.75 {
-                beginAutomix(plan)
-                return
-            }
-            if elapsed < plan.outgoingStart {
+            let remainingToStart = plan.outgoingStart - elapsed
+            let remainingBlend = plan.duration - max(0, elapsed - plan.outgoingStart)
+            if elapsed >= plan.outgoingStart - 0.16 {
+                if remainingBlend > 0.5 {
+                    // AVPlayer starts the incoming deck at once, so compensate
+                    // when the 0.25 s tick lands slightly after mixStart.
+                    let lateBy = max(0, elapsed - plan.outgoingStart)
+                    let adjusted = AutomixPlan(
+                        nextIndex: plan.nextIndex,
+                        next: plan.next,
+                        outgoingStart: max(elapsed, plan.outgoingStart),
+                        incomingStart: plan.incomingStart + lateBy * Double(plan.incomingRate),
+                        incomingRate: plan.incomingRate,
+                        duration: max(0.5, plan.duration - lateBy)
+                    )
+                    beginAutomix(adjusted)
+                    return
+                }
+            } else if remainingToStart > 0 {
                 return
             }
         }
@@ -909,6 +1094,19 @@ final class PlayerManager: ObservableObject {
         beginCrossfade(to: nextIndex)
     }
 
+    private static func liltAnalysis(from grid: BeatGrid) -> Automix.Analysis {
+        Automix.Analysis(
+            bpm: grid.bpm,
+            beatPeriod: 60 / max(grid.bpm, 0.001),
+            firstBeat: grid.firstBeat,
+            offset: grid.offset,
+            duration: grid.duration,
+            confidence: grid.confidence
+        )
+    }
+
+    /// Lilt `planBlend`: a bar-aligned blend near the end of the track with a
+    /// clamped 0.92–1.08 tempo match on the incoming deck.
     private func automixPlan() -> AutomixPlan? {
         guard automixEnabled,
               let current,
@@ -925,41 +1123,23 @@ final class PlayerManager: ObservableObject {
               next.isOffline,
               current.isOffline,
               let nextGrid = automixAnalysis.grid(for: next),
-              nextGrid.confidence >= 0.18
-        else { return nil }
-
-        let rate = currentGrid.bpm / nextGrid.bpm
-        guard rate.isFinite, rate >= 0.85, rate <= 1.18 else { return nil }
-
-        let currentDuration = max(duration, currentGrid.duration)
-        // Four bars is the shortest transition that still lands on a real
-        // phrase boundary in most dance/pop arrangements.
-        let beats = 16
-        let transitionDuration = (60 / currentGrid.bpm) * Double(beats)
-        guard currentDuration > transitionDuration + 1 else { return nil }
-
-        let targetStart = currentDuration - transitionDuration
-        let outgoingStart = currentGrid.phraseStart(atOrBefore: targetStart, bars: 4)
-        guard outgoingStart > 0,
-              currentDuration - outgoingStart > 0.5
-        else { return nil }
-
-        // Cue the incoming track on a phrase boundary too, so both sides of
-        // the blend stay on the same musical grid.
-        let incomingStart = nextGrid.phraseStart(atOrBefore: nextGrid.firstBeat, bars: 4)
-        let nextDuration = max(next.duration, nextGrid.duration)
-        let incomingAdvance = transitionDuration * Double(rate)
-        guard incomingStart >= 0,
-              nextDuration > incomingStart + incomingAdvance + 1
+              nextGrid.confidence >= 0.18,
+              let plan = Automix.planBlend(
+                  a: Self.liltAnalysis(from: currentGrid),
+                  b: Self.liltAnalysis(from: nextGrid),
+                  duration: duration > 0 ? duration : currentGrid.duration,
+                  currentTime: 0,
+                  bars: 4
+              )
         else { return nil }
 
         return AutomixPlan(
             nextIndex: nextIndex,
             next: next,
-            outgoingStart: outgoingStart,
-            incomingStart: incomingStart,
-            incomingRate: Float(rate),
-            duration: transitionDuration
+            outgoingStart: plan.mixStart,
+            incomingStart: plan.inStart,
+            incomingRate: Float(plan.rateB),
+            duration: plan.blendSeconds
         )
     }
 
@@ -981,6 +1161,11 @@ final class PlayerManager: ObservableObject {
     }
 
     private func prepareNextTrack() {
+        if usesPCMEngine {
+            preloadedNextID = nil
+            preloadedItem = nil
+            return
+        }
         guard !isCrossfading,
               let nextIndex = automixNextIndex ?? upcomingIndex(),
               queue.indices.contains(nextIndex)
@@ -1277,6 +1462,7 @@ final class PlayerManager: ObservableObject {
     }
 
     private func cancelCrossfade() {
+        if usesPCMEngine { return }
         crossfadeTask?.cancel()
         crossfadeTask = nil
         tempoRestoreTask?.cancel()
@@ -1288,6 +1474,203 @@ final class PlayerManager: ObservableObject {
         if isPlaying {
             player.rate = 1
         }
+    }
+
+    // MARK: - Two-deck PCM engine
+
+    private func canUsePCMEngine(_ track: Track) -> Bool {
+        let ext = track.mediaURL.pathExtension.lowercased()
+        return ext != "movpkg" && ext != "m3u8"
+    }
+
+    private func stopEngineTick() {
+        engineTickTask?.cancel()
+        engineTickTask = nil
+    }
+
+    private func startEngineTick(for track: Track) {
+        stopEngineTick()
+        engineTickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled,
+                      let self,
+                      self.usesPCMEngine,
+                      self.current?.id == track.id
+                else { return }
+                self.engineTick()
+            }
+        }
+    }
+
+    private func engineBlendPlan(
+        nextIndex: Int,
+        next: Track
+    ) -> (plan: Automix.BlendPlan, nextIndex: Int, next: Track)? {
+        guard let current,
+              next.id != current.id,
+              let currentGrid = automixAnalysis.grid(for: current),
+              currentGrid.confidence >= 0.18,
+              let nextGrid = automixAnalysis.grid(for: next),
+              nextGrid.confidence >= 0.18,
+              let plan = Automix.planBlend(
+                  a: Self.liltAnalysis(from: currentGrid),
+                  b: Self.liltAnalysis(from: nextGrid),
+                  duration: duration > 0 ? duration : currentGrid.duration,
+                  currentTime: 0,
+                  bars: 4
+              )
+        else { return nil }
+        return (plan, nextIndex, next)
+    }
+
+    /// Control loop for the sample-clock engine: progress, prefetch, blend
+    /// arming, plain fade fallback and loudness levelling.
+    private func engineTick() {
+        guard usesPCMEngine, let track = current else { return }
+        if isPlaying {
+            let time = pcmEngine.currentTime
+            if abs(time - progress.elapsed) > 0.04 {
+                progress.elapsed = time
+            }
+            let engineDuration = pcmEngine.duration
+            if engineDuration > 1, abs(engineDuration - duration) > 0.5 {
+                duration = engineDuration
+                isDurationLoaded = true
+            }
+        }
+        guard isPlaying else { return }
+        let remaining = max(0, duration - pcmEngine.currentTime)
+
+        // Prefetch and arm the beat blend when the next track is local.
+        if automixEnabled,
+           sleepTimerEnd == nil,
+           repeatMode != .one,
+           !pcmEngine.isBlending,
+           pendingEngineBlend == nil,
+           let nextIndex = upcomingIndex(),
+           queue.indices.contains(nextIndex) {
+            let next = queue[nextIndex]
+            if next.id != track.id,
+               next.isOffline,
+               let info = engineBlendPlan(nextIndex: nextIndex, next: next) {
+                let remainingToStart = info.plan.mixStart - pcmEngine.currentTime
+                if remainingToStart <= 4, !pcmEngine.isPrepared(next.id) {
+                    let url = next.mediaURL
+                    let nextID = next.id
+                    Task { [weak self] in
+                        _ = await self?.pcmEngine.prepareIncoming(trackID: nextID, url: url)
+                    }
+                }
+                if remainingToStart <= 1.2,
+                   remainingToStart > -info.plan.blendSeconds,
+                   pcmEngine.isPrepared(next.id) {
+                    let targetA = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
+                    let targetB = AutomixLevelStore.shared.targetGain(forTrackID: next.id)
+                    if pcmEngine.armBlend(
+                        plan: info.plan,
+                        nextTrackID: next.id,
+                        targetA: targetA,
+                        targetB: targetB
+                    ) {
+                        pendingEngineBlend = (info.nextIndex, info.next)
+                    }
+                }
+            }
+        }
+
+        // Plain fade fallback when no beat blend is running.
+        if automixEnabled,
+           sleepTimerEnd == nil,
+           repeatMode != .one,
+           pendingEngineBlend == nil,
+           !pcmEngine.isBlending {
+            let willContinue = upcomingIndex() != nil || automixContinuationProvider != nil
+            let target = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
+            if engineFadeOutTrackID == track.id, remaining > 3.6 {
+                engineFadeOutTrackID = nil
+                pcmEngine.rampActiveGain(to: target, over: 0.4)
+            } else if willContinue,
+                      remaining > 0.9,
+                      remaining <= 3.0,
+                      engineFadeOutTrackID != track.id {
+                engineFadeOutTrackID = track.id
+                pcmEngine.rampActiveGain(to: 0, over: max(0.4, remaining - 0.25))
+            }
+        } else if !automixEnabled {
+            engineFadeOutTrackID = nil
+        }
+
+        // Loudness: six readings after the 1.1 s fade-in, then ramp to target.
+        if automixEnabled,
+           pendingEngineBlend == nil,
+           !pcmEngine.isBlending,
+           engineFadeOutTrackID == nil {
+            if engineMeasureTrackID != track.id {
+                engineMeasureTrackID = track.id
+                engineLoadDate = Date()
+                engineSettled = false
+                engineLoudnessRawSquares = []
+            }
+            if !engineSettled,
+               Date().timeIntervalSince(engineLoadDate) >= 1.25,
+               let meanSquare = pcmEngine.consumeLoudnessWindow(),
+               meanSquare > 0 {
+                let rms = sqrt(meanSquare)
+                let appliedTarget = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
+                let raw = rms / max(0.1, appliedTarget)
+                engineLoudnessRawSquares.append(raw * raw)
+                if engineLoudnessRawSquares.count >= 6 {
+                    let mean = engineLoudnessRawSquares.reduce(0, +)
+                        / Double(engineLoudnessRawSquares.count)
+                    let avgDb = 10 * log10(max(mean, 1e-12))
+                    let stored = Automix.roundedLoudness(avgDb)
+                    AutomixLevelStore.shared.store(stored, forTrackID: track.id)
+                    let gain = Automix.targetGain(forDB: stored)
+                    pcmEngine.setActiveTargetGain(gain, ramp: 0.9)
+                    engineSettled = true
+                }
+            }
+        }
+    }
+
+    /// Called on the main thread when the engine promotes deck B to deck A.
+    private func finishEngineBlend(resumeAt: Double) {
+        guard let pending = pendingEngineBlend,
+              let track = current,
+              pending.next.id != track.id,
+              queue.indices.contains(pending.nextIndex)
+        else {
+            pendingEngineBlend = nil
+            return
+        }
+        let next = queue[pending.nextIndex]
+        pendingEngineBlend = nil
+        navigationHistory.append(currentIndex)
+        currentIndex = pending.nextIndex
+        current = next
+        shuffleBag.removeAll { $0 == next.id }
+        playbackError = nil
+        duration = max(next.duration, 0)
+        isDurationLoaded = false
+        progress.elapsed = resumeAt
+        isCrossfading = false
+        isPlaying = true
+        automixNextIndex = nil
+        engineFadeOutTrackID = nil
+        engineMeasureTrackID = next.id
+        engineLoadDate = Date()
+        engineSettled = false
+        engineLoudnessRawSquares = []
+        pcmEngine.setActiveTargetGain(
+            AutomixLevelStore.shared.targetGain(forTrackID: next.id),
+            ramp: nil
+        )
+        onTrackStarted?(next)
+        prepareAutomixAnalysis()
+        prepareNextTrack()
+        updateNowPlaying()
+        startEngineTick(for: next)
     }
 
     private func configureAudioSession() {
