@@ -67,7 +67,7 @@ final class PCMTrack {
 enum PCMDecoder {
     static let sampleRate: Double = 44_100
 
-    static func decode(url: URL) async throws -> PCMTrack {
+    static func decode(url: URL, sampleRate: Double = PCMDecoder.sampleRate) async throws -> PCMTrack {
         var localURL = url
         var temporary: URL?
         if !url.isFileURL {
@@ -83,11 +83,11 @@ enum PCMDecoder {
             if let temporary { try? FileManager.default.removeItem(at: temporary) }
         }
         return try await Task.detached(priority: .utility) {
-            try decodeLocal(localURL)
+            try decodeLocal(localURL, sampleRate: sampleRate)
         }.value
     }
 
-    private static func decodeLocal(_ url: URL) throws -> PCMTrack {
+    private static func decodeLocal(_ url: URL, sampleRate: Double) throws -> PCMTrack {
         let asset = AVURLAsset(url: url)
         guard let audioTrack = asset.tracks(withMediaType: .audio).first else {
             throw NSError(domain: "AutomixEngine", code: 1, userInfo: [
@@ -213,8 +213,12 @@ private final class AutomixDeck {
         return position >= Double(pcm.frameCount)
     }
 
+    var sampleRate: Double {
+        pcm?.sampleRate ?? PCMDecoder.sampleRate
+    }
+
     var contentTime: Double {
-        position / PCMDecoder.sampleRate
+        position / sampleRate
     }
 
     func sample() -> (Double, Double) {
@@ -271,12 +275,8 @@ final class AutomixEngine {
     }
 
     private let engine = AVAudioEngine()
-    private let format = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: PCMDecoder.sampleRate,
-        channels: 2,
-        interleaved: false
-    )!
+    private let lock = NSLock()
+    private var renderSampleRate: Double = PCMDecoder.sampleRate
     private var sourceNode: AVAudioSourceNode?
     private var deckA = AutomixDeck()
     private var deckB = AutomixDeck()
@@ -299,27 +299,45 @@ final class AutomixEngine {
     var onBlendFinished: ((Double) -> Void)?
     var onError: ((Error?) -> Void)?
 
-    var isBlending: Bool { armedBlend != nil }
+    var isBlending: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return armedBlend != nil
+    }
 
-    var hasArmedBlend: Bool { armedBlend != nil }
+    var hasArmedBlend: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return armedBlend != nil
+    }
 
     var currentTime: Double {
-        min(deckA.contentTime, duration)
+        lock.lock(); defer { lock.unlock() }
+        return min(deckA.contentTime, durationLocked())
     }
 
     var duration: Double {
+        lock.lock(); defer { lock.unlock() }
+        return durationLocked()
+    }
+
+    private func durationLocked() -> Double {
         guard let pcm = deckA.pcm else { return 0 }
-        return Double(pcm.frameCount) / PCMDecoder.sampleRate
+        return Double(pcm.frameCount) / pcm.sampleRate
     }
 
     func isPrepared(_ trackID: UUID) -> Bool {
-        prepared[trackID] != nil
+        lock.lock(); defer { lock.unlock() }
+        return prepared[trackID] != nil
     }
 
     /// Decodes the incoming track ahead of the blend and keeps up to 8 entries.
     func prepareIncoming(trackID: UUID, url: URL) async -> Bool {
-        if prepared[trackID] != nil { return true }
-        guard let pcm = try? await PCMDecoder.decode(url: url) else { return false }
+        lock.lock()
+        let already = prepared[trackID] != nil
+        let rate = renderSampleRate
+        lock.unlock()
+        if already { return true }
+        guard let pcm = try? await PCMDecoder.decode(url: url, sampleRate: rate) else { return false }
+        lock.lock()
         prepared[trackID] = pcm
         preparedOrder.removeAll { $0 == trackID }
         preparedOrder.append(trackID)
@@ -327,6 +345,7 @@ final class AutomixEngine {
             let old = preparedOrder.removeFirst()
             prepared[old] = nil
         }
+        lock.unlock()
         return true
     }
 
@@ -339,16 +358,32 @@ final class AutomixEngine {
         fadeIn: Bool,
         autoMixEnabled: Bool
     ) async throws {
-        let pcm = try await PCMDecoder.decode(url: url)
+        // The session and the output format must be live before the engine
+        // graph is built, and the PCM must use the hardware sample rate so the
+        // source node can connect to the main mixer without an exception.
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+        let outputRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let sessionRate = session.sampleRate
+        let sr = outputRate > 0 ? outputRate : (sessionRate > 0 ? sessionRate : PCMDecoder.sampleRate)
+
+        let pcm = try await PCMDecoder.decode(url: url, sampleRate: sr)
         let deck = AutomixDeck()
         deck.pcm = pcm
         deck.rate = rate
-        deck.position = max(0, startAt) * PCMDecoder.sampleRate
-        deck.configureFilters(sampleRate: PCMDecoder.sampleRate)
+        deck.position = max(0, startAt) * sr
+        deck.configureFilters(sampleRate: sr)
         deck.playing = true
+        let nextB = AutomixDeck()
+        nextB.configureFilters(sampleRate: sr)
+
+        // Stop the render thread before swapping its decks.
+        if engine.isRunning { engine.stop() }
+        lock.lock()
+        renderSampleRate = sr
         deckA = deck
-        deckB = AutomixDeck()
-        deckB.configureFilters(sampleRate: PCMDecoder.sampleRate)
+        deckB = nextB
         armedBlend = nil
         endedNotified = false
         loudnessSumSquares = 0
@@ -359,16 +394,16 @@ final class AutomixEngine {
             gainRamp = GainRamp(
                 from: 0,
                 to: targetGain,
-                startClock: clockFrames / PCMDecoder.sampleRate,
+                startClock: clockFrames / sr,
                 duration: 1.1
             )
         } else {
             activeGain = autoMixEnabled ? targetGain : 1
             gainRamp = nil
         }
-        try ensureEngine()
         running = true
-        deckA.playing = true
+        lock.unlock()
+        try ensureEngine()
     }
 
     func armBlend(
@@ -377,14 +412,16 @@ final class AutomixEngine {
         targetA: Double,
         targetB: Double
     ) -> Bool {
+        lock.lock(); defer { lock.unlock() }
         guard deckA.pcm != nil,
               let incoming = prepared[nextTrackID]
         else { return false }
+        let sr = renderSampleRate
         let deck = AutomixDeck()
         deck.pcm = incoming
         deck.rate = plan.rateB
-        deck.position = max(0, plan.inStart) * PCMDecoder.sampleRate
-        deck.configureFilters(sampleRate: PCMDecoder.sampleRate)
+        deck.position = max(0, plan.inStart) * sr
+        deck.configureFilters(sampleRate: sr)
         deck.playing = false
         deck.deckGain = targetB
         deckB = deck
@@ -399,52 +436,73 @@ final class AutomixEngine {
     }
 
     func hasPrepared(_ trackID: UUID) -> Bool {
-        prepared[trackID] != nil
+        lock.lock(); defer { lock.unlock() }
+        return prepared[trackID] != nil
     }
 
     func abortBlend(restoreGain: Bool) {
+        lock.lock(); defer { lock.unlock() }
         armedBlend = nil
+        let sr = renderSampleRate
         deckB = AutomixDeck()
-        deckB.configureFilters(sampleRate: PCMDecoder.sampleRate)
+        deckB.configureFilters(sampleRate: sr)
         guard restoreGain else { return }
         deckA.resetBandState()
-        rampActiveGain(to: activeTargetGain, over: 0.15)
+        let from = currentActiveGainLocked()
+        activeTargetGain = activeTargetGain
+        gainRamp = GainRamp(
+            from: from,
+            to: activeTargetGain,
+            startClock: clockFrames / sr,
+            duration: 0.15
+        )
     }
 
     func play() {
-        guard deckA.pcm != nil else { return }
+        lock.lock()
+        guard deckA.pcm != nil else { lock.unlock(); return }
         running = true
         deckA.playing = true
         if armedBlend?.started == true {
             deckB.playing = true
         }
+        lock.unlock()
         try? ensureEngine()
     }
 
     func pause() {
+        lock.lock()
         running = false
         deckA.playing = false
         deckB.playing = false
+        lock.unlock()
     }
 
     func stop() {
+        if engine.isRunning { engine.stop() }
+        lock.lock()
         running = false
+        let sr = renderSampleRate
         deckA = AutomixDeck()
-        deckA.configureFilters(sampleRate: PCMDecoder.sampleRate)
+        deckA.configureFilters(sampleRate: sr)
         deckB = AutomixDeck()
-        deckB.configureFilters(sampleRate: PCMDecoder.sampleRate)
+        deckB.configureFilters(sampleRate: sr)
         armedBlend = nil
         prepared.removeAll()
         preparedOrder.removeAll()
         gainRamp = nil
         endedNotified = false
-        engine.pause()
+        lock.unlock()
     }
 
     func seek(to seconds: Double) {
-        abortBlend(restoreGain: false)
-        let clamped = max(0, min(seconds, duration))
-        deckA.position = clamped * PCMDecoder.sampleRate
+        lock.lock(); defer { lock.unlock() }
+        let sr = renderSampleRate
+        armedBlend = nil
+        deckB = AutomixDeck()
+        deckB.configureFilters(sampleRate: sr)
+        let clamped = max(0, min(seconds, durationLocked()))
+        deckA.position = clamped * sr
         deckA.lowPassL.reset(); deckA.lowPassR.reset()
         deckA.highPassL.reset(); deckA.highPassR.reset()
         deckA.sweepL.reset(); deckA.sweepR.reset()
@@ -456,13 +514,17 @@ final class AutomixEngine {
     }
 
     func setOutputVolume(_ volume: Float) {
-        outputVolume = max(0, min(1, volume))
-        engine.mainMixerNode.outputVolume = outputVolume
+        let clamped = max(0, min(1, volume))
+        lock.lock()
+        outputVolume = clamped
+        lock.unlock()
+        engine.mainMixerNode.outputVolume = clamped
     }
 
     func rampActiveGain(to target: Double, over duration: Double) {
+        lock.lock(); defer { lock.unlock() }
         activeTargetGain = target
-        let from = currentActiveGain()
+        let from = currentActiveGainLocked()
         if duration <= 0 {
             activeGain = target
             gainRamp = nil
@@ -471,7 +533,7 @@ final class AutomixEngine {
         gainRamp = GainRamp(
             from: from,
             to: target,
-            startClock: clockFrames / PCMDecoder.sampleRate,
+            startClock: clockFrames / renderSampleRate,
             duration: duration
         )
     }
@@ -483,6 +545,7 @@ final class AutomixEngine {
     /// Returns the mean square of the active deck output once at least one
     /// 2048-sample window has been collected, then resets the counter.
     func consumeLoudnessWindow() -> Double? {
+        lock.lock(); defer { lock.unlock() }
         guard loudnessSamples >= 2048 else { return nil }
         let mean = loudnessSumSquares / Double(loudnessSamples)
         loudnessSumSquares = 0
@@ -490,9 +553,9 @@ final class AutomixEngine {
         return mean
     }
 
-    private func currentActiveGain() -> Double {
+    private func currentActiveGainLocked() -> Double {
         guard let ramp = gainRamp else { return activeGain }
-        let clock = clockFrames / PCMDecoder.sampleRate
+        let clock = clockFrames / renderSampleRate
         return max(0, ramp.value(at: clock).value)
     }
 
@@ -502,6 +565,17 @@ final class AutomixEngine {
                 try engine.start()
             }
             return
+        }
+        let sr = renderSampleRate
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sr,
+            channels: 2,
+            interleaved: false
+        ) else {
+            throw NSError(domain: "AutomixEngine", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot build the audio format."
+            ])
         }
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
             guard let self else { return noErr }
@@ -531,7 +605,9 @@ final class AutomixEngine {
             leftPtr[i] = 0
             rightPtr?[i] = 0
         }
-        let sr = PCMDecoder.sampleRate
+        lock.lock()
+        defer { lock.unlock() }
+        let sr = renderSampleRate
         guard running, deckA.pcm != nil else { return noErr }
 
         // Finish the blend when the outgoing deck reaches mixEnd or ends.
