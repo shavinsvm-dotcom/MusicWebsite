@@ -105,7 +105,7 @@ struct RootView: View {
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
             .environmentObject(ambient)
-            .background(rootAmbientBackground)
+            .background(rootAmbientBackground.environmentObject(ambient))
             .task(id: player.current?.artworkURL) {
                 ambient.setArtwork(url: player.current?.artworkURL)
             }
