@@ -49,6 +49,21 @@ struct RootView: View {
         )
     }
 
+    /// Blurred cover background is dark, like the desktop app, so the chrome
+    /// uses dark text while a song with artwork is loaded.
+    private var resolvedColorScheme: ColorScheme? {
+        if ambient.artworkURL != nil { return .dark }
+        return AppAppearance.resolved(appearanceRaw)
+    }
+
+    @ViewBuilder
+    private var rootAmbientBackground: some View {
+        if ambient.artworkURL != nil {
+            AmbientBackground(shade: 0.24)
+                .ignoresSafeArea()
+        }
+    }
+
     var body: some View {
         tabs
             .transaction { transaction in
@@ -57,11 +72,7 @@ struct RootView: View {
                 }
             }
             .tint(.primary)
-            // The blurred cover background is dark, like the desktop app, so
-            // the chrome switches to dark text while a song is loaded.
-            .preferredColorScheme(
-                ambient.artworkURL != nil ? .dark : AppAppearance.resolved(appearanceRaw)
-            )
+            .preferredColorScheme(resolvedColorScheme)
             // The saved library is read in the background. Until it lands, a
             // plain loading surface stands in for the tabs, so no screen can
             // flash "No songs" first.
@@ -94,12 +105,7 @@ struct RootView: View {
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
             .environmentObject(ambient)
-            .background {
-                if ambient.artworkURL != nil {
-                    AmbientBackground(shade: 0.24)
-                        .ignoresSafeArea()
-                }
-            }
+            .background(rootAmbientBackground)
             .task(id: player.current?.artworkURL) {
                 ambient.setArtwork(url: player.current?.artworkURL)
             }
@@ -235,7 +241,8 @@ struct RootView: View {
                 else { return }
 
                 let audioDuration = await audioDurationForLyrics(for: libraryTrack)
-                guard !Task.isCancelled, player.current?.id == track.id else { return }
+                if Task.isCancelled { return }
+                if player.current?.id != track.id { return }
 
                 guard let record = try? await LyricsService.findLyrics(
                     for: libraryTrack,
