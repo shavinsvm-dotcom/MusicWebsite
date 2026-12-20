@@ -117,10 +117,10 @@ struct CatalogView: View {
                         if featured.didFail {
                             errorBanner
                         }
-                        recommendationsSection
-                        trendingSongs
-                        topAlbums
                         artistSection
+                        trendingSongs
+                        recommendationsSection
+                        topAlbums
                         jumpBackIn
                     }
                 }
@@ -198,23 +198,28 @@ struct CatalogView: View {
 
     /// Lilt's recommendation engine: "Made for you" plus "More like …"
     /// shelves built from the listener's saved songs, playlists, plays and
-    /// recent history. The row styling and motion stay the same.
+    /// recent history. Each shelf is a horizontal carousel of song cards.
     @ViewBuilder
     private var recommendationsSection: some View {
         if !recommendations.sections.isEmpty {
             ForEach(recommendations.sections) { section in
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     SectionTitle(title: section.title)
-                    VStack(spacing: 2) {
-                        ForEach(section.tracks) { track in
-                            CatalogTrackRow(
-                                track: track,
-                                queue: section.tracks,
-                                player: player,
-                                showNowPlaying: $showNowPlaying
-                            )
-                            .padding(.vertical, 6)
+                    CarouselScroll {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(section.tracks) { track in
+                                TrendingSongCard(track: track) {
+                                    player.play(
+                                        track.track,
+                                        queue: section.tracks.map(\.track)
+                                    )
+                                    showNowPlaying = true
+                                }
+                                .carouselItemTransition()
+                            }
                         }
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 2)
                     }
                 }
             }
@@ -291,7 +296,7 @@ struct CatalogView: View {
     private var trendingSongs: some View {
         if !featured.tracks.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: "Top Songs")
+                SectionTitle(title: "Songs")
                 CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(featured.tracks.prefix(10)) { track in
