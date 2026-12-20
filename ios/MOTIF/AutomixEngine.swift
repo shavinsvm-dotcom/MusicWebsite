@@ -449,7 +449,6 @@ final class AutomixEngine {
         guard restoreGain else { return }
         deckA.resetBandState()
         let from = currentActiveGainLocked()
-        activeTargetGain = activeTargetGain
         gainRamp = GainRamp(
             from: from,
             to: activeTargetGain,
