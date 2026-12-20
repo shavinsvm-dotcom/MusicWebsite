@@ -313,7 +313,6 @@ struct LyricsView: View {
                 if document.lines.isEmpty || !document.isSynced {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            header(track: track, document: document)
                             if document.lines.isEmpty {
                                 emptyState
                             } else {
@@ -321,7 +320,7 @@ struct LyricsView: View {
                             }
                         }
                         .padding(.horizontal, 24)
-                        .padding(.top, 8)
+                        .padding(.top, 12)
                         .padding(.bottom, 120)
                     }
                     .scrollIndicators(.hidden)
@@ -330,8 +329,8 @@ struct LyricsView: View {
                 }
             }
             .background(lyricsBackdrop(for: track))
-            .navigationTitle("Lyrics")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationTitle(track.title)
+            .navigationBarTitleDisplayMode(.inline)
             .nativeScrollHeader()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -609,16 +608,12 @@ struct LyricsView: View {
         frame: DesktopLyricsFrame
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            header(track: track, document: document)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
-                    syncedRow(index: index, line: line, frame: frame)
-                }
+            ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                syncedRow(index: index, line: line, frame: frame)
             }
-            .padding(.top, 4)
         }
         .padding(.horizontal, 24)
-        .padding(.top, 8)
+        .padding(.top, 12)
         .padding(.bottom, bottomInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .coordinateSpace(name: "lyricsMotionContent")
@@ -825,19 +820,13 @@ struct LyricsView: View {
     }
 
     private func plainLyrics(_ document: LyricsDocument) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 18) {
             ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
                 plainLyricRow(line, index: index)
             }
         }
-        .padding(20)
-        .nativeGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .opacity(contentRevealed ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: contentRevealed)
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
-        }
         .padding(.top, 4)
     }
 
