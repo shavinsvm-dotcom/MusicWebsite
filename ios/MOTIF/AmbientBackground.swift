@@ -10,6 +10,8 @@ import UIKit
 final class AmbientModel: ObservableObject {
     @Published private(set) var cover: UIImage?
     @Published private(set) var coverKey = ""
+    /// The song whose cover is active. Nil restores the normal app canvas.
+    @Published private(set) var artworkURL: URL?
 
     private var loadTask: Task<Void, Never>?
     private let cache = NSCache<NSString, UIImage>()
@@ -21,6 +23,8 @@ final class AmbientModel: ObservableObject {
     }
 
     func setArtwork(url: URL?) {
+        artworkURL = url
+        if url == nil { cover = nil; coverKey = "" }
         loadTask?.cancel()
         loadTask = nil
 
@@ -112,6 +116,8 @@ struct AmbientBackground: View {
     @EnvironmentObject private var ambient: AmbientModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// 0.4 is the desktop lyrics shade; app screens use a lighter shade.
+    var shade: Double = 0.4
 
     var body: some View {
         GeometryReader { proxy in
@@ -132,7 +138,7 @@ struct AmbientBackground: View {
                         .transition(.opacity)
                 }
 
-                Color.black.opacity(0.4)
+                Color.black.opacity(shade)
                     .allowsHitTesting(false)
 
                 RadialGradient(

@@ -635,7 +635,11 @@ struct LyricsView: View {
     private func syncedRow(index: Int, line: LyricLine, frame: DesktopLyricsFrame) -> some View {
         let isActive = index == playhead.line
         let offsetY = index < frame.offsets.count ? frame.offsets[index] : 0
-        let activeScale = isActive && !reduceMotion ? CGFloat(frame.activeScale) : 1
+        // Keep the pop inside the column. Word-timed lines already pop each
+        // word, so a whole-line scale would double the size and clip the row.
+        let activeScale: CGFloat = (isActive && !reduceMotion && line.words.isEmpty)
+            ? CGFloat(min(frame.activeScale, 1.03))
+            : 1
 
         return HStack(alignment: .top, spacing: 12) {
             Capsule()
@@ -794,7 +798,7 @@ struct LyricsView: View {
     /// Untimed and inactive lines stay a single Text.
     @ViewBuilder
     private func lyricLineView(_ line: LyricLine, isActive: Bool) -> some View {
-        let fontSize: CGFloat = 29
+        let fontSize: CGFloat = 27
         let weight: Font.Weight = .semibold
 
         if isActive, !line.words.isEmpty {
@@ -803,14 +807,20 @@ struct LyricsView: View {
                 delay: timingDelay,
                 fontSize: fontSize,
                 weight: weight,
-                lineSpacing: 6
+                lineSpacing: 5
             )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             Text(line.text)
                 .font(.system(size: fontSize, weight: weight, design: .serif))
                 .tracking(-0.35)
-                .lineSpacing(6)
+                .lineSpacing(5)
+                .multilineTextAlignment(.leading)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundColor(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

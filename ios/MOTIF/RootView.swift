@@ -28,6 +28,7 @@ struct RootView: View {
     @StateObject private var library = LibraryStore()
     @StateObject private var player = PlayerManager()
     @StateObject private var routeMonitor = AudioRouteMonitor()
+    @StateObject private var ambient = AmbientModel()
     @State private var showNowPlaying = false
     @State private var selectedTab: AppTab = .forYou
     @State private var pendingSearch: String?
@@ -56,7 +57,11 @@ struct RootView: View {
                 }
             }
             .tint(.primary)
-            .preferredColorScheme(AppAppearance.resolved(appearanceRaw))
+            // The blurred cover background is dark, like the desktop app, so
+            // the chrome switches to dark text while a song is loaded.
+            .preferredColorScheme(
+                ambient.artworkURL != nil ? .dark : AppAppearance.resolved(appearanceRaw)
+            )
             // The saved library is read in the background. Until it lands, a
             // plain loading surface stands in for the tabs, so no screen can
             // flash "No songs" first.
@@ -88,6 +93,16 @@ struct RootView: View {
             .environmentObject(player)
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
+            .environmentObject(ambient)
+            .background {
+                if ambient.artworkURL != nil {
+                    AmbientBackground(shade: 0.24)
+                        .ignoresSafeArea()
+                }
+            }
+            .task(id: player.current?.artworkURL) {
+                ambient.setArtwork(url: player.current?.artworkURL)
+            }
             .overlay {
                 if !showNowPlaying {
                     AirPodsMomentOverlay(monitor: routeMonitor)
@@ -95,6 +110,7 @@ struct RootView: View {
             }
             .fullScreenCover(isPresented: $showNowPlaying) {
                 playerCoverContent
+                    .environmentObject(ambient)
                     .modifier(
                         PlayerZoomDestination(
                             sourceID: playerTransitionID,
@@ -107,11 +123,13 @@ struct RootView: View {
                     .environmentObject(library)
                     .environmentObject(player)
                     .environmentObject(player.progress)
+                    .environmentObject(ambient)
             }
             .sheet(isPresented: $showRootSettings) {
                 SettingsView()
                     .environmentObject(library)
                     .environmentObject(player)
+                    .environmentObject(ambient)
             }
             .onOpenURL { url in
                 if url.isFileURL {
@@ -384,6 +402,7 @@ struct RootView: View {
             .environmentObject(player)
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
+            .environmentObject(ambient)
             .overlay {
                 AirPodsMomentOverlay(monitor: routeMonitor)
             }
@@ -396,6 +415,7 @@ struct RootView: View {
             .environmentObject(player)
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
+            .environmentObject(ambient)
             .overlay {
                 AirPodsMomentOverlay(monitor: routeMonitor)
             }

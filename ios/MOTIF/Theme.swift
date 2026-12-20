@@ -27,6 +27,8 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
 
 struct AppBackground: View {
     @AppStorage("motif.app.background") private var styleRaw = AppCanvasStyle.gradient.rawValue
+    @EnvironmentObject private var ambient: AmbientModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var style: AppCanvasStyle {
         AppCanvasStyle(rawValue: styleRaw) ?? .paper
@@ -34,24 +36,31 @@ struct AppBackground: View {
 
     @ViewBuilder
     var body: some View {
-        Group {
-            switch style {
-            case .paper:
-                PaperBackground()
-            case .gradient:
-                GradientCanvasBackground()
-            case .grain:
-                GrainCanvasBackground()
-            case .whiteToBlack:
-                WhiteToBlackCanvasBackground()
-            case .ember:
-                EmberCanvasBackground()
-            case .aurora:
-                AuroraCanvasBackground()
+        if ambient.artworkURL != nil, !reduceTransparency {
+            // While a song is loaded, the whole app sits on the blurred cover,
+            // like the desktop app. The lighter shade keeps the artwork colour.
+            AmbientBackground(shade: 0.24)
+                .transition(.opacity)
+        } else {
+            Group {
+                switch style {
+                case .paper:
+                    PaperBackground()
+                case .gradient:
+                    GradientCanvasBackground()
+                case .grain:
+                    GrainCanvasBackground()
+                case .whiteToBlack:
+                    WhiteToBlackCanvasBackground()
+                case .ember:
+                    EmberCanvasBackground()
+                case .aurora:
+                    AuroraCanvasBackground()
+                }
             }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
     }
 }
 
