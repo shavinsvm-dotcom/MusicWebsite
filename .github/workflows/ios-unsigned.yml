@@ -373,8 +373,20 @@ jobs:
           }
           shot() {
             stage "capture $1"
-            xcrun simctl io "$DEVICE_ID" screenshot "audit/$1.png" >> /tmp/motif-screenshots.log
-            sips -Z 1100 "audit/$1.png" >/dev/null
+            mkdir -p audit
+            xcrun simctl io "$DEVICE_ID" screenshot --type=png "audit/$1.png" >> /tmp/motif-screenshots.log 2>&1 || true
+            if [ ! -s "audit/$1.png" ]; then
+              echo "first capture failed for $1; waiting and retrying" >> /tmp/motif-screenshots.log 2>&1
+              sleep 6
+              xcrun simctl io "$DEVICE_ID" screenshot --type=png "audit/$1.png" >> /tmp/motif-screenshots.log 2>&1 || true
+            fi
+            if [ ! -s "audit/$1.png" ]; then
+              echo "MISSING audit/$1.png after retry" | tee -a /tmp/motif-screenshots.log
+              xcrun simctl list devices >> /tmp/motif-screenshots.log 2>&1 || true
+              ls -la audit >> /tmp/motif-screenshots.log 2>&1 || true
+              exit 1
+            fi
+            sips -Z 1100 "audit/$1.png" >> /tmp/motif-screenshots.log 2>&1 || true
             echo "captured audit/$1.png"
           }
 
