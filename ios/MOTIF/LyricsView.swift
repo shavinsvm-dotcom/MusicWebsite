@@ -274,6 +274,7 @@ struct LyricsView: View {
     @State private var followsPlayback = true
     @State private var showFinder = false
     @State private var contentRevealed = false
+    @State private var selectedDetent: PresentationDetent = .large
     /// The pre-blurred ambient cover (desktop background system).
     @StateObject private var ambient = AmbientModel()
     /// The desktop glide / pop / fling engine lives in a reference box, so the
@@ -384,6 +385,8 @@ struct LyricsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.medium, .large], selection: $selectedDetent)
         .onAppear {
             withAnimation(.easeOut(duration: 0.55)) { contentRevealed = true }
         }

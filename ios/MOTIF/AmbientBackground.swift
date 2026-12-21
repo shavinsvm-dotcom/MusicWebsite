@@ -93,14 +93,15 @@ final class AmbientModel: ObservableObject {
             image.draw(in: CGRect(origin: .zero, size: small))
         }
 
-        // Use the actual downscale ratio so the blur matches 48 px at full size.
+        // Use the actual downscale ratio so the blur matches 38.4 px at full size
+        // (20% softer than the original 48 px desktop blur).
         let actualScale = Double(min(small.width / size.width, small.height / size.height))
         guard let ci = CIImage(image: tiny) else { return nil }
         let extent = ci.extent
         guard extent.width > 1, extent.height > 1 else { return nil }
         let blurred = ci
             .clampedToExtent()
-            .applyingGaussianBlur(sigma: 48.0 * actualScale)
+            .applyingGaussianBlur(sigma: 38.4 * actualScale)
             .cropped(to: extent)
         let saturated = blurred.applyingFilter("CIColorControls", parameters: [
             kCIInputSaturationKey: 1.3

@@ -337,7 +337,7 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showEqualizer) {
             EqualizerView()
         }
-        .fullScreenCover(item: $lyricsTrack) { track in
+        .sheet(item: $lyricsTrack) { track in
             LyricsView(track: track)
                 .environmentObject(player)
                 .environmentObject(player.progress)
