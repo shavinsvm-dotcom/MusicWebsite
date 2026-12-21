@@ -681,6 +681,7 @@ struct LyricsView: View {
     }
 
     /// Frosted, feathered edges. Lyrics blur and fade into the cover
+    /// (screenshot capture build).
     /// background at the top and bottom, so lines never cut off hard.
     private func edgeScrim(width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 0) {
