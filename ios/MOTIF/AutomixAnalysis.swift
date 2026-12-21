@@ -97,12 +97,12 @@ final class AutomixAnalysisStore {
         }
     }
 
+    /// Desktop cache key: `trackId|roundedDuration`. A track whose duration
+    /// changes is analysed again.
     static func key(for track: Track) -> String {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: track.mediaURL.path)
-        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let identity = track.remoteID ?? track.id.uuidString
-        return "\(identity):\(size):\(Int(modified))"
+        let duration = track.duration.isFinite && track.duration > 0 ? track.duration : 0
+        return Automix.analysisKey(trackID: identity, duration: duration)
     }
 
     func grid(for key: String) -> BeatGrid? {
@@ -124,53 +124,21 @@ final class AutomixAnalysisStore {
 final class AutomixAnalysisService {
     static let shared = AutomixAnalysisService()
 
-    private struct CachedKey {
-        let path: String
-        let remoteID: String?
-        let value: String
-        let checkedAt: Date
-    }
-
     private struct CachedGrid {
         let key: String
         let grid: BeatGrid
     }
 
-    /// A rewritten download or trim can reuse the same path, so a cached file
-    /// identity is trusted for only a short time before it is checked again.
-    private static let keyLifetime: TimeInterval = 2
     private static let cacheLimit = Automix.analysisCacheLimit
 
     private let store = AutomixAnalysisStore.shared
     private var tasks: [String: Task<BeatGrid?, Never>] = [:]
     private var memory: [UUID: CachedGrid] = [:]
-    private var keys: [UUID: CachedKey] = [:]
 
-    /// Building the file identity key stats the audio file. That stat is
-    /// cached per row and file path for a couple of seconds. The 0.25 s
-    /// crossfade check runs on the main actor, and a missing grid used to
-    /// repeat the stat four times a second for both the current song and the
-    /// next one.
+    /// Desktop key: `trackId|roundedDuration`. Cheap to build, so the 10 Hz
+    /// engine tick never touches the file system.
     private func key(for track: Track) -> String {
-        let path = track.mediaURL.path
-        let now = Date()
-        if let cached = keys[track.id],
-           cached.path == path,
-           cached.remoteID == track.remoteID,
-           now.timeIntervalSince(cached.checkedAt) < Self.keyLifetime {
-            return cached.value
-        }
-        let value = AutomixAnalysisStore.key(for: track)
-        if keys.count >= Self.cacheLimit, keys[track.id] == nil {
-            keys.removeAll()
-        }
-        keys[track.id] = CachedKey(
-            path: path,
-            remoteID: track.remoteID,
-            value: value,
-            checkedAt: now
-        )
-        return value
+        AutomixAnalysisStore.key(for: track)
     }
 
     func grid(for track: Track) -> BeatGrid? {
@@ -190,8 +158,6 @@ final class AutomixAnalysisService {
     }
 
     func analyze(_ track: Track) async -> BeatGrid? {
-        guard track.mediaURL.isFileURL else { return nil }
-
         let gridKey = key(for: track)
         if let cached = grid(for: track) {
             return cached
@@ -200,7 +166,9 @@ final class AutomixAnalysisService {
             return await existing.value
         }
 
-        let url = track.mediaURL
+        // Desktop resolves the stream first (stored copy, prepared stream or
+        // provider resolve) and analyses any track, not only local files.
+        guard let url = await analysisURL(for: track) else { return nil }
         let duration = track.duration
         let task = Task {
             await AudioBeatAnalyzer.analyze(url: url, duration: duration)
@@ -218,6 +186,23 @@ final class AutomixAnalysisService {
         }
         return result
     }
+
+    /// The audio URL to decode for analysis: the local file, the stored copy
+    /// in Tigris, a direct stream URL, or a freshly resolved provider stream.
+    private func analysisURL(for track: Track) async -> URL? {
+        if track.mediaURL.isFileURL { return track.mediaURL }
+        if let stored = await TigrisCache.shared.storedURL(for: track) {
+            return stored
+        }
+        let scheme = track.mediaURL.scheme?.lowercased() ?? ""
+        if !track.needsStreamResolution, scheme == "http" || scheme == "https" {
+            return track.mediaURL
+        }
+        if let stream = try? await ProviderResolver.shared.stream(for: track) {
+            return stream.url
+        }
+        return nil
+    }
 }
 
 /// Decodes an audio file to mono 22.05 kHz Float32 and runs the Lilt AutoMix
@@ -228,15 +213,33 @@ enum AudioBeatAnalyzer {
     private static let maxAnalysisSeconds: TimeInterval = 900
 
     static func analyze(url: URL, duration: TimeInterval) async -> BeatGrid? {
-        await Task.detached(priority: .utility) {
-            analyzeSynchronously(url: url, duration: duration)
+        var localURL = url
+        var temporary: URL?
+        if !url.isFileURL {
+            guard let (downloaded, response) = try? await URLSession.shared.download(from: url) else {
+                return nil
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+            guard (200..<300).contains(status) else { return nil }
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("motif-beat-\(UUID().uuidString).audio")
+            try? FileManager.default.removeItem(at: dest)
+            guard (try? FileManager.default.moveItem(at: downloaded, to: dest)) != nil else {
+                return nil
+            }
+            localURL = dest
+            temporary = dest
+        }
+        defer {
+            if let temporary { try? FileManager.default.removeItem(at: temporary) }
+        }
+        return await Task.detached(priority: .utility) {
+            analyzeSynchronously(url: localURL, duration: duration)
         }.value
     }
 
     private static func analyzeSynchronously(url: URL, duration: TimeInterval) -> BeatGrid? {
-        guard duration >= 8,
-              FileManager.default.fileExists(atPath: url.path)
-        else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
 
         let asset = AVURLAsset(url: url)
         guard let audioTrack = asset.tracks(withMediaType: .audio).first else {

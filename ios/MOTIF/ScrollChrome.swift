@@ -62,6 +62,7 @@ struct CarouselScroll<Content: View>: View {
                 }
                 .scrollTargetBehavior(.viewAligned)
                 .scrollClipDisabled()
+                .scrollIndicators(.hidden)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     content
@@ -89,14 +90,21 @@ private struct CarouselItemTransition: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *), !reduceMotion {
             content.scrollTransition(.interactive, axis: .horizontal) { view, phase in
-                // The centered card is the hero. Its neighbours keep their
-                // place in the row but sit slightly smaller and dimmer so
-                // the eye lands on the middle card first. Only cheap drawing
-                // transforms run here: a per-frame blur or 3D rotation on
-                // every visible card was the biggest cost while scrolling.
+                // Cover-flow shelf: the centered card is the hero. Its
+                // neighbours tilt away, shrink, drop a little and fade so the
+                // eye lands on the middle card first. Only cheap drawing
+                // transforms run here, so the shelf stays smooth while it
+                // scrolls.
+                let distance = min(abs(phase.value), 1)
                 view
-                    .scaleEffect(1.07 - min(abs(phase.value), 1) * 0.12)
-                    .opacity(1 - min(abs(phase.value), 1) * 0.16)
+                    .scaleEffect(1.07 - distance * 0.15)
+                    .rotation3DEffect(
+                        .degrees(Double(phase.value) * -13),
+                        axis: (x: 0, y: 1, z: 0),
+                        perspective: 0.55
+                    )
+                    .offset(y: distance * 7)
+                    .opacity(1 - distance * 0.32)
             }
         } else {
             content

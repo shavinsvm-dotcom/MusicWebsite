@@ -588,6 +588,126 @@ private struct NativeScrollEdge: ViewModifier {
 /// Motion tokens shared by the player and controls. Apple's spring presets
 /// settle predictably without the visible overshoot that makes a control feel
 /// jerky; the hand-tuned springs are only a fallback for iOS 16.
+/// Motion tokens from the Lilt desktop motion layers (port guide 5.6).
+/// Bounce lives only on release; press is short and critically damped.
+enum LiltMotion {
+    /// Pages, sheets and rise-in content. No overshoot.
+    static let smooth = Animation.spring(response: 0.5, dampingFraction: 1.0)
+    /// Card lift, dialog in, capsule and knob.
+    static let snappy = Animation.spring(response: 0.5, dampingFraction: 0.85)
+    /// Like heart, badges and confirmations.
+    static let bouncy = Animation.spring(response: 0.5, dampingFraction: 0.70)
+    /// Popovers, menus, text changes.
+    static let quick = Animation.spring(response: 0.32, dampingFraction: 1.0)
+    /// Touch-down. Tight, no bounce.
+    static let press = Animation.spring(response: 0.14, dampingFraction: 1.0)
+    /// Release bounce and play/pause replace.
+    static let release = Animation.spring(response: 0.35, dampingFraction: 0.65)
+    /// Fades.
+    static let fade = Animation.easeInOut(duration: 0.24)
+    static let appleEase = Animation.timingCurve(0.25, 0.1, 0.3, 1)
+    static let fadeCurve = Animation.timingCurve(0.4, 0.0, 0.6, 1)
+}
+
+/// Soft drop shadow that lifts an element off the blurred cover background.
+/// The shadow is stronger in dark mode, where the backdrop is a dark artwork.
+private struct MotifShadowModifier: ViewModifier {
+    var strength: CGFloat = 1
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(
+                color: .black.opacity(colorScheme == .dark ? 0.40 * strength : 0.16 * strength),
+                radius: 12 * strength,
+                x: 0,
+                y: 6 * strength
+            )
+            .shadow(
+                color: .black.opacity(colorScheme == .dark ? 0.22 * strength : 0.08 * strength),
+                radius: 2.5,
+                x: 0,
+                y: 1.5
+            )
+    }
+}
+
+/// A soft text shadow for headings and labels on the blurred backdrop.
+private struct MotifTextShadowModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.42 : 0.14),
+            radius: 6,
+            y: 2
+        )
+    }
+}
+
+/// Page entrance from the guide: fade in and rise 7 pt on the smooth spring.
+private struct MotifPageEntranceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 7)
+            .onAppear {
+                guard !shown else { return }
+                if reduceMotion {
+                    shown = true
+                } else {
+                    withAnimation(LiltMotion.smooth) { shown = true }
+                }
+            }
+    }
+}
+
+/// Staggered rise-in for the children of the full-screen player.
+private struct MotifRiseModifier: ViewModifier {
+    var delay: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 10)
+            .onAppear {
+                guard !shown else { return }
+                if reduceMotion {
+                    shown = true
+                } else {
+                    withAnimation(LiltMotion.smooth.delay(delay)) { shown = true }
+                }
+            }
+    }
+}
+
+extension View {
+    /// Lifts a card or control off the blurred cover background.
+    func motifShadow(_ strength: CGFloat = 1) -> some View {
+        modifier(MotifShadowModifier(strength: strength))
+    }
+
+    /// Keeps headings readable over the blurred cover background.
+    func motifTextShadow() -> some View {
+        modifier(MotifTextShadowModifier())
+    }
+
+    /// Page content fades in and rises 7 pt on the smooth spring.
+    func motifPageEntrance() -> some View {
+        modifier(MotifPageEntranceModifier())
+    }
+
+    /// Staggered rise-in for the full-screen player sections.
+    func motifRise(delay: Double = 0) -> some View {
+        modifier(MotifRiseModifier(delay: delay))
+    }
+}
+
 enum MotifMotion {
     static var control: Animation {
         if #available(iOS 17.0, *) {
@@ -630,12 +750,10 @@ struct MotifPressStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
-        let animation: Animation = pressed
-            ? .easeOut(duration: 0.10)
-            : .spring(response: 0.30, dampingFraction: 0.86)
+        let animation: Animation = pressed ? LiltMotion.press : LiltMotion.release
 
         return configuration.label
-            .scaleEffect(pressed ? scale : 1)
+            .scaleEffect(reduceMotion ? 1 : (pressed ? scale : 1))
             .opacity(pressed ? opacity : 1)
             .animation(reduceMotion ? nil : animation, value: pressed)
             .onChange(of: pressed) { isPressed in
@@ -687,9 +805,7 @@ private struct PlayerControlPressLabel<Content: View>: View {
     }
 
     private var pressAnimation: Animation {
-        isPressed
-            ? .spring(response: 0.12, dampingFraction: 1.0)
-            : .spring(response: 0.34, dampingFraction: 0.80)
+        isPressed ? LiltMotion.press : LiltMotion.release
     }
 }
 
@@ -711,7 +827,7 @@ struct PlayPauseGlyph: View {
         Group {
             if #available(iOS 17.0, *) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .contentTransition(.symbolEffect(.replace.offUp))
+                    .contentTransition(.symbolEffect(.replace.downUp))
             } else {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .id(isPlaying)
@@ -720,7 +836,7 @@ struct PlayPauseGlyph: View {
         }
         .font(.system(size: size, weight: weight))
         .offset(x: isPlaying ? 0 : 1)
-        .animation(.easeOut(duration: 0.14), value: isPlaying)
+        .animation(LiltMotion.release, value: isPlaying)
     }
 }
 
@@ -1647,6 +1763,7 @@ struct SectionTitle: View {
             .tracking(-0.3)
             .lineLimit(1)
             .truncationMode(.tail)
+            .motifTextShadow()
     }
 }
 
@@ -1698,6 +1815,7 @@ struct GlassActionButton: View {
                 }
             }
             .nativeGlass(Capsule(), interactive: true)
+            .motifShadow(0.55)
             .contentShape(Capsule())
         }
         .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.90))
@@ -1733,6 +1851,7 @@ struct LiltPrimaryButton: View {
             .frame(maxWidth: expands ? CGFloat.infinity : nil)
             .frame(height: height)
             .background(Color.primary, in: Capsule())
+            .motifShadow(0.75)
             .contentShape(Capsule())
         }
         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.94))
@@ -1755,6 +1874,7 @@ struct GlassIconButton: View {
                 .foregroundStyle(.primary)
                 .frame(width: size, height: size)
                 .nativeGlass(Circle(), interactive: true)
+                .motifShadow(0.6)
                 .contentShape(Circle())
         }
         .buttonStyle(MotifPressStyle(scale: 0.92))
@@ -1843,6 +1963,7 @@ struct TrackRow: View {
                     )
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .motifShadow(0.55)
 
                     Image(systemName: "play.fill")
                         .font(.system(size: 7, weight: .bold))

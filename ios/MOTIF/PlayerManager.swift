@@ -227,6 +227,7 @@ final class PlayerManager: ObservableObject {
     private var engineLoadDate = Date()
     private var engineSettled = false
     private var engineLoudnessRawSquares: [Double] = []
+    private var enginePrefetchingIDs: Set<UUID> = []
     private var sleepTask: Task<Void, Never>?
     private let automixAnalysis = AutomixAnalysisService.shared
 
@@ -252,6 +253,9 @@ final class PlayerManager: ObservableObject {
         }
         pcmEngine.onBlendFinished = { [weak self] resumeAt in
             Task { @MainActor in self?.finishEngineBlend(resumeAt: resumeAt) }
+        }
+        pcmEngine.onBlendAborted = { [weak self] in
+            Task { @MainActor in self?.handleEngineBlendAborted() }
         }
         pcmEngine.onError = { [weak self] error in
             Task { @MainActor in self?.handlePlaybackFailure(error) }
@@ -414,9 +418,11 @@ final class PlayerManager: ObservableObject {
             prepareAutomixAnalysis()
             if usesPCMEngine, let track = current {
                 engineSettled = false
-                pcmEngine.setActiveTargetGain(
-                    AutomixLevelStore.shared.targetGain(forTrackID: track.id),
-                    ramp: nil
+                engineLoadDate = Date()
+                // Desktop automixFadeIn: ramp the deck up over 1.1 s.
+                pcmEngine.rampActiveGain(
+                    to: AutomixLevelStore.shared.targetGain(forTrackID: track.id),
+                    over: 1.1
                 )
             }
         } else {
@@ -685,6 +691,13 @@ final class PlayerManager: ObservableObject {
             pendingEngineBlend = nil
             engineFadeOutTrackID = nil
             engineSettled = false
+            if let track = current {
+                // Desktop abortBlend(true): restore the deck gain after a seek.
+                pcmEngine.rampActiveGain(
+                    to: AutomixLevelStore.shared.targetGain(forTrackID: track.id),
+                    over: 0.15
+                )
+            }
             progress.markSeek(to: clamped)
             updateNowPlaying()
             return
@@ -772,6 +785,7 @@ final class PlayerManager: ObservableObject {
         engineMeasureTrackID = nil
         engineSettled = false
         engineLoudnessRawSquares = []
+        enginePrefetchingIDs.removeAll()
         stopEngineTick()
         playbackError = nil
         current = track
@@ -866,6 +880,13 @@ final class PlayerManager: ObservableObject {
     private func handleTrackEnded() {
         if usesPCMEngine {
             if repeatMode == .one {
+                if let track = current {
+                    // Desktop repeat-one end: ramp the gain back over 0.4 s.
+                    pcmEngine.rampActiveGain(
+                        to: AutomixLevelStore.shared.targetGain(forTrackID: track.id),
+                        over: 0.4
+                    )
+                }
                 pcmEngine.seek(to: 0)
                 pcmEngine.play()
                 return
@@ -1111,19 +1132,18 @@ final class PlayerManager: ObservableObject {
         guard automixEnabled,
               let current,
               let currentGrid = automixAnalysis.grid(for: current),
-              currentGrid.confidence >= 0.18,
+              currentGrid.bpm > 0,
               let nextIndex = automixNextIndex ?? upcomingIndex(),
               queue.indices.contains(nextIndex)
         else { return nil }
 
         let next = queue[nextIndex]
-        // A downloaded provider track is a local file like any other. Only the
-        // local audio matters; the provider flag used to exclude it by mistake.
+        // Desktop planBlend uses any valid analysis (bpm > 0); a low
+        // confidence value is not a rejection rule.
         guard next.id != current.id,
-              next.isOffline,
-              current.isOffline,
+              !next.needsStreamResolution,
               let nextGrid = automixAnalysis.grid(for: next),
-              nextGrid.confidence >= 0.18,
+              nextGrid.bpm > 0,
               let plan = Automix.planBlend(
                   a: Self.liltAnalysis(from: currentGrid),
                   b: Self.liltAnalysis(from: nextGrid),
@@ -1153,7 +1173,7 @@ final class PlayerManager: ObservableObject {
             tracks.append(queue[nextIndex])
         }
 
-        for track in tracks where track.isOffline {
+        for track in tracks {
             Task {
                 _ = await automixAnalysis.analyze(track)
             }
@@ -1510,9 +1530,9 @@ final class PlayerManager: ObservableObject {
         guard let current,
               next.id != current.id,
               let currentGrid = automixAnalysis.grid(for: current),
-              currentGrid.confidence >= 0.18,
+              currentGrid.bpm > 0,
               let nextGrid = automixAnalysis.grid(for: next),
-              nextGrid.confidence >= 0.18,
+              nextGrid.bpm > 0,
               let plan = Automix.planBlend(
                   a: Self.liltAnalysis(from: currentGrid),
                   b: Self.liltAnalysis(from: nextGrid),
@@ -1551,29 +1571,44 @@ final class PlayerManager: ObservableObject {
            let nextIndex = upcomingIndex(),
            queue.indices.contains(nextIndex) {
             let next = queue[nextIndex]
-            if next.id != track.id,
-               next.isOffline,
-               let info = engineBlendPlan(nextIndex: nextIndex, next: next) {
-                let remainingToStart = info.plan.mixStart - pcmEngine.currentTime
-                if remainingToStart <= 4, !pcmEngine.isPrepared(next.id) {
-                    let url = next.mediaURL
-                    let nextID = next.id
+            if next.id != track.id {
+                // Desktop prefetch window: the last 22.6 s before the end.
+                if remaining <= 22.6,
+                   remaining > 3.0,
+                   !pcmEngine.isPrepared(next.id),
+                   !enginePrefetchingIDs.contains(next.id) {
+                    enginePrefetchingIDs.insert(next.id)
+                    let nextTrack = next
                     Task { [weak self] in
-                        _ = await self?.pcmEngine.prepareIncoming(trackID: nextID, url: url)
+                        guard let self else { return }
+                        var ready = false
+                        if let url = await self.resolvedMediaURL(for: nextTrack) {
+                            ready = await self.pcmEngine.prepareIncoming(
+                                trackID: nextTrack.id,
+                                url: url
+                            )
+                        }
+                        if ready || self.pcmEngine.isPrepared(nextTrack.id) {
+                            self.enginePrefetchingIDs.remove(nextTrack.id)
+                        }
                     }
                 }
-                if remainingToStart <= 1.2,
-                   remainingToStart > -info.plan.blendSeconds,
-                   pcmEngine.isPrepared(next.id) {
-                    let targetA = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
-                    let targetB = AutomixLevelStore.shared.targetGain(forTrackID: next.id)
-                    if pcmEngine.armBlend(
-                        plan: info.plan,
-                        nextTrackID: next.id,
-                        targetA: targetA,
-                        targetB: targetB
-                    ) {
-                        pendingEngineBlend = (info.nextIndex, info.next)
+                if let info = engineBlendPlan(nextIndex: nextIndex, next: next) {
+                    // Desktop arming window: mixStart is 0.1–3.0 s away.
+                    let remainingToStart = info.plan.mixStart - pcmEngine.currentTime
+                    if remainingToStart <= 3.0,
+                       remainingToStart > 0.1,
+                       pcmEngine.isPrepared(next.id) {
+                        let targetA = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
+                        let targetB = AutomixLevelStore.shared.targetGain(forTrackID: next.id)
+                        if pcmEngine.armBlend(
+                            plan: info.plan,
+                            nextTrackID: next.id,
+                            targetA: targetA,
+                            targetB: targetB
+                        ) {
+                            pendingEngineBlend = (info.nextIndex, info.next)
+                        }
                     }
                 }
             }
@@ -1612,13 +1647,16 @@ final class PlayerManager: ObservableObject {
                 engineSettled = false
                 engineLoudnessRawSquares = []
             }
+            let volume = pcmEngine.currentOutputVolume
             if !engineSettled,
+               volume >= 0.05,
                Date().timeIntervalSince(engineLoadDate) >= 1.25,
                let meanSquare = pcmEngine.consumeLoudnessWindow(),
                meanSquare > 0 {
                 let rms = sqrt(meanSquare)
                 let appliedTarget = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
-                let raw = rms / max(0.1, appliedTarget)
+                // Desktop scales the deck gain and the transport volume out.
+                let raw = rms / max(0.1, appliedTarget * Double(volume))
                 engineLoudnessRawSquares.append(raw * raw)
                 if engineLoudnessRawSquares.count >= 6 {
                     let mean = engineLoudnessRawSquares.reduce(0, +)
@@ -1639,7 +1677,8 @@ final class PlayerManager: ObservableObject {
         guard let pending = pendingEngineBlend,
               let track = current,
               pending.next.id != track.id,
-              queue.indices.contains(pending.nextIndex)
+              queue.indices.contains(pending.nextIndex),
+              queue[pending.nextIndex].id == pending.next.id
         else {
             pendingEngineBlend = nil
             return
@@ -1650,6 +1689,9 @@ final class PlayerManager: ObservableObject {
         currentIndex = pending.nextIndex
         current = next
         shuffleBag.removeAll { $0 == next.id }
+        audioRetried = false
+        skipStreak = 0
+        enginePrefetchingIDs.removeAll()
         playbackError = nil
         duration = max(next.duration, 0)
         isDurationLoaded = false
@@ -1671,6 +1713,34 @@ final class PlayerManager: ObservableObject {
         prepareNextTrack()
         updateNowPlaying()
         startEngineTick(for: next)
+    }
+
+    /// The engine aborted an armed blend that never started in time. Clear
+    /// the pending blend so the plain end-of-track fade takes over.
+    private func handleEngineBlendAborted() {
+        pendingEngineBlend = nil
+        guard let track = current else { return }
+        pcmEngine.rampActiveGain(
+            to: AutomixLevelStore.shared.targetGain(forTrackID: track.id),
+            over: 0.15
+        )
+    }
+
+    /// The audio URL for AutoMix analysis and prefetch: a local file, the
+    /// stored Tigris copy, or a freshly resolved provider stream.
+    private func resolvedMediaURL(for track: Track) async -> URL? {
+        if track.isOffline { return track.mediaURL }
+        if let stored = await TigrisCache.shared.storedURL(for: track) {
+            return stored
+        }
+        let scheme = track.mediaURL.scheme?.lowercased() ?? ""
+        if !track.needsStreamResolution, scheme == "http" || scheme == "https" {
+            return track.mediaURL
+        }
+        if let stream = try? await ProviderResolver.shared.stream(for: track) {
+            return stream.url
+        }
+        return nil
     }
 
     private func configureAudioSession() {

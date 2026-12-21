@@ -138,6 +138,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 120)
+                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .background(AppBackground())
@@ -340,6 +341,7 @@ struct LibraryView: View {
         .padding(.horizontal, 15)
         .frame(height: 42)
         .nativeGlass(Capsule(), interactive: true)
+        .motifShadow(0.55)
         .accessibilityElement(children: .contain)
     }
 
@@ -372,6 +374,7 @@ struct LibraryView: View {
                 .frame(height: 33)
                 .background(Capsule().fill(Color.primary.opacity(0.9)))
                 .foregroundStyle(Color(uiColor: .systemBackground))
+                .motifShadow(0.6)
         } else {
             Text(option.title)
                 .font(.system(size: 12, weight: .semibold))

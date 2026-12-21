@@ -12,17 +12,20 @@ struct LibraryArtistGridCard: View {
                     ArtworkView(url: artist.artworkURL, seed: artist.name, card: true)
                 }
                 .clipShape(Circle())
+                .motifShadow(0.85)
 
             Text(artist.name)
                 .font(.system(size: 13, weight: .semibold))
                 .tracking(-0.1)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .motifTextShadow()
 
             Text(artist.count == 1 ? "1 song" : "\(artist.count) songs")
                 .font(.system(size: 10, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .motifTextShadow()
         }
         .contentShape(Rectangle())
     }
@@ -458,19 +461,21 @@ struct LibraryAlbumCard: View {
             ArtworkView(url: album.artworkURL, seed: album.title + album.artist, card: true)
                 .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+                .motifShadow(0.85)
 
             Text(album.title)
                 .font(.system(size: 13, weight: .semibold))
                 .tracking(-0.1)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .motifTextShadow()
 
             Text(albumSubtitle)
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .motifTextShadow()
         }
         .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
@@ -497,6 +502,7 @@ struct LibraryAlbumGridCard: View {
                     ArtworkView(url: album.artworkURL, seed: album.title + album.artist, card: true)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .motifShadow(0.85)
 
             Text(album.title)
                 .font(.system(size: 13, weight: .semibold))
@@ -504,12 +510,14 @@ struct LibraryAlbumGridCard: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .motifTextShadow()
 
             Text(album.artist)
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .motifTextShadow()
         }
         .contentShape(Rectangle())
     }

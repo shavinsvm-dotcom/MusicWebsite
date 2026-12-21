@@ -258,6 +258,9 @@ final class AutomixEngine {
         let nextTrackID: UUID
         let targetA: Double
         let targetB: Double
+        /// Outgoing deck time when the incoming deck must start playing,
+        /// early enough that its first grid beat lands on `mixStart`.
+        let startAt: Double
         var started: Bool
     }
 
@@ -283,6 +286,7 @@ final class AutomixEngine {
     private var armedBlend: ArmedBlend?
     private var prepared: [UUID: PCMTrack] = [:]
     private var preparedOrder: [UUID] = []
+    private var preparing: Set<UUID> = []
 
     private var running = false
     private var clockFrames: Double = 0
@@ -297,6 +301,7 @@ final class AutomixEngine {
 
     var onEnded: (() -> Void)?
     var onBlendFinished: ((Double) -> Void)?
+    var onBlendAborted: (() -> Void)?
     var onError: ((Error?) -> Void)?
 
     var isBlending: Bool {
@@ -330,14 +335,30 @@ final class AutomixEngine {
     }
 
     /// Decodes the incoming track ahead of the blend and keeps up to 8 entries.
+    /// One decode runs per track: a second call while the first is in flight
+    /// returns false instead of starting a duplicate download.
     func prepareIncoming(trackID: UUID, url: URL) async -> Bool {
         lock.lock()
-        let already = prepared[trackID] != nil
+        if prepared[trackID] != nil {
+            lock.unlock()
+            return true
+        }
+        if preparing.contains(trackID) {
+            lock.unlock()
+            return false
+        }
+        preparing.insert(trackID)
         let rate = renderSampleRate
         lock.unlock()
-        if already { return true }
-        guard let pcm = try? await PCMDecoder.decode(url: url, sampleRate: rate) else { return false }
+
+        let pcm = try? await PCMDecoder.decode(url: url, sampleRate: rate)
+
         lock.lock()
+        preparing.remove(trackID)
+        guard let pcm else {
+            lock.unlock()
+            return false
+        }
         prepared[trackID] = pcm
         preparedOrder.removeAll { $0 == trackID }
         preparedOrder.append(trackID)
@@ -417,10 +438,20 @@ final class AutomixEngine {
               let incoming = prepared[nextTrackID]
         else { return false }
         let sr = renderSampleRate
+        let rateB = max(plan.rateB, 0.001)
+        // Desktop rule: if there is time before the entry point, start the
+        // incoming track from its first grid beat; otherwise pre-roll it so
+        // its first beat lands exactly on mixStart.
+        let leadIn = plan.inStart / rateB
+        let remaining = max(0, plan.mixStart - deckA.contentTime)
+        let startPos = remaining > leadIn
+            ? plan.inStart
+            : max(0, plan.inStart - remaining * rateB)
+        let startAt = plan.mixStart - (plan.inStart - startPos) / rateB
         let deck = AutomixDeck()
         deck.pcm = incoming
         deck.rate = plan.rateB
-        deck.position = max(0, plan.inStart) * sr
+        deck.position = max(0, startPos) * sr
         deck.configureFilters(sampleRate: sr)
         deck.playing = false
         deck.deckGain = targetB
@@ -430,6 +461,7 @@ final class AutomixEngine {
             nextTrackID: nextTrackID,
             targetA: targetA,
             targetB: targetB,
+            startAt: startAt,
             started: false
         )
         return true
@@ -489,6 +521,7 @@ final class AutomixEngine {
         armedBlend = nil
         prepared.removeAll()
         preparedOrder.removeAll()
+        preparing.removeAll()
         gainRamp = nil
         endedNotified = false
         lock.unlock()
@@ -518,6 +551,13 @@ final class AutomixEngine {
         outputVolume = clamped
         lock.unlock()
         engine.mainMixerNode.outputVolume = clamped
+    }
+
+    /// The transport volume, so loudness measurement can scale it out like
+    /// the desktop analyser does.
+    var currentOutputVolume: Float {
+        lock.lock(); defer { lock.unlock() }
+        return outputVolume
     }
 
     func rampActiveGain(to target: Double, over duration: Double) {
@@ -617,11 +657,33 @@ final class AutomixEngine {
             }
         }
 
-        // Start the incoming deck on the audio clock at mixStart.
-        if var blend = armedBlend, !blend.started, deckA.contentTime >= blend.plan.mixStart - 0.02 {
-            deckB.playing = true
-            blend.started = true
-            armedBlend = blend
+        // Start the incoming deck on the audio clock early enough that its
+        // first grid beat lands on mixStart. If an armed blend never starts
+        // within 0.5 s of mixStart, abort it and let the plain fade take over
+        // (desktop automixTick rule).
+        if let blend = armedBlend, !blend.started {
+            let aTime = deckA.contentTime
+            if aTime >= blend.plan.mixStart + 0.5 {
+                armedBlend = nil
+                deckB = AutomixDeck()
+                deckB.configureFilters(sampleRate: sr)
+                deckA.resetBandState()
+                let from = currentActiveGainLocked()
+                gainRamp = GainRamp(
+                    from: from,
+                    to: activeTargetGain,
+                    startClock: clockFrames / sr,
+                    duration: 0.15
+                )
+                DispatchQueue.main.async { [weak self] in
+                    self?.onBlendAborted?()
+                }
+            } else if aTime >= blend.startAt - 0.02 {
+                deckB.playing = true
+                var updated = blend
+                updated.started = true
+                armedBlend = updated
+            }
         }
 
         let blending = armedBlend?.started == true

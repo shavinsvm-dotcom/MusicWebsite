@@ -127,6 +127,7 @@ struct CatalogView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 120)
+                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .background(AppBackground())
@@ -482,19 +483,21 @@ private struct ForYouAlbumCard: View {
             )
             .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+            .motifShadow(0.85)
 
             Text(album.title)
                 .font(.system(size: 13, weight: .semibold))
                 .tracking(-0.1)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .motifTextShadow()
 
             Text(album.artist.isEmpty ? "\(album.tracks.count) songs" : album.artist)
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .motifTextShadow()
         }
         .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
@@ -555,6 +558,7 @@ struct CatalogTrackRow: View {
                 )
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .motifShadow(0.5)
                 .contentShape(Rectangle())
             }
             .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.9))
@@ -684,17 +688,19 @@ private struct TrendingSongCard: View {
                 )
                 .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+                .motifShadow(0.85)
 
                 Text(track.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .motifTextShadow()
                 Text(track.artist)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .motifTextShadow()
             }
             .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
             .contentShape(Rectangle())
@@ -721,13 +727,14 @@ struct CatalogCollectionCard: View {
                         style: .continuous
                     )
                 )
-                .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+                .motifShadow(0.85)
 
             Text(collection.title)
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
+                .motifTextShadow()
 
             Text(collection.displaySubtitle)
                 .font(.system(size: 11))
@@ -735,6 +742,7 @@ struct CatalogCollectionCard: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
+                .motifTextShadow()
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

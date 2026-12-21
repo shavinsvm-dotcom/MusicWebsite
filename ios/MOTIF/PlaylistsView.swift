@@ -116,18 +116,21 @@ struct PlaylistTile: View {
             PlaylistArtwork(playlist: playlist, tracks: tracks)
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .motifShadow(0.85)
 
             Text(playlist.name)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .motifTextShadow()
 
             Text(tracks.count == 1 ? "1 song" : "\(tracks.count) songs")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .motifTextShadow()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

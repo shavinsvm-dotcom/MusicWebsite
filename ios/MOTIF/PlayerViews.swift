@@ -110,7 +110,7 @@ struct MiniPlayer: View {
             .task(id: track.id) {
                 await resolveArtwork(track)
             }
-            .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 7)
+            .motifShadow(1.0)
             .modifier(
                 MiniPlayerTransitionSource(
                     sourceID: transitionSourceID,
@@ -449,7 +449,12 @@ struct NowPlayingView: View {
                 }
                 .compositingGroup()
                 .id(track.id)
-                .transition(.opacity)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.94)),
+                        removal: .opacity
+                    )
+                )
                 .frame(width: artSide, height: artSide)
                 .mask(
                     LinearGradient(
@@ -465,11 +470,14 @@ struct NowPlayingView: View {
                         endPoint: .bottom
                     )
                 )
+                .scaleEffect(player.isPlaying ? 1 : 0.94)
+                .animation(LiltMotion.release, value: player.isPlaying)
                 .position(
                     x: geometry.size.width / 2,
                     y: geometry.size.height * 0.38
                 )
-                .animation(MotifMotion.artwork, value: track.id)
+                .animation(LiltMotion.smooth, value: track.id)
+                .motifRise(delay: 0.135)
 
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -490,6 +498,7 @@ struct NowPlayingView: View {
                             .allowsTightening(true)
                             .fixedSize(horizontal: false, vertical: true)
                             .contentTransition(.opacity)
+                            .motifTextShadow()
 
                         Text(track.artist)
                             .font(
@@ -502,6 +511,7 @@ struct NowPlayingView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .contentTransition(.opacity)
+                            .motifTextShadow()
 
                         HStack(spacing: 7) {
                             Image(systemName: "opticaldisc")
@@ -516,9 +526,10 @@ struct NowPlayingView: View {
                                 weight: .medium
                             )
                         )
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.56))
                         .padding(.top, 1)
                         .contentTransition(.opacity)
+                        .motifTextShadow()
 
                         HStack(spacing: 8) {
                             Button {
@@ -558,15 +569,18 @@ struct NowPlayingView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 24)
                     .animation(MotifMotion.artwork, value: track.id)
+                    .motifRise(delay: 0)
 
                     NowPlayingScrubber()
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 20)
                         .padding(.top, 10)
+                        .motifRise(delay: 0.045)
 
                     controls(track)
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                         .padding(.bottom, -14)
+                        .motifRise(delay: 0.09)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
 
@@ -795,6 +809,7 @@ struct NowPlayingView: View {
             .buttonStyle(PlayerControlPressStyle())
             .accessibilityLabel("Next")
             }
+            .shadow(color: .black.opacity(0.30), radius: 12, y: 5)
         }
     }
 
@@ -987,47 +1002,106 @@ struct NowPlayingScrubber: View {
     @State private var sliderValue = 0.0
     @State private var lastSeekAt = Date.distantPast
 
+    private let trackHeight: CGFloat = 8
+    private let thumbSize: CGFloat = 18
+    private let scrubThumbSize: CGFloat = 26
+
     private var duration: Double {
         max(player.duration, 0)
     }
 
-    private var range: ClosedRange<Double> {
-        0...max(duration, 1)
+    private var fraction: CGFloat {
+        guard duration > 0 else { return 0 }
+        return CGFloat(min(max(sliderValue / duration, 0), 1))
     }
 
     var body: some View {
-        VStack(spacing: 2) {
-            Slider(
-                value: $sliderValue,
-                in: range,
-                onEditingChanged: { editing in
-                    if editing {
-                        isScrubbing = true
-                    } else {
-                        player.seek(to: sliderValue)
-                        lastSeekAt = Date()
-                        isScrubbing = false
-                    }
+        VStack(spacing: 4) {
+            GeometryReader { proxy in
+                let width = max(proxy.size.width, 1)
+                let thumb = isScrubbing ? scrubThumbSize : thumbSize
+                let fill = max(trackHeight, width * fraction)
+                let thumbX = min(max(width * fraction - thumb / 2, 0), max(width - thumb, 0))
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.20))
+                        .frame(height: trackHeight)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.82), .white],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: fill, height: trackHeight)
+
+                    Circle()
+                        .fill(.white)
+                        .frame(width: thumb, height: thumb)
+                        .shadow(color: .black.opacity(0.38), radius: 5, y: 2)
+                        .offset(x: thumbX)
                 }
-            )
-            .tint(.white)
-            .disabled(duration <= 0)
-            // Bridge the 4 Hz progress ticks without animating the thumb
-            // while a finger is on it.
-            .animation(
-                isScrubbing ? nil : .linear(duration: 0.24),
-                value: sliderValue
-            )
+                .frame(width: width, height: proxy.size.height)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard duration > 0 else { return }
+                            if !isScrubbing {
+                                isScrubbing = true
+                                MotifHaptics.play(.light)
+                            }
+                            let position = min(max(value.location.x / width, 0), 1)
+                            sliderValue = Double(position) * duration
+                        }
+                        .onEnded { value in
+                            guard duration > 0 else {
+                                isScrubbing = false
+                                return
+                            }
+                            let position = min(max(value.location.x / width, 0), 1)
+                            let target = Double(position) * duration
+                            sliderValue = target
+                            player.seek(to: target)
+                            lastSeekAt = Date()
+                            isScrubbing = false
+                        }
+                )
+                // The thumb grows on the snappy spring while the finger is
+                // down; progress ticks glide between the 4 Hz updates.
+                .animation(LiltMotion.snappy, value: isScrubbing)
+                .animation(
+                    isScrubbing ? nil : .linear(duration: 0.24),
+                    value: sliderValue
+                )
+            }
+            .frame(height: 30)
+            .accessibilityElement()
             .accessibilityLabel("Playback position")
             .accessibilityValue("\(timeText(sliderValue)) of \(timeText(duration))")
+            .accessibilityAdjustableAction { direction in
+                let step = max(duration / 20, 5)
+                switch direction {
+                case .increment:
+                    seekTo(sliderValue + step)
+                case .decrement:
+                    seekTo(sliderValue - step)
+                @unknown default:
+                    break
+                }
+            }
 
             HStack {
                 Text(timeText(sliderValue))
                 Spacer()
                 Text(timeText(max(duration - sliderValue, 0)))
             }
-            .font(.system(size: 9, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.50))
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.66))
+            .shadow(color: .black.opacity(0.40), radius: 4, y: 1)
             .padding(.horizontal, 2)
         }
         .onAppear {
@@ -1057,6 +1131,13 @@ struct NowPlayingScrubber: View {
             else { return }
             sliderValue = clamped(progress.elapsed)
         }
+    }
+
+    private func seekTo(_ value: Double) {
+        let target = clamped(value)
+        sliderValue = target
+        player.seek(to: target)
+        lastSeekAt = Date()
     }
 
     private func clamped(_ value: Double) -> Double {
