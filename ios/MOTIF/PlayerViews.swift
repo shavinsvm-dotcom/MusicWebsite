@@ -9,6 +9,9 @@ struct MiniPlayer: View {
     let transitionSourceID: String
     let transitionNamespace: Namespace.ID
     @State private var artworkURL: URL?
+    @State private var previousPulse = 0
+    @State private var nextPulse = 0
+    @State private var playBounce = false
 
     var body: some View {
         if let track = player.current {
@@ -64,42 +67,56 @@ struct MiniPlayer: View {
                     GlassGroup(spacing: 8) {
                         HStack(spacing: 8) {
                             Button {
+                                previousPulse += 1
                                 withAnimation(MotifMotion.control) {
                                     player.previous()
                                 }
                             } label: {
                                 Image(systemName: "backward.fill")
                                     .font(.system(size: 12, weight: .semibold))
+                                    .motifBounce(tick: previousPulse)
                                     .frame(width: 30, height: 30)
                                     .contentShape(Circle())
-                                    .rowControl(Circle())
+                                    .playerGlass(Circle(), interactive: true)
                             }
                             .buttonStyle(PlayerControlPressStyle())
                             .accessibilityLabel("Previous")
 
                             Button {
+                                playBounce = true
                                 withAnimation(MotifMotion.control) {
                                     player.toggle()
                                 }
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 150_000_000)
+                                    playBounce = false
+                                }
                             } label: {
                                 PlayPauseGlyph(isPlaying: player.isPlaying, size: 15)
+                                    .scaleEffect(playBounce ? 1.16 : 1)
+                                    .animation(
+                                        .spring(response: 0.22, dampingFraction: 0.55),
+                                        value: playBounce
+                                    )
                                     .frame(width: 34, height: 34)
                                     .contentShape(Circle())
-                                    .rowControl(Circle())
+                                    .playerGlass(Circle(), interactive: true)
                             }
                             .buttonStyle(PlayerControlPressStyle(scale: 0.93, pressedOpacity: 0.9, haptic: .medium))
                             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
 
                             Button {
+                                nextPulse += 1
                                 withAnimation(MotifMotion.control) {
                                     player.next()
                                 }
                             } label: {
                                 Image(systemName: "forward.fill")
                                     .font(.system(size: 12, weight: .semibold))
+                                    .motifBounce(tick: nextPulse)
                                     .frame(width: 30, height: 30)
                                     .contentShape(Circle())
-                                    .rowControl(Circle())
+                                    .playerGlass(Circle(), interactive: true)
                             }
                             .buttonStyle(PlayerControlPressStyle())
                             .accessibilityLabel("Next")
@@ -117,6 +134,9 @@ struct MiniPlayer: View {
             )
             .contentShape(Capsule())
             .task(id: track.id) {
+                // Drop the last song's resolved cover first so it can never
+                // flash when the mini player returns.
+                artworkURL = nil
                 await resolveArtwork(track)
             }
             .motifShadow(1.0)
@@ -302,12 +322,21 @@ struct NowPlayingView: View {
                 .foregroundStyle(.white.opacity(0.8))
             }
 
-            // Lyrics sit over the player as a fade. The same blurred cover
-            // stays in place, so no card or background slides in from a corner.
+            // Lyrics slide up as a card over the blurred cover that is already
+            // on screen. The cover does not move or reload, so it never slides
+            // in from a corner.
             if let track = lyricsTrack {
-                LyricsView(track: track, onClose: closeLyrics)
-                    .transition(.opacity)
-                    .zIndex(2)
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+
+                    LyricsSheetCard(track: track, onClose: closeLyrics)
+                        .padding(.top, 52)
+                        .ignoresSafeArea(edges: .bottom)
+                        .transition(.move(edge: .bottom))
+                }
+                .zIndex(2)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -354,7 +383,7 @@ struct NowPlayingView: View {
     }
 
     private func closeLyrics() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) {
             lyricsTrack = nil
         }
     }
@@ -365,6 +394,9 @@ struct NowPlayingView: View {
             cachedImage: backdropImage
         )
         .task(id: track.id) {
+            // Never keep the previous song's resolved cover while this song
+            // resolves its own.
+            artworkSource = nil
             await resolveArtworkSource(track)
         }
     }
@@ -860,7 +892,9 @@ struct NowPlayingView: View {
     private func lyricsOptions(_ track: Track) -> some View {
         if track.lyrics?.isEmpty == false {
             Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                withAnimation(
+                    reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.88)
+                ) {
                     lyricsTrack = track
                 }
             } label: {

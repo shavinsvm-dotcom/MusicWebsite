@@ -7,7 +7,9 @@ struct NewReleasesView: View {
     @Binding var showNowPlaying: Bool
 
     @StateObject private var featured = CatalogFeaturedModel()
+    @State private var charts = CatalogHighlights()
     @State private var releases: [NewRelease] = []
+    @State private var isLoading = true
 
     private var columns: [GridItem] {
         [
@@ -16,27 +18,36 @@ struct NewReleasesView: View {
         ]
     }
 
-    private var hasFeatured: Bool {
-        !featured.tracks.isEmpty
-            || !featured.albums.isEmpty
-            || !featured.artists.isEmpty
+    /// Live charts first. The provider's own home shelves are the fallback
+    /// when the chart API or the catalog search does not answer.
+    private var catalogue: CatalogHighlights {
+        if !isEmpty(charts) { return charts }
+        return featured.highlights
+    }
+
+    private var hasContent: Bool {
+        !isEmpty(catalogue)
+    }
+
+    private func isEmpty(_ value: CatalogHighlights) -> Bool {
+        value.tracks.isEmpty && value.albums.isEmpty && value.artists.isEmpty
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
-                    if featured.isLoading && !hasFeatured && releases.isEmpty {
+                    if isLoading && !hasContent && releases.isEmpty {
                         loadingState
                     } else {
-                        if featured.didFail {
+                        if catalogue.isEmpty && featured.didFail {
                             errorBanner
                         }
                         popularSongs
                         popularArtists
                         popularAlbums
                         newReleases
-                        if !hasFeatured && releases.isEmpty && !featured.isLoading {
+                        if !hasContent && releases.isEmpty && !isLoading {
                             emptyState
                         }
                     }
@@ -44,23 +55,34 @@ struct NewReleasesView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 120)
+                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .background(AppBackground())
             .refreshable {
-                async let fresh = NewReleasesStore.shared.releases(forceRefresh: true)
-                await featured.reload()
-                releases = await fresh
+                await load(force: true)
             }
             .navigationTitle("Catalogue")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
             .task {
-                async let fresh = NewReleasesStore.shared.releases(forceRefresh: false)
-                await featured.loadIfNeeded()
-                releases = await fresh
+                await load(force: false)
             }
         }
+    }
+
+    private func load(force: Bool) async {
+        async let fresh = NewReleasesStore.shared.releases(forceRefresh: force)
+        let live = await MusicChartsStore.shared.charts(forceRefresh: force)
+        if !isEmpty(live) {
+            charts = live
+        } else if force {
+            await featured.reload()
+        } else {
+            await featured.loadIfNeeded()
+        }
+        releases = await fresh
+        isLoading = false
     }
 
     private var loadingState: some View {
@@ -93,7 +115,7 @@ struct NewReleasesView: View {
             Spacer(minLength: 4)
 
             Button("Try Again") {
-                Task { await featured.reload() }
+                Task { await load(force: true) }
             }
             .font(.footnote.weight(.semibold))
             .buttonStyle(.bordered)
@@ -104,16 +126,17 @@ struct NewReleasesView: View {
 
     @ViewBuilder
     private var popularSongs: some View {
-        if !featured.tracks.isEmpty {
+        let songs = catalogue.tracks
+        if !songs.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Popular Songs")
                 CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(featured.tracks.prefix(12)) { track in
+                        ForEach(songs.prefix(12)) { track in
                             TrendingSongCard(track: track) {
                                 player.play(
                                     track.track,
-                                    queue: featured.tracks.map(\.track)
+                                    queue: songs.map(\.track)
                                 )
                                 showNowPlaying = true
                             }
@@ -129,12 +152,13 @@ struct NewReleasesView: View {
 
     @ViewBuilder
     private var popularArtists: some View {
-        if !featured.artists.isEmpty {
+        let artists = catalogue.artists
+        if !artists.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Popular Artists")
                 CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(featured.artists) { artist in
+                        ForEach(artists) { artist in
                             NavigationLink {
                                 CatalogCollectionView(
                                     collection: artist,
@@ -159,12 +183,13 @@ struct NewReleasesView: View {
 
     @ViewBuilder
     private var popularAlbums: some View {
-        if !featured.albums.isEmpty {
+        let albums = catalogue.albums
+        if !albums.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Popular Albums")
                 CarouselScroll {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(featured.albums) { album in
+                        ForEach(albums) { album in
                             NavigationLink {
                                 CatalogCollectionView(
                                     collection: album,
@@ -225,7 +250,7 @@ struct NewReleasesView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Button("Refresh") {
-                Task { await featured.reload() }
+                Task { await load(force: true) }
             }
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.bordered)

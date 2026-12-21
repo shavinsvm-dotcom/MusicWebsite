@@ -272,6 +272,9 @@ struct LyricsView: View {
     /// Set when lyrics open as a layer over the player. Nil uses the sheet
     /// dismissal, for example a deep link or the demo capture.
     var onClose: (() -> Void)? = nil
+    /// False when the blurred cover behind the card is already on screen, so
+    /// lyrics draw no second background.
+    var showsBackdrop: Bool = true
 
     /// Liner's free-scroll window before follow comes back on its own.
     private static let freeScrollWindow: Double = 6
@@ -429,17 +432,22 @@ struct LyricsView: View {
     /// Desktop ambient background: the cover is pre-blurred once (48 px blur,
     /// 1.3 saturation, 1.3 scale) and drawn under the 40% shade and radial
     /// vignette. A little extra darkening keeps the lyric text readable.
+    @ViewBuilder
     private func lyricsBackdrop(for track: Track) -> some View {
-        ZStack {
-            AmbientBackground()
-                .environmentObject(ambient)
+        if showsBackdrop {
+            ZStack {
+                AmbientBackground()
+                    .environmentObject(ambient)
 
-            Color.black.opacity(0.18)
-                .allowsHitTesting(false)
-        }
-        .ignoresSafeArea()
-        .task(id: track.artworkURL) {
-            ambient.setArtwork(url: track.artworkURL)
+                Color.black.opacity(0.18)
+                    .allowsHitTesting(false)
+            }
+            .ignoresSafeArea()
+            .task(id: track.artworkURL) {
+                ambient.setArtwork(url: track.artworkURL)
+            }
+        } else {
+            Color.clear
         }
     }
 
@@ -960,6 +968,67 @@ struct LyricsView: View {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             }
         }
+    }
+}
+
+/// A rounded lyrics card that slides up over a blurred cover that stays in
+/// place. Drag the grabber down, or tap Done, to close.
+struct LyricsSheetCard: View {
+    let track: Track
+    let onClose: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragOffset: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.4))
+                .frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .contentShape(Rectangle())
+                .gesture(dismissDrag)
+                .accessibilityLabel("Close lyrics")
+                .accessibilityAddTraits(.isButton)
+
+            LyricsView(
+                track: track,
+                onClose: onClose,
+                showsBackdrop: false
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.34))
+        .clipShape(
+            UnevenRoundedRectangle(
+                topLeadingRadius: 38,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: 38,
+                style: .continuous
+            )
+        )
+        .offset(y: dragOffset)
+    }
+
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                dragOffset = max(0, value.translation.height)
+            }
+            .onEnded { value in
+                if value.translation.height > 110 {
+                    onClose()
+                } else {
+                    withAnimation(
+                        reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)
+                    ) {
+                        dragOffset = 0
+                    }
+                }
+            }
     }
 }
 

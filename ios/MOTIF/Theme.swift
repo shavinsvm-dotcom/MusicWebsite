@@ -26,59 +26,14 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
 }
 
 struct AppBackground: View {
-    @AppStorage("motif.app.background") private var styleRaw = AppCanvasStyle.gradient.rawValue
-    @AppStorage("motif.plainBackground") private var plainBackground = false
-    @EnvironmentObject private var ambient: AmbientModel
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
 
-    private var style: AppCanvasStyle {
-        AppCanvasStyle(rawValue: styleRaw) ?? .paper
-    }
-
-    @ViewBuilder
     var body: some View {
-        if plainBackground {
-            // Settings toggle: a plain white background in light mode and a
-            // plain black one in dark mode, with no cover, canvas or grain.
-            (colorScheme == .dark ? Color.black : Color.white)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        } else if ambient.artworkURL != nil, !reduceTransparency {
-            // While a song is loaded, the whole app sits on the blurred cover,
-            // like the desktop app. The lighter shade keeps the artwork colour.
-            // Each screen draws this itself: a root copy sat behind the tab
-            // view and never showed, which left the tabs with no background.
-            AmbientBackground(shade: 0.24)
-                .transition(.opacity)
-        } else {
-            ZStack {
-                switch style {
-                case .paper:
-                    PaperBackground()
-                case .gradient:
-                    GradientCanvasBackground()
-                case .grain:
-                    GrainCanvasBackground()
-                case .whiteToBlack:
-                    WhiteToBlackCanvasBackground()
-                case .ember:
-                    EmberCanvasBackground()
-                case .aurora:
-                    AuroraCanvasBackground()
-                }
-
-                // Film grain over every canvas. The grain canvas already has
-                // its own, so it is skipped there.
-                if style != .grain {
-                    FilmGrainTexture()
-                        .opacity(colorScheme == .dark ? 0.20 : 0.11)
-                        .blendMode(.overlay)
-                }
-            }
+        // One quiet background everywhere: plain white in light mode and plain
+        // black in dark mode. No cover, canvas or grain changes it.
+        (colorScheme == .dark ? Color.black : Color.white)
             .ignoresSafeArea()
             .allowsHitTesting(false)
-        }
     }
 }
 

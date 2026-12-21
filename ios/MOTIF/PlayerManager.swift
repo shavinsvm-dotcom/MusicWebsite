@@ -1559,12 +1559,12 @@ final class PlayerManager: ObservableObject {
     // MARK: - Two-deck PCM engine
 
     private func canUsePCMEngine(_ track: Track) -> Bool {
-        // Only local audio goes through the PCM engine. A remote stream used
-        // to download the whole song before the first note, so switching songs
-        // looked stuck. Remote streams now play from AVPlayer at once.
-        guard track.mediaURL.isFileURL else { return false }
-        let ext = track.mediaURL.pathExtension.lowercased()
-        return ext != "movpkg" && ext != "m3u8"
+        // AVPlayer starts a song at once, local or remote. The PCM engine
+        // decodes the whole file before the first note, which made every song
+        // switch feel slow. Playback stays on AVPlayer; AutoMix uses its
+        // AVPlayer blend path.
+        _ = track
+        return false
     }
 
     private func stopEngineTick() {

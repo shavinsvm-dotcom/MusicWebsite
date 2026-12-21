@@ -39,7 +39,6 @@ struct RootView: View {
     @State private var previousLaunchStage: String? =
         DemoMode.isEnabled ? nil : LaunchTrace.priorStage()
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
-    @AppStorage("motif.plainBackground") private var plainBackground = false
     @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
     @Namespace private var playerTransition
 
@@ -50,13 +49,8 @@ struct RootView: View {
         )
     }
 
-    /// Blurred cover background is dark, like the desktop app, so the chrome
-    /// uses dark text while a song with artwork is loaded.
     private var resolvedColorScheme: ColorScheme? {
-        // With Keep White / Black on, the background stays white in light
-        // mode and black in dark mode even while a song plays.
-        if !plainBackground, ambient.artworkURL != nil { return .dark }
-        return AppAppearance.resolved(appearanceRaw)
+        AppAppearance.resolved(appearanceRaw)
     }
 
     var body: some View {
@@ -394,20 +388,24 @@ struct RootView: View {
         "now-playing-\(selectedTab.rawValue)"
     }
 
-    /// Lyrics crossfade over the current screen instead of sliding in as a
-    /// sheet card from a corner. Kept out of `body` so the long modifier
-    /// chain stays fast to type-check.
+    /// Lyrics open as a card over a blurred cover that is already in place.
+    /// Kept out of `body` so the long modifier chain stays fast to type-check.
     private var lyricsOverlay: some View {
         ZStack {
             if let track = lyricsPreview {
-                LyricsView(
-                    track: track,
-                    onClose: { lyricsPreview = nil }
-                )
-                .environmentObject(library)
-                .environmentObject(player)
-                .environmentObject(player.progress)
-                .environmentObject(ambient)
+                AmbientBackground()
+                    .environmentObject(ambient)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 52)
+                    LyricsSheetCard(
+                        track: track,
+                        onClose: { lyricsPreview = nil }
+                    )
+                    .environmentObject(library)
+                    .environmentObject(player)
+                    .environmentObject(player.progress)
+                    .environmentObject(ambient)
+                }
                 .transition(.opacity)
             }
         }
