@@ -40,7 +40,7 @@ struct NewReleasesView: View {
                     if isLoading && !hasContent && releases.isEmpty {
                         loadingState
                     } else {
-                        if catalogue.isEmpty && featured.didFail {
+                        if !hasContent && featured.didFail {
                             errorBanner
                         }
                         popularSongs
