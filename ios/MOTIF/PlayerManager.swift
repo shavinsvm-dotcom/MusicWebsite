@@ -211,6 +211,9 @@ final class PlayerManager: ObservableObject {
     private var artworkFileSerial = 0
     private var crossfadeTask: Task<Void, Never>?
     private var streamResolutionTask: Task<Void, Never>?
+    /// The PCM decode in flight for the current song. A newer song cancels it,
+    /// so an old decode can never swap its audio back onto the deck.
+    private var pcmLoadTask: Task<Void, Never>?
     private var tempoRestoreTask: Task<Void, Never>?
     private var automixNextIndex: Int?
     private var preloadedNextID: UUID?
@@ -322,52 +325,82 @@ final class PlayerManager: ObservableObject {
         load(track)
     }
 
+    /// Puts a song right after the one that is playing. The playing song stays
+    /// in the queue, and a copy already in the queue moves instead of doubling.
     func playNext(_ track: Track) {
-        if current == nil {
+        guard let current else {
             play(track)
             return
         }
-        guard let currentIndex = queue.firstIndex(where: { $0.id == current?.id }) else {
-            queue.insert(track, at: 0)
+        guard track.id != current.id else { return }
+        var updated = queue
+        updated.removeAll { $0.id == track.id }
+        let anchor = updated.firstIndex(where: { $0.id == current.id }) ?? 0
+        let insertIndex = min(anchor + 1, updated.count)
+        updated.insert(track, at: insertIndex)
+        queue = updated
+        syncCurrentIndex()
+        if isShuffled {
+            shuffleBag.removeAll { $0 == track.id }
+            shuffleBag.insert(track.id, at: 0)
+        }
+        afterQueueEdit()
+    }
+
+    /// Adds a song to the end of the queue. A song that is already queued
+    /// moves to the end; the song that is playing stays where it is.
+    func addToQueue(_ track: Track) {
+        guard let current else {
+            play(track)
             return
         }
-        queue.removeAll { $0.id == track.id }
-        let insertIndex = min(currentIndex + 1, queue.count)
-        queue.insert(track, at: insertIndex)
+        guard track.id != current.id else { return }
+        var updated = queue
+        updated.removeAll { $0.id == track.id }
+        updated.append(track)
+        queue = updated
+        syncCurrentIndex()
+        if isShuffled {
+            shuffleBag.removeAll { $0 == track.id }
+            shuffleBag.append(track.id)
+        }
+        afterQueueEdit()
+    }
+
+    /// Shared queue bookkeeping after the upcoming list changes.
+    private func afterQueueEdit() {
         navigationHistory.removeAll()
         automixNextIndex = nil
         prepareAutomixAnalysis()
         prepareNextTrack()
     }
 
-    func addToQueue(_ track: Track) {
-        if current == nil {
-            play(track)
+    /// Keeps the stored cursor on the song that is actually playing after the
+    /// queue was edited around it.
+    private func syncCurrentIndex() {
+        guard let current,
+              let index = queue.firstIndex(where: { $0.id == current.id })
+        else {
+            currentIndex = 0
             return
         }
-        guard !queue.contains(where: { $0.id == track.id }) else { return }
-        queue.append(track)
-        navigationHistory.removeAll()
-        automixNextIndex = nil
-        prepareAutomixAnalysis()
-        prepareNextTrack()
+        currentIndex = index
     }
 
     func removeFromUpNext(at offsets: IndexSet) {
         let upcoming = upNextTracks
         let ids = Set(offsets.compactMap { upcoming.indices.contains($0) ? upcoming[$0].id : nil })
         queue.removeAll { ids.contains($0.id) && $0.id != current?.id }
-        navigationHistory.removeAll()
-        automixNextIndex = nil
-        prepareAutomixAnalysis()
-        prepareNextTrack()
+        shuffleBag.removeAll { ids.contains($0) }
+        syncCurrentIndex()
+        afterQueueEdit()
     }
 
     /// Plays a song that is already in the queue without disturbing the rest
     /// of the upcoming order.
     func jumpTo(_ track: Track) {
         guard let index = queue.firstIndex(where: { $0.id == track.id }),
-              index != currentIndex
+              track.id != current?.id
         else { return }
 
         navigationHistory.removeAll()
@@ -384,24 +417,26 @@ final class PlayerManager: ObservableObject {
         cancelCrossfade()
         queue = [current]
         currentIndex = 0
-        navigationHistory.removeAll()
-        automixNextIndex = nil
-        prepareAutomixAnalysis()
-        prepareNextTrack()
+        shuffleBag.removeAll()
+        afterQueueEdit()
     }
 
     func moveUpNext(from source: IndexSet, to destination: Int) {
         guard let current,
-              let currentIndex = queue.firstIndex(where: { $0.id == current.id }),
-              currentIndex + 1 < queue.count
+              let index = queue.firstIndex(where: { $0.id == current.id })
         else { return }
-        var upcoming = Array(queue.dropFirst(currentIndex + 1))
-        upcoming.move(fromOffsets: source, toOffset: destination)
-        queue = Array(queue.prefix(currentIndex + 1)) + upcoming
-        navigationHistory.removeAll()
-        automixNextIndex = nil
-        prepareAutomixAnalysis()
-        prepareNextTrack()
+        currentIndex = index
+        if isShuffled {
+            var bag = upNextTracks.map(\.id)
+            bag.move(fromOffsets: source, toOffset: destination)
+            shuffleBag = bag
+        } else {
+            guard index + 1 < queue.count else { return }
+            var upcoming = Array(queue.dropFirst(index + 1))
+            upcoming.move(fromOffsets: source, toOffset: destination)
+            queue = Array(queue.prefix(index + 1)) + upcoming
+        }
+        afterQueueEdit()
     }
 
     func setCrossfade(_ seconds: TimeInterval) {
@@ -515,6 +550,11 @@ final class PlayerManager: ObservableObject {
         playbackError = nil
         try? AVAudioSession.sharedInstance().setActive(true)
         if usesPCMEngine {
+            // A pause during the PCM decode stops the deck. Load it again.
+            if !hasLoadedCurrentItem || pcmEngine.duration <= 0 {
+                load(current)
+                return
+            }
             pcmEngine.play()
             isPlaying = true
             updateNowPlaying()
@@ -534,6 +574,12 @@ final class PlayerManager: ObservableObject {
         streamResolutionTask = nil
         cancelCrossfade()
         if usesPCMEngine {
+            if pcmLoadTask != nil {
+                pcmLoadTask?.cancel()
+                pcmLoadTask = nil
+                pcmEngine.stop()
+                hasLoadedCurrentItem = false
+            }
             pcmEngine.pause()
             isPlaying = false
             updateNowPlaying()
@@ -549,6 +595,8 @@ final class PlayerManager: ObservableObject {
     func resetPlayback() {
         pause()
         stopEngineTick()
+        pcmLoadTask?.cancel()
+        pcmLoadTask = nil
         pcmEngine.stop()
         usesPCMEngine = false
         pendingEngineBlend = nil
@@ -779,6 +827,8 @@ final class PlayerManager: ObservableObject {
 
     private func loadResolved(_ track: Track) {
         cancelCrossfade()
+        pcmLoadTask?.cancel()
+        pcmLoadTask = nil
         automixNextIndex = nil
         pendingEngineBlend = nil
         engineFadeOutTrackID = nil
@@ -805,9 +855,12 @@ final class PlayerManager: ObservableObject {
             player.pause()
             player.replaceCurrentItem(with: nil)
             hasLoadedCurrentItem = true
+            // Silence the old deck at once. The new song starts when its PCM
+            // is ready.
+            pcmEngine.pause()
             let target = AutomixLevelStore.shared.targetGain(forTrackID: track.id)
             let autoMix = automixEnabled
-            Task { [weak self] in
+            pcmLoadTask = Task { [weak self] in
                 guard let self else { return }
                 do {
                     try await self.pcmEngine.load(
@@ -819,11 +872,13 @@ final class PlayerManager: ObservableObject {
                         fadeIn: autoMix,
                         autoMixEnabled: autoMix
                     )
-                    guard self.current?.id == track.id else { return }
+                    guard !Task.isCancelled, self.current?.id == track.id else { return }
+                    self.pcmLoadTask = nil
                     try? AVAudioSession.sharedInstance().setActive(true)
                     self.pcmEngine.setOutputVolume(1)
                     self.pcmEngine.play()
                     self.isPlaying = true
+                    self.hasLoadedCurrentItem = true
                     self.audioRetried = false
                     self.skipStreak = 0
                     self.engineLoadDate = Date()
@@ -833,8 +888,11 @@ final class PlayerManager: ObservableObject {
                     self.updateNowPlaying()
                     self.startEngineTick(for: track)
                     self.prefetchMotionArtwork(for: track)
+                } catch is CancellationError {
+                    return
                 } catch {
-                    guard self.current?.id == track.id else { return }
+                    guard !Task.isCancelled, self.current?.id == track.id else { return }
+                    self.pcmLoadTask = nil
                     self.pcmEngine.stop()
                     self.usesPCMEngine = false
                     self.loadWithAVPlayer(track)
@@ -1501,6 +1559,10 @@ final class PlayerManager: ObservableObject {
     // MARK: - Two-deck PCM engine
 
     private func canUsePCMEngine(_ track: Track) -> Bool {
+        // Only local audio goes through the PCM engine. A remote stream used
+        // to download the whole song before the first note, so switching songs
+        // looked stuck. Remote streams now play from AVPlayer at once.
+        guard track.mediaURL.isFileURL else { return false }
         let ext = track.mediaURL.pathExtension.lowercased()
         return ext != "movpkg" && ext != "m3u8"
     }

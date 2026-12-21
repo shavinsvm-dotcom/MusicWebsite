@@ -390,6 +390,9 @@ final class AutomixEngine {
         let sr = outputRate > 0 ? outputRate : (sessionRate > 0 ? sessionRate : PCMDecoder.sampleRate)
 
         let pcm = try await PCMDecoder.decode(url: url, sampleRate: sr)
+        // The listener moved to another song while this one decoded. Leave the
+        // deck that is playing alone.
+        try Task.checkCancellation()
         let deck = AutomixDeck()
         deck.pcm = pcm
         deck.rate = rate
