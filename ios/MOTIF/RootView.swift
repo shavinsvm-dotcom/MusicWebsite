@@ -150,115 +150,123 @@ struct RootView: View {
                 Text(player.playbackError ?? "")
             }
             .task {
-                player.onTrackStarted = { track in
-                    library.recordPlay(track)
-                }
-                player.automixContinuationProvider = { [weak library] current, excluded in
-                    guard let library else { return nil }
-                    let candidates = library.tracks.filter { !excluded.contains($0.id) }
-                    let sameAlbum = candidates.filter {
-                        !$0.album.isEmpty && $0.album == current.album
-                    }
-                    let sameArtist = candidates.filter { $0.artist == current.artist }
-                    return sameAlbum.randomElement()
-                        ?? sameArtist.randomElement()
-                        ?? candidates.randomElement()
-                }
-                if DemoMode.isEnabled {
-                    // Keep the demo captures offline and deterministic: no
-                    // remote cover lookups or animated cover work on the
-                    // simulator, which otherwise slow every cold launch.
-                    UserDefaults.standard.set(false, forKey: "motif.animatedCovers")
-                    // The demo tracks are seeded at the end of the library load.
-                    // Wait for it so the requested screen and playback always
-                    // start in the same way on a cold simulator launch.
-                    await library.ensureLoaded()
-                    if player.current == nil, let first = library.tracks.first {
-                        player.play(first, queue: library.tracks)
-                    }
-                    switch DemoMode.screen {
-                    case .library:
-                        selectedTab = .library
-                    case .lyrics:
-                        if let track = player.current ?? library.tracks.first {
-                            lyricsPreview = track
-#if DEBUG
-                            if DemoMode.isEnabled {
-                                // Park playback early in the long opening line so
-                                // the captured sheet always shows the karaoke fill
-                                // and glow, even when the simulator starts the
-                                // audio clock slowly. The second seek covers an
-                                // item that was not ready for the first.
-                                player.seek(to: 10.0)
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 600_000_000)
-                                    guard player.current?.id == track.id else { return }
-                                    player.seek(to: 10.0)
-                                }
-                            }
-#endif
-                        }
-                    case .player:
-                        showNowPlaying = true
-                    case .settings:
-                        showRootSettings = true
-                    case .home, .none:
-                        break
-                    }
-                    return
-                }
-                await library.refreshLocalMetadata()
+                await preparePlayback()
             }
             .task(id: player.current?.id) {
-                guard let track = player.current else { return }
-
-                // Auto-fetch lyrics for any track that is not already
-                // word-synced. Manual picks are never replaced. The resolver
-                // waits for the real playback duration, then prefers a valid
-                // word-synced match over an exact-but-plain record.
-                let libraryTrack = library.tracks.first { existing in
-                    existing.id == track.id
-                        || (track.remoteID != nil && existing.remoteID == track.remoteID)
-                } ?? track
-                let currentLevel = LyricsService.syncLevel(for: libraryTrack)
-                guard automaticLyrics,
-                      !libraryTrack.isPodcastEpisode,
-                      libraryTrack.lyricsSource != .manual,
-                      currentLevel < .wordSynced,
-                      !attemptedLyricsIDs.contains(libraryTrack.id)
-                else { return }
-
-                let audioDuration = await audioDurationForLyrics(for: libraryTrack)
-                if Task.isCancelled { return }
-                if player.current?.id != track.id { return }
-
-                guard let record = try? await LyricsService.findLyrics(
-                    for: libraryTrack,
-                    audioDuration: audioDuration
-                ),
-                   record.hasUsableLyrics
-                else {
-                    // Leave the track unmarked so a later play can retry after
-                    // a transient lyrics-service failure.
-                    return
-                }
-
-                attemptedLyricsIDs.insert(libraryTrack.id)
-
-                // A manual pick can land while the network lookup is in
-                // flight. Re-read the library before replacing anything.
-                let latest = library.tracks.first(where: { $0.id == libraryTrack.id }) ?? libraryTrack
-                guard latest.lyricsSource != .manual,
-                      LyricsService.syncLevel(for: latest) < record.syncLevel
-                else { return }
-
-                library.setLyrics(
-                    record.lyricsText,
-                    lyricsFile: record.lyricsfile,
-                    source: .automatic,
-                    for: latest
-                )
+                await fetchAutomaticLyrics()
             }
+    }
+
+    private func preparePlayback() async {
+        player.onTrackStarted = { track in
+            library.recordPlay(track)
+        }
+        player.automixContinuationProvider = { [weak library] current, excluded in
+            guard let library else { return nil }
+            let candidates = library.tracks.filter { !excluded.contains($0.id) }
+            let sameAlbum = candidates.filter {
+                !$0.album.isEmpty && $0.album == current.album
+            }
+            let sameArtist = candidates.filter { $0.artist == current.artist }
+            return sameAlbum.randomElement()
+                ?? sameArtist.randomElement()
+                ?? candidates.randomElement()
+        }
+        if DemoMode.isEnabled {
+            // Keep the demo captures offline and deterministic: no
+            // remote cover lookups or animated cover work on the
+            // simulator, which otherwise slow every cold launch.
+            UserDefaults.standard.set(false, forKey: "motif.animatedCovers")
+            // The demo tracks are seeded at the end of the library load.
+            // Wait for it so the requested screen and playback always
+            // start in the same way on a cold simulator launch.
+            await library.ensureLoaded()
+            if player.current == nil, let first = library.tracks.first {
+                player.play(first, queue: library.tracks)
+            }
+            switch DemoMode.screen {
+            case .library:
+                selectedTab = .library
+            case .lyrics:
+                if let track = player.current ?? library.tracks.first {
+                    lyricsPreview = track
+#if DEBUG
+                    if DemoMode.isEnabled {
+                        // Park playback early in the long opening line so
+                        // the captured sheet always shows the karaoke fill
+                        // and glow, even when the simulator starts the
+                        // audio clock slowly. The second seek covers an
+                        // item that was not ready for the first.
+                        player.seek(to: 10.0)
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 600_000_000)
+                            guard player.current?.id == track.id else { return }
+                            player.seek(to: 10.0)
+                        }
+                    }
+#endif
+                }
+            case .player:
+                showNowPlaying = true
+            case .settings:
+                showRootSettings = true
+            case .home, .none:
+                break
+            }
+            return
+        }
+        await library.refreshLocalMetadata()
+    }
+
+    private func fetchAutomaticLyrics() async {
+        guard let track = player.current else { return }
+
+        // Auto-fetch lyrics for any track that is not already
+        // word-synced. Manual picks are never replaced. The resolver
+        // waits for the real playback duration, then prefers a valid
+        // word-synced match over an exact-but-plain record.
+        let libraryTrack = library.tracks.first { existing in
+            existing.id == track.id
+                || (track.remoteID != nil && existing.remoteID == track.remoteID)
+        } ?? track
+        let currentLevel = LyricsService.syncLevel(for: libraryTrack)
+        guard automaticLyrics,
+              !libraryTrack.isPodcastEpisode,
+              libraryTrack.lyricsSource != .manual,
+              currentLevel < .wordSynced,
+              !attemptedLyricsIDs.contains(libraryTrack.id)
+        else { return }
+
+        let audioDuration = await audioDurationForLyrics(for: libraryTrack)
+        if Task.isCancelled { return }
+        if player.current?.id != track.id { return }
+
+        guard let record = try? await LyricsService.findLyrics(
+            for: libraryTrack,
+            audioDuration: audioDuration
+        ),
+           record.hasUsableLyrics
+        else {
+            // Leave the track unmarked so a later play can retry after
+            // a transient lyrics-service failure.
+            return
+        }
+
+        attemptedLyricsIDs.insert(libraryTrack.id)
+
+        // A manual pick can land while the network lookup is in
+        // flight. Re-read the library before replacing anything.
+        let latest = library.tracks.first(where: { $0.id == libraryTrack.id }) ?? libraryTrack
+        guard latest.lyricsSource != .manual,
+              LyricsService.syncLevel(for: latest) < record.syncLevel
+        else { return }
+
+        library.setLyrics(
+            record.lyricsText,
+            lyricsFile: record.lyricsfile,
+            source: .automatic,
+            for: latest
+        )
     }
 
     private func handleDeepLink(_ url: URL) {
