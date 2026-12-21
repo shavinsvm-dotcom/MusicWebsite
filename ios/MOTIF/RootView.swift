@@ -118,24 +118,7 @@ struct RootView: View {
                         )
                     )
             }
-            // Lyrics crossfade over the current screen instead of sliding in as
-            // a sheet card from a corner.
-            .overlay {
-                ZStack {
-                    if let track = lyricsPreview {
-                        LyricsView(
-                            track: track,
-                            onClose: { lyricsPreview = nil }
-                        )
-                        .environmentObject(library)
-                        .environmentObject(player)
-                        .environmentObject(player.progress)
-                        .environmentObject(ambient)
-                        .transition(.opacity)
-                    }
-                }
-                .animation(.easeInOut(duration: 0.3), value: lyricsPreview?.id)
-            }
+            .overlay { lyricsOverlay }
             .sheet(isPresented: $showRootSettings) {
                 SettingsView()
                     .environmentObject(library)
@@ -401,6 +384,26 @@ struct RootView: View {
 
     private var playerTransitionID: String {
         "now-playing-\(selectedTab.rawValue)"
+    }
+
+    /// Lyrics crossfade over the current screen instead of sliding in as a
+    /// sheet card from a corner. Kept out of `body` so the long modifier
+    /// chain stays fast to type-check.
+    private var lyricsOverlay: some View {
+        ZStack {
+            if let track = lyricsPreview {
+                LyricsView(
+                    track: track,
+                    onClose: { lyricsPreview = nil }
+                )
+                .environmentObject(library)
+                .environmentObject(player)
+                .environmentObject(player.progress)
+                .environmentObject(ambient)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: lyricsPreview?.id)
     }
 
     @ViewBuilder
