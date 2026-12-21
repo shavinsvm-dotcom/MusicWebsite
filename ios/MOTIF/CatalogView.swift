@@ -130,7 +130,7 @@ struct CatalogView: View {
                 .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
-            .background(AppBackground())
+            .background(AppBackground(usesAmbient: false))
             .refreshable {
                 await featured.reload()
                 await recommendations.load(library: library, force: true)
@@ -497,7 +497,6 @@ private struct ForYouAlbumCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .motifTextShadow()
         }
         .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
@@ -700,7 +699,6 @@ private struct TrendingSongCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .motifTextShadow()
             }
             .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
             .contentShape(Rectangle())
@@ -742,7 +740,6 @@ struct CatalogCollectionCard: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
-                .motifTextShadow()
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

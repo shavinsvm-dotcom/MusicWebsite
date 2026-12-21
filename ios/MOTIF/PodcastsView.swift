@@ -103,7 +103,7 @@ struct PodcastsView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
-            .background(AppBackground())
+            .background(AppBackground(usesAmbient: false))
             .navigationTitle("Podcasts")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()

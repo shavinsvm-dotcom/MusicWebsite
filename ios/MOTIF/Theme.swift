@@ -26,6 +26,11 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
 }
 
 struct AppBackground: View {
+    /// Tab roots set this to false: RootView already draws the blurred cover
+    /// once behind the whole tab view, so a second full-screen copy per tab
+    /// would only double the compositing work.
+    var usesAmbient = true
+
     @AppStorage("motif.app.background") private var styleRaw = AppCanvasStyle.gradient.rawValue
     @EnvironmentObject private var ambient: AmbientModel
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -37,10 +42,14 @@ struct AppBackground: View {
     @ViewBuilder
     var body: some View {
         if ambient.artworkURL != nil, !reduceTransparency {
-            // While a song is loaded, the whole app sits on the blurred cover,
-            // like the desktop app. The lighter shade keeps the artwork colour.
-            AmbientBackground(shade: 0.24)
-                .transition(.opacity)
+            if usesAmbient {
+                // While a song is loaded, the whole app sits on the blurred cover,
+                // like the desktop app. The lighter shade keeps the artwork colour.
+                AmbientBackground(shade: 0.24)
+                    .transition(.opacity)
+            } else {
+                Color.clear
+            }
         } else {
             Group {
                 switch style {
@@ -616,19 +625,14 @@ private struct MotifShadowModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        content
-            .shadow(
-                color: .black.opacity(colorScheme == .dark ? 0.40 * strength : 0.16 * strength),
-                radius: 12 * strength,
-                x: 0,
-                y: 6 * strength
-            )
-            .shadow(
-                color: .black.opacity(colorScheme == .dark ? 0.22 * strength : 0.08 * strength),
-                radius: 2.5,
-                x: 0,
-                y: 1.5
-            )
+        // One shadow pass per element: a second inner shadow doubled the
+        // offscreen rendering cost on every card in a scrolling shelf.
+        content.shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.44 * strength : 0.18 * strength),
+            radius: 11 * strength,
+            x: 0,
+            y: 6 * strength
+        )
     }
 }
 

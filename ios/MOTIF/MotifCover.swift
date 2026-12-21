@@ -231,16 +231,12 @@ struct MotifCover: View {
             }
         }
         .clipped()
-        .background {
-            if inShelf {
-                GeometryReader { proxy in
-                    let frame = proxy.frame(in: .named(motifShelfSpace))
-                    Color.clear
-                        .onAppear { updateFocus(frame) }
-                        .onChange(of: frame.midX) { _ in updateFocus(frame) }
-                }
-            }
-        }
+        .modifier(
+            ShelfFocusModifier(
+                enabled: inShelf && resolveMotion,
+                isFocused: $isFocused
+            )
+        )
         .task(id: "\(seed)|\(suppliedArtwork?.absoluteString ?? "")") {
             await loadArtwork()
         }
@@ -250,10 +246,12 @@ struct MotifCover: View {
         }
     }
 
-    /// Off a shelf the cover is always live; on a shelf only the card holding
-    /// the middle of the screen plays its motion artwork.
+    /// Only the card holding the middle of a shelf plays motion artwork.
+    /// Grid cards and off-screen neighbours stay static, so a scrolling page
+    /// never runs several video layers at once.
     private var motionIsActive: Bool {
-        inShelf ? isFocused : true
+        guard !thumbnail, resolveMotion else { return false }
+        return inShelf && isFocused
     }
 
     private func loadArtwork() async {
@@ -298,7 +296,7 @@ struct MotifCover: View {
     }
 
     private func loadMotion() async {
-        guard !DemoMode.isEnabled, !thumbnail else { return }
+        guard !DemoMode.isEnabled, !thumbnail, resolveMotion else { return }
 
         if motionURL == nil, let cached = motion.playbackURL(for: motionTrack) {
             motionURL = cached
@@ -309,12 +307,47 @@ struct MotifCover: View {
         motionURL = motion.playbackURL(for: motionTrack)
     }
 
-    private func updateFocus(_ frame: CGRect) {
-        let focused = abs(frame.midX - MotifShelf.contentWidth / 2)
-            <= max(frame.width * 0.62, 64)
-        guard focused != isFocused else { return }
+}
+
+/// Tracks whether a shelf card sits in the middle of the screen. iOS 18 uses
+/// the system's scroll visibility callback, which costs nothing per frame.
+/// Older systems fall back to a throttled frame check (one update per 16 pt).
+private struct ShelfFocusModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var isFocused: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            if #available(iOS 18.0, *) {
+                content.onScrollVisibilityChange(threshold: 0.6) { visible in
+                    update(visible)
+                }
+            } else {
+                content.background {
+                    GeometryReader { proxy in
+                        let frame = proxy.frame(in: .named(motifShelfSpace))
+                        Color.clear
+                            .onAppear { update(focused(frame)) }
+                            .onChange(of: Int(frame.midX / 16)) { _ in
+                                update(focused(frame))
+                            }
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    private func focused(_ frame: CGRect) -> Bool {
+        abs(frame.midX - MotifShelf.contentWidth / 2) <= max(frame.width * 0.62, 64)
+    }
+
+    private func update(_ next: Bool) {
+        guard next != isFocused else { return }
         withAnimation(.easeOut(duration: 0.22)) {
-            isFocused = focused
+            isFocused = next
         }
     }
 }

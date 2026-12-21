@@ -866,10 +866,12 @@ final class PlayerManager: ObservableObject {
     }
 
     private func prefetchMotionArtwork(for track: Track) {
-        guard !DemoMode.isEnabled else { return }
-        let defaults = UserDefaults.standard
-        let offline = defaults.object(forKey: "motif.offlineAnimatedCovers") as? Bool ?? true
-        guard offline else { return }
+        // Animated covers are off by default. Resolving and downloading
+        // motion artwork for every played song was pure background bloat
+        // (network, CPU and up to 300 MB of cache) when the feature is dark.
+        guard !DemoMode.isEnabled,
+              UserDefaults.standard.bool(forKey: "motif.animatedCovers")
+        else { return }
 
         artworkPrefetchTask?.cancel()
         artworkPrefetchTask = Task {

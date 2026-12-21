@@ -25,7 +25,6 @@ struct LibraryArtistGridCard: View {
                 .font(.system(size: 10, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .motifTextShadow()
         }
         .contentShape(Rectangle())
     }
@@ -475,7 +474,6 @@ struct LibraryAlbumCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .motifTextShadow()
         }
         .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
@@ -517,7 +515,6 @@ struct LibraryAlbumGridCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .motifTextShadow()
         }
         .contentShape(Rectangle())
     }

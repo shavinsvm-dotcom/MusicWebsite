@@ -1002,97 +1002,41 @@ struct NowPlayingScrubber: View {
     @State private var sliderValue = 0.0
     @State private var lastSeekAt = Date.distantPast
 
-    private let trackHeight: CGFloat = 8
-    private let thumbSize: CGFloat = 18
-    private let scrubThumbSize: CGFloat = 26
-
     private var duration: Double {
         max(player.duration, 0)
     }
 
-    private var fraction: CGFloat {
-        guard duration > 0 else { return 0 }
-        return CGFloat(min(max(sliderValue / duration, 0), 1))
-    }
-
     var body: some View {
         VStack(spacing: 4) {
-            GeometryReader { proxy in
-                let width = max(proxy.size.width, 1)
-                let thumb = isScrubbing ? scrubThumbSize : thumbSize
-                let fill = max(trackHeight, width * fraction)
-                let thumbX = min(max(width * fraction - thumb / 2, 0), max(width - thumb, 0))
-
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.20))
-                        .frame(height: trackHeight)
-
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.82), .white],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: fill, height: trackHeight)
-
-                    Circle()
-                        .fill(.white)
-                        .frame(width: thumb, height: thumb)
-                        .shadow(color: .black.opacity(0.38), radius: 5, y: 2)
-                        .offset(x: thumbX)
+            // The system slider keeps Apple's thumb and drag feel. Only the
+            // track is taller so the position is easier to read and drag.
+            ThickSlider(
+                value: $sliderValue,
+                range: 0...max(duration, 1),
+                isEnabled: duration > 0,
+                onEditingChanged: { editing, value in
+                    if editing {
+                        isScrubbing = true
+                        MotifHaptics.play(.light)
+                    } else {
+                        let target = clamped(value)
+                        sliderValue = target
+                        player.seek(to: target)
+                        lastSeekAt = Date()
+                        isScrubbing = false
+                    }
                 }
-                .frame(width: width, height: proxy.size.height)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            guard duration > 0 else { return }
-                            if !isScrubbing {
-                                isScrubbing = true
-                                MotifHaptics.play(.light)
-                            }
-                            let position = min(max(value.location.x / width, 0), 1)
-                            sliderValue = Double(position) * duration
-                        }
-                        .onEnded { value in
-                            guard duration > 0 else {
-                                isScrubbing = false
-                                return
-                            }
-                            let position = min(max(value.location.x / width, 0), 1)
-                            let target = Double(position) * duration
-                            sliderValue = target
-                            player.seek(to: target)
-                            lastSeekAt = Date()
-                            isScrubbing = false
-                        }
-                )
-                // The thumb grows on the snappy spring while the finger is
-                // down; progress ticks glide between the 4 Hz updates.
-                .animation(LiltMotion.snappy, value: isScrubbing)
-                .animation(
-                    isScrubbing ? nil : .linear(duration: 0.24),
-                    value: sliderValue
-                )
-            }
-            .frame(height: 30)
-            .accessibilityElement()
+            )
+            .frame(height: 34)
+            .opacity(duration > 0 ? 1 : 0.45)
+            // Bridge the 4 Hz progress ticks without animating the thumb
+            // while a finger is on it.
+            .animation(
+                isScrubbing ? nil : .linear(duration: 0.24),
+                value: sliderValue
+            )
             .accessibilityLabel("Playback position")
             .accessibilityValue("\(timeText(sliderValue)) of \(timeText(duration))")
-            .accessibilityAdjustableAction { direction in
-                let step = max(duration / 20, 5)
-                switch direction {
-                case .increment:
-                    seekTo(sliderValue + step)
-                case .decrement:
-                    seekTo(sliderValue - step)
-                @unknown default:
-                    break
-                }
-            }
 
             HStack {
                 Text(timeText(sliderValue))
@@ -1133,13 +1077,6 @@ struct NowPlayingScrubber: View {
         }
     }
 
-    private func seekTo(_ value: Double) {
-        let target = clamped(value)
-        sliderValue = target
-        player.seek(to: target)
-        lastSeekAt = Date()
-    }
-
     private func clamped(_ value: Double) -> Double {
         min(max(value, 0), duration)
     }
@@ -1148,6 +1085,98 @@ struct NowPlayingScrubber: View {
         guard seconds.isFinite, seconds > 0 else { return "0:00" }
         let total = Int(seconds.rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Apple's `UISlider` with a taller track. It keeps the system thumb, the
+/// system drag physics and the system accessibility adjustments; only the
+/// track height changes.
+private struct ThickSlider: UIViewRepresentable {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let isEnabled: Bool
+    /// Called with the editing state and the slider's exact value, so the
+    /// final seek never reads a stale SwiftUI binding.
+    let onEditingChanged: (Bool, Double) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> ThickTrackSlider {
+        let slider = ThickTrackSlider()
+        slider.minimumTrackTintColor = .white
+        slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.24)
+        slider.isContinuous = true
+        slider.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.valueChanged(_:)),
+            for: .valueChanged
+        )
+        slider.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.touchDown(_:)),
+            for: [.touchDown, .touchDragEnter]
+        )
+        slider.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.touchUp(_:)),
+            for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
+        )
+        return slider
+    }
+
+    func updateUIView(_ slider: ThickTrackSlider, context: Context) {
+        context.coordinator.parent = self
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        slider.isEnabled = isEnabled
+        guard !context.coordinator.isEditing else { return }
+        let target = Float(min(max(value, range.lowerBound), range.upperBound))
+        if abs(slider.value - target) > 0.0001 {
+            slider.value = target
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: ThickSlider
+        var isEditing = false
+
+        init(_ parent: ThickSlider) {
+            self.parent = parent
+        }
+
+        @objc func valueChanged(_ slider: UISlider) {
+            parent.value = Double(slider.value)
+        }
+
+        @objc func touchDown(_ slider: UISlider) {
+            guard !isEditing else { return }
+            isEditing = true
+            parent.onEditingChanged(true, Double(slider.value))
+        }
+
+        @objc func touchUp(_ slider: UISlider) {
+            guard isEditing else { return }
+            let final = Double(slider.value)
+            parent.value = final
+            isEditing = false
+            parent.onEditingChanged(false, final)
+        }
+    }
+}
+
+private final class ThickTrackSlider: UISlider {
+    private let trackHeight: CGFloat = 8
+
+    override func trackRect(forBounds bounds: CGRect) -> CGRect {
+        let base = super.trackRect(forBounds: bounds)
+        return CGRect(
+            x: base.minX,
+            y: base.midY - trackHeight / 2,
+            width: base.width,
+            height: trackHeight
+        )
     }
 }
 

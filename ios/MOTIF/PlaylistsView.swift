@@ -130,7 +130,6 @@ struct PlaylistTile: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .motifTextShadow()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

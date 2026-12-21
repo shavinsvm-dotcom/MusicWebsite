@@ -290,16 +290,17 @@ struct LyricsView: View {
     @State private var timingDelay: Double = 0
     /// The tapped row on the untimed sheet.
     @State private var plainFocus: Int?
+    /// The 60 fps lyric clock pauses when playback is stopped and no drag or
+    /// fling is running, so a still lyrics sheet costs no frames.
+    @State private var lyricsDragging = false
+    @State private var lyricsFlinging = false
+    @State private var flingTask: Task<Void, Never>?
 
     private var currentTrack: Track {
         library.tracks.first { existing in
             existing.id == track.id
                 || (track.remoteID != nil && existing.remoteID == track.remoteID)
         } ?? track
-    }
-
-    private var document: LyricsDocument {
-        LyricsDocumentCache.document(for: currentTrack)
     }
 
     var body: some View {
@@ -392,6 +393,10 @@ struct LyricsView: View {
         }
         .onDisappear {
             cancelFollowResume()
+            flingTask?.cancel()
+            flingTask = nil
+            lyricsDragging = false
+            lyricsFlinging = false
             gesture.isDragging = false
             gesture.lastDragTranslation = nil
         }
@@ -433,97 +438,6 @@ struct LyricsView: View {
         }
     }
 
-    private func header(track: Track, document: LyricsDocument) -> some View {
-        HStack(spacing: 14) {
-            ArtworkView(
-                url: track.artworkURL,
-                seed: track.title + track.artist,
-                thumbnail: true
-            )
-            .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
-                }
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text("LYRICS")
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(1.2)
-                        .foregroundStyle(.secondary)
-
-                    if let badge = syncBadge(document) {
-                        glassBadge(badge)
-                    }
-
-                    if track.lyricsSource == .automatic {
-                        glassBadge("AUTO")
-                    }
-                }
-
-                Text(track.title)
-                    .font(.headline)
-                    .lineLimit(2)
-
-                Text(track.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Text(lyricsStatus(document))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .nativeGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
-        }
-        .padding(.bottom, 24)
-    }
-
-    private func syncBadge(_ document: LyricsDocument) -> String? {
-        if document.isWordSynced { return "WORD SYNC" }
-        if document.isSynced { return "SYNCED" }
-        if !document.lines.isEmpty { return "PLAIN" }
-        return nil
-    }
-
-    private func lyricsStatus(_ document: LyricsDocument) -> String {
-        if document.isWordSynced {
-            return "Word-synced to this recording"
-        }
-        if document.isSynced {
-            return "Timed lyrics matched to this recording"
-        }
-        if !document.lines.isEmpty {
-            return "Plain lyrics · timing unavailable"
-        }
-        return "No lyrics matched yet"
-    }
-
-    private func glassBadge(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 8, weight: .bold))
-            .tracking(0.8)
-            .foregroundStyle(.white.opacity(0.80))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .nativeGlass(Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-            }
-    }
-
     /// The synced lyric sheet uses the desktop motion engine: the viewport
     /// jumps to the follower's target, and every line glides to its place with
     /// the per-line curve and pop spring from the guide.
@@ -532,8 +446,9 @@ struct LyricsView: View {
             let viewportHeight = viewport.size.height
             let bottomInset = max(40, (viewportHeight * 0.5).rounded())
             let boxes = lyricBoxes(for: document)
+            let clockPaused = !player.isPlaying && !lyricsDragging && !lyricsFlinging
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: clockPaused)) { context in
                 let nowMs = context.date.timeIntervalSinceReferenceDate * 1000
                 let timeMs = (player.liveElapsed - timingDelay) * 1000
                 let frame = engine.frame(
@@ -792,6 +707,9 @@ struct LyricsView: View {
                 gesture.lastDragTranslation = value.translation.height
                 gesture.isDragging = true
                 gesture.lastDragActivity = now
+                flingTask?.cancel()
+                lyricsFlinging = false
+                lyricsDragging = true
                 engine.manualScroll(
                     scrollDelta: -Double(deltaY),
                     nowMs: now.timeIntervalSinceReferenceDate * 1000
@@ -802,8 +720,21 @@ struct LyricsView: View {
                 gesture.lastDragTranslation = nil
                 gesture.isDragging = false
                 gesture.lastDragActivity = Date()
+                lyricsDragging = false
+                startFlingWindow()
                 if followPausedByDrag { scheduleFollowResume() }
             }
+    }
+
+    /// Keeps the frame clock alive while the fling decays (about 1.6 s).
+    private func startFlingWindow() {
+        flingTask?.cancel()
+        lyricsFlinging = true
+        flingTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            guard !Task.isCancelled else { return }
+            lyricsFlinging = false
+        }
     }
 
     private func seek(to line: LyricLine) {
@@ -812,6 +743,10 @@ struct LyricsView: View {
         else { return }
         player.seek(to: max(0, timestamp))
         cancelFollowResume()
+        flingTask?.cancel()
+        flingTask = nil
+        lyricsDragging = false
+        lyricsFlinging = false
         gesture.isDragging = false
         gesture.lastDragTranslation = nil
         followPausedByDrag = false

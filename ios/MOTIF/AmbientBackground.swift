@@ -14,13 +14,20 @@ final class AmbientModel: ObservableObject {
     @Published private(set) var artworkURL: URL?
 
     private var loadTask: Task<Void, Never>?
-    private let cache = NSCache<NSString, UIImage>()
-    private let ciContext = CIContext()
-
-    init() {
+    /// One cache and one Core Image context for the whole app. The lyrics
+    /// sheet used to build its own model, so the same cover was downloaded
+    /// and blurred again every time the sheet opened.
+    private static let sharedCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 24
         cache.totalCostLimit = 24 * 1024 * 1024
-    }
+        return cache
+    }()
+    private static let sharedContext = CIContext()
+    private let cache = AmbientModel.sharedCache
+    private let ciContext = AmbientModel.sharedContext
+
+    init() {}
 
     func setArtwork(url: URL?) {
         artworkURL = url
