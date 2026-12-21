@@ -96,7 +96,7 @@ private struct CarouselItemTransition: ViewModifier {
                 // transforms run here, so the shelf stays smooth while it
                 // scrolls.
                 let distance = min(abs(phase.value), 1)
-                view
+                return view
                     .scaleEffect(1.07 - distance * 0.15)
                     .rotation3DEffect(
                         .degrees(Double(phase.value) * -13),
