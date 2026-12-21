@@ -171,7 +171,7 @@ struct SearchView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
-            .background(AppBackground(usesAmbient: false))
+            .background(AppBackground())
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()

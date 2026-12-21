@@ -26,14 +26,10 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
 }
 
 struct AppBackground: View {
-    /// Tab roots set this to false: RootView already draws the blurred cover
-    /// once behind the whole tab view, so a second full-screen copy per tab
-    /// would only double the compositing work.
-    var usesAmbient = true
-
     @AppStorage("motif.app.background") private var styleRaw = AppCanvasStyle.gradient.rawValue
     @EnvironmentObject private var ambient: AmbientModel
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
     private var style: AppCanvasStyle {
         AppCanvasStyle(rawValue: styleRaw) ?? .paper
@@ -42,16 +38,14 @@ struct AppBackground: View {
     @ViewBuilder
     var body: some View {
         if ambient.artworkURL != nil, !reduceTransparency {
-            if usesAmbient {
-                // While a song is loaded, the whole app sits on the blurred cover,
-                // like the desktop app. The lighter shade keeps the artwork colour.
-                AmbientBackground(shade: 0.24)
-                    .transition(.opacity)
-            } else {
-                Color.clear
-            }
+            // While a song is loaded, the whole app sits on the blurred cover,
+            // like the desktop app. The lighter shade keeps the artwork colour.
+            // Each screen draws this itself: a root copy sat behind the tab
+            // view and never showed, which left the tabs with no background.
+            AmbientBackground(shade: 0.24)
+                .transition(.opacity)
         } else {
-            Group {
+            ZStack {
                 switch style {
                 case .paper:
                     PaperBackground()
@@ -65,6 +59,14 @@ struct AppBackground: View {
                     EmberCanvasBackground()
                 case .aurora:
                     AuroraCanvasBackground()
+                }
+
+                // Film grain over every canvas. The grain canvas already has
+                // its own, so it is skipped there.
+                if style != .grain {
+                    FilmGrainTexture()
+                        .opacity(colorScheme == .dark ? 0.20 : 0.11)
+                        .blendMode(.overlay)
                 }
             }
             .ignoresSafeArea()

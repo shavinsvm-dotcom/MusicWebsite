@@ -1,14 +1,14 @@
 import Foundation
 import SwiftUI
 
-/// The active word-timed line. Each word is one pair of identical Text views:
-/// a dim base and a bright copy clipped from the leading edge by the word's
-/// progress. The letters in both layers are the same Text, so the fill can
-/// never change the shape or width of a word.
-struct KaraokeLine: View {
-    @EnvironmentObject private var player: PlayerManager
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+/// A word-timed lyric line. Every word-timed line uses the same
+/// `WordFlowLayout` whether it is active or not, so the active line moving
+/// after a scroll never changes where words wrap or sit.
+///
+/// The outer view is `Equatable` and does not observe the player, so the
+/// master lyric clock rebuilding the column each frame skips every inactive
+/// line. Only the one active line (`ActiveKaraokeLine`) runs the word clock.
+struct KaraokeLine: View, Equatable {
     let line: LyricLine
     let delay: Double
     let fontSize: CGFloat
@@ -16,56 +16,42 @@ struct KaraokeLine: View {
     /// Row gap for wrapped lines, matched to the plain lyric text so becoming
     /// the active line never changes the row's height.
     let lineSpacing: CGFloat
+    let isActive: Bool
 
-    /// A small head start makes the word light as its syllable begins.
-    static let lead: Double = 0.05
-
-    private struct Piece: Identifiable {
-        let id: Int
-        let text: String
-        let start: TimeInterval
-        let end: TimeInterval
-        let spaceAfter: Bool
-    }
-
-    /// Built once per line instead of on every frame of the karaoke clock.
-    private let pieces: [Piece]
-
-    init(
-        line: LyricLine,
-        delay: Double,
-        fontSize: CGFloat,
-        weight: Font.Weight,
-        lineSpacing: CGFloat
-    ) {
-        self.line = line
-        self.delay = delay
-        self.fontSize = fontSize
-        self.weight = weight
-        self.lineSpacing = lineSpacing
-        self.pieces = Self.makePieces(for: line)
+    static func == (lhs: KaraokeLine, rhs: KaraokeLine) -> Bool {
+        lhs.isActive == rhs.isActive
+            && lhs.line.id == rhs.line.id
+            && lhs.line.text == rhs.line.text
+            && lhs.line.words.count == rhs.line.words.count
+            && lhs.delay == rhs.delay
+            && lhs.fontSize == rhs.fontSize
+            && lhs.weight == rhs.weight
+            && lhs.lineSpacing == rhs.lineSpacing
     }
 
     var body: some View {
-        // Sixty frames a second while a word is being sung, and no timeline
-        // updates at all while paused.
-        TimelineView(
-            .animation(minimumInterval: 1.0 / 60.0, paused: !player.isPlaying)
-        ) { _ in
-            let time = player.liveElapsed + Self.lead - delay
-            let space = fontSize * 0.26
-
-            WordFlowLayout(verticalSpacing: lineSpacing) {
-                ForEach(pieces) { piece in
-                    KaraokeWordFill(
-                        text: piece.text,
-                        progress: Self.progress(for: piece, time: time),
-                        glow: reduceMotion ? 0 : Self.glow(for: piece, time: time),
-                        fontSize: fontSize,
-                        weight: weight
-                    )
-                    .equatable()
-                    .padding(.trailing, piece.spaceAfter ? space : 0)
+        Group {
+            if isActive {
+                ActiveKaraokeLine(
+                    line: line,
+                    delay: delay,
+                    fontSize: fontSize,
+                    weight: weight,
+                    lineSpacing: lineSpacing
+                )
+            } else {
+                // Inactive lines draw the same words in the same flow, with
+                // no fill, no glow and no clock.
+                let space = fontSize * 0.26
+                WordFlowLayout(verticalSpacing: lineSpacing) {
+                    ForEach(Self.makePieces(for: line)) { piece in
+                        Text(piece.text)
+                            .font(.system(size: fontSize, weight: weight, design: .serif))
+                            .tracking(-0.35)
+                            .foregroundColor(.white)
+                            .fixedSize()
+                            .padding(.trailing, piece.spaceAfter ? space : 0)
+                    }
                 }
             }
         }
@@ -73,7 +59,15 @@ struct KaraokeLine: View {
         .accessibilityLabel(line.text)
     }
 
-    private static func makePieces(for line: LyricLine) -> [Piece] {
+    fileprivate struct Piece: Identifiable {
+        let id: Int
+        let text: String
+        let start: TimeInterval
+        let end: TimeInterval
+        let spaceAfter: Bool
+    }
+
+    fileprivate static func makePieces(for line: LyricLine) -> [Piece] {
         line.words.enumerated().map { index, word in
             let trimmed = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let nextStart = index + 1 < line.words.count ? line.words[index + 1].start : nil
@@ -90,6 +84,68 @@ struct KaraokeLine: View {
                 spaceAfter: spaced
             )
         }
+    }
+}
+
+/// The active word-timed line. Each word is one pair of identical Text views:
+/// a dim base and a bright copy clipped from the leading edge by the word's
+/// progress. The letters in both layers are the same Text, so the fill can
+/// never change the shape or width of a word.
+private struct ActiveKaraokeLine: View {
+    @EnvironmentObject private var player: PlayerManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let line: LyricLine
+    let delay: Double
+    let fontSize: CGFloat
+    let weight: Font.Weight
+    let lineSpacing: CGFloat
+
+    /// A small head start makes the word light as its syllable begins.
+    static let lead: Double = 0.05
+
+    private typealias Piece = KaraokeLine.Piece
+    private let pieces: [Piece]
+
+    init(
+        line: LyricLine,
+        delay: Double,
+        fontSize: CGFloat,
+        weight: Font.Weight,
+        lineSpacing: CGFloat
+    ) {
+        self.line = line
+        self.delay = delay
+        self.fontSize = fontSize
+        self.weight = weight
+        self.lineSpacing = lineSpacing
+        self.pieces = KaraokeLine.makePieces(for: line)
+    }
+
+    var body: some View {
+        // Sixty frames a second while a word is being sung, and no timeline
+        // updates at all while paused.
+        TimelineView(
+            .animation(minimumInterval: 1.0 / 60.0, paused: !player.isPlaying)
+        ) { _ in
+            let time = player.liveElapsed + Self.lead - delay
+            let space = fontSize * 0.26
+            WordFlowLayout(verticalSpacing: lineSpacing) {
+                ForEach(pieces) { piece in
+                    KaraokeWordFill(
+                        text: piece.text,
+                        progress: Self.progress(for: piece, time: time),
+                        glow: reduceMotion ? 0 : Self.glow(for: piece, time: time),
+                        fontSize: fontSize,
+                        weight: weight
+                    )
+                    .equatable()
+                    .padding(.trailing, piece.spaceAfter ? space : 0)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.text)
     }
 
     private static func progress(for piece: Piece, time: Double) -> Double {

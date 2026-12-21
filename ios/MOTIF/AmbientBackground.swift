@@ -160,6 +160,15 @@ struct AmbientBackground: View {
                     endRadius: max(size.width, size.height) * 0.68
                 )
                 .allowsHitTesting(false)
+
+                // Film grain over the blurred cover, on top of the shade and
+                // vignette, so the background has texture instead of flat blur.
+                if !reduceTransparency {
+                    FilmGrainTexture()
+                        .opacity(0.22)
+                        .blendMode(.overlay)
+                        .allowsHitTesting(false)
+                }
             }
             .frame(width: size.width, height: size.height)
             .clipped()

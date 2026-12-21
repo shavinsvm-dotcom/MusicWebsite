@@ -1,7 +1,11 @@
 import Foundation
 
 /// Lilt-style "For you" recommender. Seed scoring and section shaping come
-/// from `RecommendationCore`; catalogue data comes from `CatalogClient`.
+/// from `RecommendationCore`. Candidate scoring is now an on-device port of
+/// the Music-Recommendation-Engine-Project system in
+/// `MusicRecommendationEngine`: item-similarity collaborative filtering, SVD
+/// cosine similarity, a BPR artist model and popularity, blended together.
+/// Catalogue data comes from `CatalogClient`.
 @MainActor
 final class ForYouRecommender: ObservableObject {
     enum Status: Equatable {
@@ -28,6 +32,15 @@ final class ForYouRecommender: ObservableObject {
         let seed: RecommendationCore.Seed
         let track: Track
         let catalogTrack: CatalogTrack?
+    }
+
+    /// One catalogue pool fetched from a seed or a BPR-similar artist.
+    private struct Pool {
+        let title: String
+        /// The seed song that anchors the pool, if this is a seed pool.
+        let anchorSongs: [String]
+        let anchorArtists: [String]
+        let tracks: [CatalogTrack]
     }
 
     private static func key(for track: Track) -> String {
@@ -58,9 +71,68 @@ final class ForYouRecommender: ObservableObject {
         )
     }
 
-    /// Port of `loadForYou()`: at most three seed artists from saved songs,
-    /// playlists, plays and recent history, then radio per seed with a search
-    /// fallback, 12 fresh picks per seed, a "Made for you" mix and seed shelves.
+    /// Listening contexts for the "listener" rows of the recommendation
+    /// matrix: saved songs, recent history, play history and each playlist.
+    private static func libraryContexts(
+        library: LibraryStore
+    ) -> [MusicRecommendationEngine.Context] {
+        var contexts: [MusicRecommendationEngine.Context] = []
+        // Saved, recent and played often hold the same songs. Skip a context
+        // whose song set is identical to one that is already added, so the
+        // matrix has no duplicate listener rows.
+        var seenSets = Set<Set<String>>()
+        func add(_ id: String, _ tracks: [Track]) {
+            guard !tracks.isEmpty else { return }
+            let songs = tracks.map(Self.key(for:))
+            guard seenSets.insert(Set(songs)).inserted else { return }
+            contexts.append(
+                MusicRecommendationEngine.Context(
+                    id: id,
+                    songs: songs,
+                    artists: tracks.map(\.artist)
+                )
+            )
+        }
+        add("saved", library.favorites)
+        add("recent", library.recentTracks)
+        add(
+            "played",
+            library.tracks.filter { (library.playCounts[$0.id] ?? 0) > 0 }
+        )
+        for (index, playlist) in library.playlists.enumerated() {
+            add("playlist:\(index)", library.tracks(in: playlist))
+        }
+        return contexts
+    }
+
+    /// User songs in priority order: seeds, saved, recent, played, then
+    /// playlists. The engine keeps the first 400, so the strongest signals
+    /// always take part in the matrix.
+    private static func userSongs(
+        library: LibraryStore,
+        seedIDs: [String]
+    ) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        func add(_ tracks: [Track]) {
+            for track in tracks {
+                let trackKey = Self.key(for: track)
+                if seen.insert(trackKey).inserted { out.append(trackKey) }
+            }
+        }
+        for id in seedIDs where seen.insert(id).inserted { out.append(id) }
+        add(library.favorites)
+        add(library.recentTracks)
+        add(library.tracks.filter { (library.playCounts[$0.id] ?? 0) > 0 })
+        for playlist in library.playlists {
+            add(library.tracks(in: playlist))
+        }
+        return out
+    }
+
+    /// At most three seed artists from saved songs, playlists, plays and
+    /// recent history, then a catalogue pool per seed, extra pools from the
+    /// BPR similar-artist model, and one blended ranking of every candidate.
     func load(library: LibraryStore, force: Bool = false) async {
         let tracksByID = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
 
@@ -114,7 +186,15 @@ final class ForYouRecommender: ObservableObject {
             return
         }
 
-        let key = seedInfos.map(\.seed.id).joined(separator: "|")
+        // Reload when the library shape changes, because the recommendation
+        // matrix reads saved songs, plays, recents and playlists.
+        let librarySignature = [
+            "\(allLibraryTracks.count)",
+            "\(library.favorites.count)",
+            "\(library.playlists.count)",
+            "\(library.recentTracks.count)"
+        ].joined(separator: ",")
+        let key = seedInfos.map(\.seed.id).joined(separator: "|") + "#" + librarySignature
         if !force {
             if loadedKey == key, status == .loading || status == .ready { return }
         }
@@ -136,6 +216,21 @@ final class ForYouRecommender: ObservableObject {
         for info in seedInfos { known.insert(info.seed.id) }
 
         let infos = seedInfos
+        let seedArtists = infos.map(\.seed.artist)
+        let libraryContexts = Self.libraryContexts(library: library)
+
+        // The project's BPR artist model picks related artists from the
+        // listener's own history. Their catalogue results become extra pools,
+        // like the web app that fetches top songs for similar artists.
+        let similarArtists = Array(
+            MusicRecommendationEngine.similarArtists(
+                to: seedArtists,
+                contexts: libraryContexts,
+                limit: 2
+            ).prefix(4)
+        )
+
+        let seedCount = infos.count
         var collected: [Int: [CatalogTrack]] = [:]
         await withTaskGroup(of: (Int, [CatalogTrack]).self) { group in
             for (index, info) in infos.enumerated() {
@@ -157,50 +252,138 @@ final class ForYouRecommender: ObservableObject {
                     return (index, found)
                 }
             }
+            for (offset, artist) in similarArtists.enumerated() {
+                let poolIndex = seedCount + offset
+                group.addTask {
+                    guard let search = try? await CatalogClient.shared.search(artist) else {
+                        return (poolIndex, [])
+                    }
+                    return (poolIndex, Array(search.tracks.prefix(RecommendationCore.maxPerSection)))
+                }
+            }
             for await (index, tracks) in group {
                 collected[index] = tracks
             }
         }
         guard serial == requestSerial else { return }
 
-        let groups = infos.enumerated().map { index, info in
-            (info: info, tracks: collected[index] ?? [])
+        // Build one pool per seed (even when empty, so an all-failed load can
+        // still show the error) plus one pool per similar artist with results.
+        var pools: [Pool] = []
+        for (index, info) in infos.enumerated() {
+            pools.append(
+                Pool(
+                    title: RecommendationCore.sectionTitle(seed: info.seed),
+                    anchorSongs: [info.seed.id],
+                    anchorArtists: [info.seed.artist],
+                    tracks: collected[index] ?? []
+                )
+            )
         }
+        for (offset, artist) in similarArtists.enumerated() {
+            let tracks = collected[seedCount + offset] ?? []
+            guard !tracks.isEmpty else { continue }
+            pools.append(
+                Pool(
+                    title: "More like \(artist)",
+                    anchorSongs: [],
+                    anchorArtists: [artist],
+                    tracks: tracks
+                )
+            )
+        }
+        let seedPoolsEmpty = pools.prefix(seedCount).allSatisfy { $0.tracks.isEmpty }
 
+        // Listener rows: the library contexts plus one context per pool.
+        var contexts = libraryContexts
+        var candidates: [MusicRecommendationEngine.Candidate] = []
         var catalogByKey: [String: CatalogTrack] = [:]
-        for group in groups {
-            for track in group.tracks where catalogByKey[Self.key(for: track)] == nil {
-                catalogByKey[Self.key(for: track)] = track
+        for (poolIndex, pool) in pools.enumerated() {
+            var songs = pool.anchorSongs
+            var artists = pool.anchorArtists
+            var seen = Set<String>()
+            var freshPosition = 0
+            let uniqueCount = max(1, Set(pool.tracks.map(Self.key(for:))).count)
+            for track in pool.tracks {
+                let trackKey = Self.key(for: track)
+                guard seen.insert(trackKey).inserted else { continue }
+                songs.append(trackKey)
+                artists.append(track.artist)
+                if catalogByKey[trackKey] == nil { catalogByKey[trackKey] = track }
+                candidates.append(
+                    MusicRecommendationEngine.Candidate(
+                        id: trackKey,
+                        artist: track.artist,
+                        pool: poolIndex,
+                        position: freshPosition,
+                        poolSize: uniqueCount
+                    )
+                )
+                freshPosition += 1
             }
+            contexts.append(
+                MusicRecommendationEngine.Context(
+                    id: "pool:\(poolIndex)",
+                    songs: songs,
+                    artists: artists
+                )
+            )
         }
 
-        // Keep up to 12 fresh tracks per seed, shared across seeds.
+        // The scoring runs off the main thread so a large library never
+        // blocks scrolling while For You loads.
+        let userSongKeys = Self.userSongs(library: library, seedIDs: infos.map(\.seed.id))
+        let excludedKeys = known
+        let engineCandidates = candidates
+        let engineContexts = contexts
+        let engine = await Task.detached(priority: .userInitiated) {
+            MusicRecommendationEngine.recommend(
+                userSongs: userSongKeys,
+                seedArtists: seedArtists,
+                candidates: engineCandidates,
+                contexts: engineContexts,
+                excluding: excludedKeys
+            )
+        }.value
+        guard serial == requestSerial else { return }
+
+        // Rank each pool by the blended score; a fresh song belongs to the
+        // first pool that offers it, as before.
+        var poolSections: [(title: String, tracks: [CatalogTrack])] = []
         var used = Set<String>()
-        var freshSections: [(title: String, tracks: [CatalogTrack])] = []
-        for group in groups {
+        var seenTitles = Set<String>()
+        for (poolIndex, pool) in pools.enumerated() {
+            let ranked = candidates
+                .filter { $0.pool == poolIndex && !known.contains($0.id) }
+                .sorted { a, b in
+                    let scoreA = engine.scores[a.id] ?? 0
+                    let scoreB = engine.scores[b.id] ?? 0
+                    if scoreA != scoreB { return scoreA > scoreB }
+                    if a.position != b.position { return a.position < b.position }
+                    return a.id < b.id
+                }
             var fresh: [CatalogTrack] = []
-            for track in group.tracks {
-                let key = Self.key(for: track)
-                if known.contains(key) || used.contains(key) { continue }
-                used.insert(key)
+            for candidate in ranked {
+                guard !used.contains(candidate.id),
+                      let track = catalogByKey[candidate.id]
+                else { continue }
+                used.insert(candidate.id)
                 fresh.append(track)
                 if fresh.count >= RecommendationCore.maxPerSection { break }
             }
-            if !fresh.isEmpty {
-                freshSections.append(
-                    (RecommendationCore.sectionTitle(seed: group.info.seed), fresh)
-                )
-            }
+            guard !fresh.isEmpty else { continue }
+            let title = pool.title
+            guard seenTitles.insert(title.lowercased()).inserted else { continue }
+            poolSections.append((title: title, tracks: fresh))
         }
 
-        guard !freshSections.isEmpty else {
-            let allFailed = groups.allSatisfy { $0.tracks.isEmpty }
-            status = allFailed ? .error(RecommendationCore.errorMessage) : .ready
+        guard !poolSections.isEmpty else {
+            status = seedPoolsEmpty ? .error(RecommendationCore.errorMessage) : .ready
             sections = []
             return
         }
 
-        let keySections = freshSections.map { $0.tracks.map(Self.key(for:)) }
+        let keySections = poolSections.map { $0.tracks.map(Self.key(for:)) }
         let mixedKeys = RecommendationCore.mix(sections: keySections)
 
         var output: [Section] = []
@@ -210,8 +393,19 @@ final class ForYouRecommender: ObservableObject {
                 output.append(Section(title: "Made for you", tracks: mixedTracks))
             }
         }
-        for item in freshSections {
+        for item in poolSections {
             output.append(Section(title: item.title, tracks: item.tracks))
+        }
+        // Popularity model: the fresh songs with the most listeners across
+        // the user's history and the catalogue pools, top 10. Songs already
+        // shown in a shelf above are skipped so the shelf adds new picks.
+        let popularTracks = engine.popularSongs.compactMap { id -> CatalogTrack? in
+            guard !known.contains(id), !used.contains(id) else { return nil }
+            return catalogByKey[id]
+        }
+        if !popularTracks.isEmpty,
+           !output.contains(where: { $0.title == "Listeners also like" }) {
+            output.append(Section(title: "Listeners also like", tracks: popularTracks))
         }
 
         sections = output

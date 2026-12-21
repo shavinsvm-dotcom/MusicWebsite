@@ -141,7 +141,7 @@ struct LibraryView: View {
                 .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
-            .background(AppBackground(usesAmbient: false))
+            .background(AppBackground())
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()

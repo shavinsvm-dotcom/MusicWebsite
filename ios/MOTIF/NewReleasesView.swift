@@ -40,7 +40,7 @@ struct NewReleasesView: View {
                 .padding(.bottom, 120)
             }
             .scrollIndicators(.hidden)
-            .background(AppBackground(usesAmbient: false))
+            .background(AppBackground())
             .refreshable {
                 await load(force: true)
             }

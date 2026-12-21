@@ -757,22 +757,26 @@ struct LyricsView: View {
         }
     }
 
-    /// The active word-synced line is drawn one word at a time, and each word
-    /// one letter at a time, so letters fill and glow as they are sung.
-    /// Untimed and inactive lines stay a single Text.
+    /// Word-synced lines always use `KaraokeLine`, active or not. The active
+    /// line fills one word at a time; inactive lines draw the same words in
+    /// the same flow layout. Switching between the two states never changes
+    /// where words wrap, so words stay in place after a scroll.
+    /// Untimed and line-synced lines stay a single Text.
     @ViewBuilder
     private func lyricLineView(_ line: LyricLine, isActive: Bool) -> some View {
         let fontSize: CGFloat = 27
         let weight: Font.Weight = .semibold
 
-        if isActive, !line.words.isEmpty {
+        if !line.words.isEmpty {
             KaraokeLine(
                 line: line,
                 delay: timingDelay,
                 fontSize: fontSize,
                 weight: weight,
-                lineSpacing: 5
+                lineSpacing: 5,
+                isActive: isActive
             )
+            .equatable()
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         } else {

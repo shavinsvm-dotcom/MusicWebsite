@@ -30,6 +30,7 @@ targets:
       - path: LyricSettleCore/Sources/LyricSettleCore/LinerLyricsCore.swift
       - path: LyricSettleCore/Sources/LyricSettleCore/Automix.swift
       - path: LyricSettleCore/Sources/LyricSettleCore/RecommendationCore.swift
+      - path: LyricSettleCore/Sources/LyricSettleCore/MusicRecommendationEngine.swift
       - path: MOTIF/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:

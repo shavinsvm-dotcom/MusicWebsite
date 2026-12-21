@@ -56,14 +56,6 @@ struct RootView: View {
         return AppAppearance.resolved(appearanceRaw)
     }
 
-    @ViewBuilder
-    private var rootAmbientBackground: some View {
-        if ambient.artworkURL != nil {
-            AmbientBackground(shade: 0.24)
-                .ignoresSafeArea()
-        }
-    }
-
     var body: some View {
         tabs
             .transaction { transaction in
@@ -105,7 +97,6 @@ struct RootView: View {
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
             .environmentObject(ambient)
-            .background(rootAmbientBackground.environmentObject(ambient))
             .task(id: player.current?.artworkURL) {
                 ambient.setArtwork(url: player.current?.artworkURL)
             }

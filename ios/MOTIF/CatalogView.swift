@@ -130,7 +130,7 @@ struct CatalogView: View {
                 .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
-            .background(AppBackground(usesAmbient: false))
+            .background(AppBackground())
             .refreshable {
                 await featured.reload()
                 await recommendations.load(library: library, force: true)
