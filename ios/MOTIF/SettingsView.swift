@@ -43,6 +43,7 @@ struct SettingsView: View {
         PodcastPlayerBackground.gradient.rawValue
     @AppStorage("motif.app.background") private var appBackgroundRaw =
         AppCanvasStyle.gradient.rawValue
+    @AppStorage("motif.plainBackground") private var plainBackground = false
     @ObservedObject private var equalizer = Equalizer.shared
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
     @ObservedObject private var motionScan = MotionArtworkStore.shared.scanProgress
@@ -212,17 +213,24 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle(isOn: $plainBackground) {
+                        Label("Keep White / Black", systemImage: "circle.righthalf.filled")
+                    }
+                    .tint(.primary)
+                    .accessibilityHint("Keeps a plain white or black background instead of the blurred cover")
+
                     Picker("Canvas", selection: $appBackgroundRaw) {
                         ForEach(AppCanvasStyle.allCases) { option in
                             Text(option.title).tag(option.rawValue)
                         }
                     }
                     .pickerStyle(.menu)
+                    .disabled(plainBackground)
                     .accessibilityHint("Changes the background behind the whole app")
                 } header: {
                     Label("Background", systemImage: "paintpalette")
                 } footer: {
-                    Text("Choose the canvas behind the whole app. Paper is the quiet option; Gradient and Aurora add a soft wash; Grain adds a fine film texture; White to Black and Ember fade from a bright top edge into black.")
+                    Text("Keep White / Black shows a plain white background in light mode and black in dark mode, even while a song plays. Turn it off to use the canvas above, or to show the blurred album cover while a song plays. Paper is the quiet canvas; Gradient and Aurora add a soft wash; Grain adds a fine film texture; White to Black and Ember fade from a bright top edge into black.")
                 }
 
                 Section {

@@ -39,6 +39,7 @@ struct RootView: View {
     @State private var previousLaunchStage: String? =
         DemoMode.isEnabled ? nil : LaunchTrace.priorStage()
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
+    @AppStorage("motif.plainBackground") private var plainBackground = false
     @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
     @Namespace private var playerTransition
 
@@ -52,7 +53,9 @@ struct RootView: View {
     /// Blurred cover background is dark, like the desktop app, so the chrome
     /// uses dark text while a song with artwork is loaded.
     private var resolvedColorScheme: ColorScheme? {
-        if ambient.artworkURL != nil { return .dark }
+        // With Keep White / Black on, the background stays white in light
+        // mode and black in dark mode even while a song plays.
+        if !plainBackground, ambient.artworkURL != nil { return .dark }
         return AppAppearance.resolved(appearanceRaw)
     }
 

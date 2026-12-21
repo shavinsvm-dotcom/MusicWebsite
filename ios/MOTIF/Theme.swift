@@ -27,6 +27,7 @@ enum AppCanvasStyle: String, CaseIterable, Identifiable {
 
 struct AppBackground: View {
     @AppStorage("motif.app.background") private var styleRaw = AppCanvasStyle.gradient.rawValue
+    @AppStorage("motif.plainBackground") private var plainBackground = false
     @EnvironmentObject private var ambient: AmbientModel
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -37,7 +38,13 @@ struct AppBackground: View {
 
     @ViewBuilder
     var body: some View {
-        if ambient.artworkURL != nil, !reduceTransparency {
+        if plainBackground {
+            // Settings toggle: a plain white background in light mode and a
+            // plain black one in dark mode, with no cover, canvas or grain.
+            (colorScheme == .dark ? Color.black : Color.white)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        } else if ambient.artworkURL != nil, !reduceTransparency {
             // While a song is loaded, the whole app sits on the blurred cover,
             // like the desktop app. The lighter shade keeps the artwork colour.
             // Each screen draws this itself: a root copy sat behind the tab

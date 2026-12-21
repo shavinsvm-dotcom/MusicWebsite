@@ -28,6 +28,12 @@ final class ForYouRecommender: ObservableObject {
     private var loadedKey = ""
     private var requestSerial = 0
 
+    /// Song keys shown on the last For You loads, saved across launches. A
+    /// refresh skips them first, so the shelves change instead of repeating
+    /// the same radio order every time.
+    private static let recentShownKey = "motif.forYou.recentlyShown"
+    private static let recentShownLimit = 240
+
     private struct SeedInfo {
         let seed: RecommendationCore.Seed
         let track: Track
@@ -169,7 +175,25 @@ final class ForYouRecommender: ObservableObject {
             uniquingKeysWith: { first, _ in first }
         )
 
-        let seedInfos: [SeedInfo] = rawSeeds.compactMap { item in
+        // With no saves, plays or recents yet, seed from the songs already in
+        // the library so For You still starts from the listener's own music.
+        var seedSource = rawSeeds
+        if seedSource.isEmpty {
+            var artists = Set<String>()
+            var fallback: [RecommendationCore.Seed] = []
+            for track in allLibraryTracks {
+                let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let artistKey = artist.lowercased()
+                if !artistKey.isEmpty && artistKey != "unknown artist" {
+                    guard artists.insert(artistKey).inserted else { continue }
+                }
+                fallback.append(seed(track))
+                if fallback.count >= RecommendationCore.maxSeeds { break }
+            }
+            seedSource = fallback
+        }
+
+        let seedInfos: [SeedInfo] = seedSource.compactMap { item in
             guard let track = trackBySeedKey[item.id] else { return nil }
             return SeedInfo(
                 seed: item,
@@ -198,6 +222,8 @@ final class ForYouRecommender: ObservableObject {
         if !force {
             if loadedKey == key, status == .loading || status == .ready { return }
         }
+        let previousShown = Set(sections.flatMap { $0.tracks.map(Self.key(for:)) })
+
         requestSerial += 1
         let serial = requestSerial
         loadedKey = key
@@ -214,6 +240,13 @@ final class ForYouRecommender: ObservableObject {
         }
         for play in playEntries { known.insert(play.seed.id) }
         for info in seedInfos { known.insert(info.seed.id) }
+
+        let storedSeen = Set(
+            UserDefaults.standard.stringArray(forKey: Self.recentShownKey) ?? []
+        )
+        let rotateOut = storedSeen
+            .union(previousShown)
+            .subtracting(known)
 
         let infos = seedInfos
         let seedArtists = infos.map(\.seed.artist)
@@ -237,7 +270,7 @@ final class ForYouRecommender: ObservableObject {
                 group.addTask {
                     var found: [CatalogTrack] = []
                     if let catalog = info.catalogTrack,
-                       let radio = try? await CatalogClient.shared.radio(for: catalog, limit: 20),
+                       let radio = try? await CatalogClient.shared.radio(for: catalog, limit: 30),
                        !radio.isEmpty {
                         found = radio
                     } else {
@@ -348,34 +381,56 @@ final class ForYouRecommender: ObservableObject {
         guard serial == requestSerial else { return }
 
         // Rank each pool by the blended score; a fresh song belongs to the
-        // first pool that offers it, as before.
-        var poolSections: [(title: String, tracks: [CatalogTrack])] = []
-        var used = Set<String>()
-        var seenTitles = Set<String>()
-        for (poolIndex, pool) in pools.enumerated() {
-            let ranked = candidates
-                .filter { $0.pool == poolIndex && !known.contains($0.id) }
-                .sorted { a, b in
-                    let scoreA = engine.scores[a.id] ?? 0
-                    let scoreB = engine.scores[b.id] ?? 0
-                    if scoreA != scoreB { return scoreA > scoreB }
-                    if a.position != b.position { return a.position < b.position }
-                    return a.id < b.id
+        // first pool that offers it, as before. Songs shown on recent loads
+        // are skipped in the first pass so a refresh gives new picks.
+        func rankedPools(
+            skipping skip: Set<String>
+        ) -> (sections: [(title: String, tracks: [CatalogTrack])], used: Set<String>) {
+            var result: [(title: String, tracks: [CatalogTrack])] = []
+            var used = Set<String>()
+            var seenTitles = Set<String>()
+            for (poolIndex, pool) in pools.enumerated() {
+                let ranked = candidates
+                    .filter {
+                        $0.pool == poolIndex
+                            && !known.contains($0.id)
+                            && !skip.contains($0.id)
+                    }
+                    .sorted { a, b in
+                        let scoreA = engine.scores[a.id] ?? 0
+                        let scoreB = engine.scores[b.id] ?? 0
+                        if scoreA != scoreB { return scoreA > scoreB }
+                        if a.position != b.position { return a.position < b.position }
+                        return a.id < b.id
+                    }
+                var fresh: [CatalogTrack] = []
+                for candidate in ranked {
+                    guard !used.contains(candidate.id),
+                          let track = catalogByKey[candidate.id]
+                    else { continue }
+                    used.insert(candidate.id)
+                    fresh.append(track)
+                    if fresh.count >= RecommendationCore.maxPerSection { break }
                 }
-            var fresh: [CatalogTrack] = []
-            for candidate in ranked {
-                guard !used.contains(candidate.id),
-                      let track = catalogByKey[candidate.id]
-                else { continue }
-                used.insert(candidate.id)
-                fresh.append(track)
-                if fresh.count >= RecommendationCore.maxPerSection { break }
+                guard !fresh.isEmpty else { continue }
+                let title = pool.title
+                guard seenTitles.insert(title.lowercased()).inserted else { continue }
+                result.append((title: title, tracks: fresh))
             }
-            guard !fresh.isEmpty else { continue }
-            let title = pool.title
-            guard seenTitles.insert(title.lowercased()).inserted else { continue }
-            poolSections.append((title: title, tracks: fresh))
+            return (result, used)
         }
+
+        let rotationCandidates = rotateOut
+        var poolResult = rankedPools(skipping: rotationCandidates)
+        var rotationApplied = !rotationCandidates.isEmpty && !poolResult.sections.isEmpty
+        if poolResult.sections.isEmpty, !rotationCandidates.isEmpty {
+            // Small catalogues run out of unseen picks: fall back so a refresh
+            // never ends with an empty For You.
+            poolResult = rankedPools(skipping: [])
+            rotationApplied = false
+        }
+        let poolSections = poolResult.sections
+        let used = poolResult.used
 
         guard !poolSections.isEmpty else {
             status = seedPoolsEmpty ? .error(RecommendationCore.errorMessage) : .ready
@@ -401,12 +456,25 @@ final class ForYouRecommender: ObservableObject {
         // shown in a shelf above are skipped so the shelf adds new picks.
         let popularTracks = engine.popularSongs.compactMap { id -> CatalogTrack? in
             guard !known.contains(id), !used.contains(id) else { return nil }
+            if rotationApplied, rotationCandidates.contains(id) { return nil }
             return catalogByKey[id]
         }
         if !popularTracks.isEmpty,
            !output.contains(where: { $0.title == "Listeners also like" }) {
             output.append(Section(title: "Listeners also like", tracks: popularTracks))
         }
+
+        // Remember what was shown so the next load rotates to new picks.
+        let shownKeys = output.flatMap { $0.tracks.map(Self.key(for:)) }
+        var history = UserDefaults.standard.stringArray(forKey: Self.recentShownKey) ?? []
+        var seenHistory = Set(history)
+        for item in shownKeys where seenHistory.insert(item).inserted {
+            history.append(item)
+        }
+        if history.count > Self.recentShownLimit {
+            history = Array(history.suffix(Self.recentShownLimit))
+        }
+        UserDefaults.standard.set(history, forKey: Self.recentShownKey)
 
         sections = output
         status = .ready

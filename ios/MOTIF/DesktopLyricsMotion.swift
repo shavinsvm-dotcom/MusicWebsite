@@ -27,6 +27,10 @@ final class DesktopLyricsMotion {
     private var lastFrameMs: Double?
     private var fling: Double = 0
     private var wasFollowing = true
+    /// True once the column has been placed at the current line. Before that,
+    /// the first usable frame snaps there instead of gliding in from the top
+    /// while the sheet opens.
+    private var hasPositioned = false
 
     /// Clears the scroll position and every running glide.
     func resetForNewDocument() {
@@ -36,6 +40,7 @@ final class DesktopLyricsMotion {
         fling = 0
         lastFrameMs = nil
         wasFollowing = true
+        hasPositioned = false
     }
 
     /// Resets the follower so the next frame snaps/glides to the current line.
@@ -91,8 +96,9 @@ final class DesktopLyricsMotion {
                    timeMs: timeMs,
                    viewportHeight: viewportHeight
                ) {
-                if reduceMotion {
+                if reduceMotion || !hasPositioned {
                     motion.jumpTo(decision.scrollTop)
+                    hasPositioned = true
                 } else {
                     motion.glideTo(decision.scrollTop, anchor: decision.anchor, now: nowMs)
                 }

@@ -477,7 +477,6 @@ struct NowPlayingView: View {
                     y: geometry.size.height * 0.38
                 )
                 .animation(LiltMotion.smooth, value: track.id)
-                .motifRise(delay: 0.135)
 
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -569,18 +568,15 @@ struct NowPlayingView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 24)
                     .animation(MotifMotion.artwork, value: track.id)
-                    .motifRise(delay: 0)
 
                     NowPlayingScrubber()
                         .padding(.horizontal, 20)
                         .padding(.top, 10)
-                        .motifRise(delay: 0.045)
 
                     controls(track)
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                         .padding(.bottom, -14)
-                        .motifRise(delay: 0.09)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
 

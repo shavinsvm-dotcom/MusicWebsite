@@ -388,9 +388,6 @@ struct LyricsView: View {
         .preferredColorScheme(.dark)
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large], selection: $selectedDetent)
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.55)) { contentRevealed = true }
-        }
         .onDisappear {
             cancelFollowResume()
             flingTask?.cancel()
@@ -403,9 +400,16 @@ struct LyricsView: View {
         .task(id: track.id) {
             timingDelay = LyricsTiming.delay(for: track.id)
             plainFocus = nil
-            rowFrames = [:]
-            contentHeight = 0
+            contentRevealed = false
             engine.resetForNewDocument()
+            // Plain and untimed lyrics have no measured rows to wait for.
+            if document.lines.isEmpty || !document.isSynced {
+                if reduceMotion {
+                    contentRevealed = true
+                } else {
+                    withAnimation(.easeOut(duration: 0.35)) { contentRevealed = true }
+                }
+            }
         }
         .onChange(of: document.lines.count) { _ in
             if plainFocus != nil { plainFocus = nil }
@@ -447,6 +451,12 @@ struct LyricsView: View {
             let bottomInset = max(40, (viewportHeight * 0.5).rounded())
             let boxes = lyricBoxes(for: document)
             let clockPaused = !player.isPlaying && !lyricsDragging && !lyricsFlinging
+            // The list stays hidden until every row is measured and the
+            // height is known. The first visible frame is then already at the
+            // current line instead of jumping up from the top of the song.
+            let ready = !boxes.isEmpty
+                && boxes.count == document.lines.count
+                && contentHeight > 0
 
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: clockPaused)) { context in
                 let nowMs = context.date.timeIntervalSinceReferenceDate * 1000
@@ -472,6 +482,13 @@ struct LyricsView: View {
                         frame: frame
                     )
                     .offset(y: CGFloat(-frame.position))
+                    // Hidden until the rows are measured, so the first visible
+                    // frame is already at the current line. `ready` is derived
+                    // from the measurements themselves, so a missed preference
+                    // callback can never leave the list hidden. No animation
+                    // here: animating this branch would also slide the offset
+                    // in from the top of the song.
+                    .opacity(ready ? 1 : 0)
 
                     edgeScrim(width: viewport.size.width, height: viewportHeight)
                 }
@@ -510,10 +527,6 @@ struct LyricsView: View {
             gesture.lastDragTranslation = nil
             followPausedByDrag = false
             engine.beginFollowing()
-        }
-        .task {
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            engine.resetFollower()
         }
     }
 
@@ -581,14 +594,7 @@ struct LyricsView: View {
                 )
             }
         )
-        .opacity(contentRevealed ? 1 : 0)
-        .offset(y: contentRevealed ? CGFloat(offsetY) : CGFloat(offsetY) + 9)
-        .animation(
-            reduceMotion
-                ? nil
-                : .easeOut(duration: 0.4).delay(min(Double(index) * 0.01, 0.25)),
-            value: contentRevealed
-        )
+        .offset(y: CGFloat(offsetY))
         .contentShape(Rectangle())
         .onTapGesture {
             seek(to: line)

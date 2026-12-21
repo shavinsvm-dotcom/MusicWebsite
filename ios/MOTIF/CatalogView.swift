@@ -110,7 +110,13 @@ struct CatalogView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    if featured.isLoading && featured.tracks.isEmpty
+                    if hasTaste {
+                        // Personal shelves only: every pick starts from the
+                        // listener's own music, never from the global charts.
+                        recommendationsSection
+                        yourArtistsSection
+                        jumpBackIn
+                    } else if featured.isLoading && featured.tracks.isEmpty
                         && featured.albums.isEmpty && featured.artists.isEmpty {
                         loadingState
                     } else {
@@ -119,7 +125,6 @@ struct CatalogView: View {
                         }
                         artistSection
                         trendingSongs
-                        recommendationsSection
                         topAlbums
                         jumpBackIn
                     }
@@ -132,7 +137,9 @@ struct CatalogView: View {
             .scrollIndicators(.hidden)
             .background(AppBackground())
             .refreshable {
-                await featured.reload()
+                if !hasTaste {
+                    await featured.reload()
+                }
                 await recommendations.load(library: library, force: true)
                 prefetchPopularSongs()
             }
@@ -171,9 +178,15 @@ struct CatalogView: View {
             }
             .task {
                 LaunchTrace.mark("for you appeared")
-                await featured.loadIfNeeded()
+                await library.ensureLoaded()
                 await recommendations.load(library: library)
+                if !hasTaste {
+                    await featured.loadIfNeeded()
+                }
                 prefetchPopularSongs()
+            }
+            .onChange(of: library.tracks.count) { _ in
+                Task { await recommendations.load(library: library) }
             }
             .onChange(of: library.favorites.count) { _ in
                 Task { await recommendations.load(library: library) }
@@ -185,6 +198,7 @@ struct CatalogView: View {
                 Task { await recommendations.load(library: library) }
             }
             .onAppear {
+                guard !hasTaste else { return }
                 guard featured.didFail, !featured.isLoading else { return }
                 Task { await featured.retryIfNeeded() }
             }
@@ -193,6 +207,66 @@ struct CatalogView: View {
             }
             .sheet(isPresented: $showShazam) {
                 ShazamView(showNowPlaying: $showNowPlaying)
+            }
+        }
+    }
+
+    /// True once the listener has music of their own. For You then shows
+    /// only personal shelves; global catalog charts are kept for a brand-new
+    /// empty library.
+    private var hasTaste: Bool {
+        !library.tracks.isEmpty
+            || !library.favorites.isEmpty
+            || !library.recentTrackIDs.isEmpty
+            || !library.playlists.isEmpty
+    }
+
+    /// Artists ranked by the listener's own signals: plays first, then saved
+    /// songs, then recent plays, then library size. Built through the same
+    /// artist builder as the Library tab so names and covers match.
+    private var listeningArtists: [LibraryArtistGroup] {
+        let favorites = library.favoriteIDs
+        let recent = Set(library.recentTrackIDs)
+        var weighted: [Track] = []
+        weighted.reserveCapacity(library.tracks.count * 2)
+        for track in library.tracks {
+            let plays = min(library.playCounts[track.id] ?? 0, 3)
+            let saved = favorites.contains(track.id) ? 2 : 0
+            let fresh = recent.contains(track.id) ? 1 : 0
+            let weight = plays + saved + fresh
+            guard weight > 0 else { continue }
+            for _ in 0..<weight { weighted.append(track) }
+        }
+        let ranked = LibraryArtistBuilder.artists(from: weighted)
+        if !ranked.isEmpty { return Array(ranked.prefix(8)) }
+        return Array(library.artistGroups.prefix(8))
+    }
+
+    @ViewBuilder
+    private var yourArtistsSection: some View {
+        let artists = listeningArtists
+        if !artists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Your Artists")
+                CarouselScroll {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(artists) { artist in
+                            NavigationLink {
+                                LibraryArtistDetailView(
+                                    artistName: artist.name,
+                                    showNowPlaying: $showNowPlaying
+                                )
+                            } label: {
+                                LibraryArtistGridCard(artist: artist)
+                                    .frame(width: MotifShelf.threeUpWidth)
+                            }
+                            .buttonStyle(MotifPressStyle(scale: 0.97))
+                            .carouselItemTransition()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
             }
         }
     }
