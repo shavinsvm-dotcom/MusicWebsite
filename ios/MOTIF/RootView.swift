@@ -118,12 +118,23 @@ struct RootView: View {
                         )
                     )
             }
-            .sheet(item: $lyricsPreview) { track in
-                LyricsView(track: track)
-                    .environmentObject(library)
-                    .environmentObject(player)
-                    .environmentObject(player.progress)
-                    .environmentObject(ambient)
+            // Lyrics crossfade over the current screen instead of sliding in as
+            // a sheet card from a corner.
+            .overlay {
+                ZStack {
+                    if let track = lyricsPreview {
+                        LyricsView(
+                            track: track,
+                            onClose: { lyricsPreview = nil }
+                        )
+                        .environmentObject(library)
+                        .environmentObject(player)
+                        .environmentObject(player.progress)
+                        .environmentObject(ambient)
+                        .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.3), value: lyricsPreview?.id)
             }
             .sheet(isPresented: $showRootSettings) {
                 SettingsView()
@@ -340,7 +351,7 @@ struct RootView: View {
                     forYouTab
                 }
 
-                Tab("New to You", systemImage: "sparkles.rectangle.stack", value: AppTab.newReleases) {
+                Tab("Catalogue", systemImage: "square.grid.2x2", value: AppTab.newReleases) {
                     newReleasesTab
                 }
 
@@ -370,7 +381,7 @@ struct RootView: View {
                     .tag(AppTab.forYou)
 
                 newReleasesTab
-                    .tabItem { Label("New to You", systemImage: "sparkles.rectangle.stack") }
+                    .tabItem { Label("Catalogue", systemImage: "square.grid.2x2") }
                     .tag(AppTab.newReleases)
 
                 podcastsTab

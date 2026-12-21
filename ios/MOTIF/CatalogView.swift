@@ -104,7 +104,6 @@ struct CatalogView: View {
     @ObservedObject private var profile = ProfileStore.shared
     @State private var startedPrefetch = false
     @State private var showProfile = false
-    @State private var showShazam = false
 
     var body: some View {
         NavigationStack {
@@ -163,18 +162,6 @@ struct CatalogView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Profile")
                 }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 16) {
-                        Button {
-                            showShazam = true
-                        } label: {
-                            Image(systemName: "waveform")
-                        }
-                        .accessibilityLabel("Identify a song")
-                    }
-                    .font(.system(size: 17, weight: .medium))
-                }
             }
             .task {
                 LaunchTrace.mark("for you appeared")
@@ -204,9 +191,6 @@ struct CatalogView: View {
             }
             .sheet(isPresented: $showProfile) {
                 ProfileView()
-            }
-            .sheet(isPresented: $showShazam) {
-                ShazamView(showNowPlaying: $showNowPlaying)
             }
         }
     }
@@ -746,7 +730,7 @@ struct CatalogTrackRow: View {
 }
 
 
-private struct TrendingSongCard: View {
+struct TrendingSongCard: View {
     let track: CatalogTrack
     let action: () -> Void
 

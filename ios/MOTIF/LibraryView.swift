@@ -453,20 +453,26 @@ struct LibraryView: View {
                         : "Songs will appear here once you import or add music."
                 )
             } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, track in
-                        TrackRow(
-                            track: track,
-                            queue: rows,
-                            player: player,
-                            showNowPlaying: $showNowPlaying
-                        )
-
-                        if index < rows.count - 1 {
-                            Divider().opacity(0.35)
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 14),
+                        GridItem(.flexible(), spacing: 14)
+                    ],
+                    alignment: .leading,
+                    spacing: 22
+                ) {
+                    ForEach(rows) { track in
+                        Button {
+                            player.play(track, queue: rows)
+                            showNowPlaying = true
+                        } label: {
+                            LibrarySongGridCard(track: track)
                         }
+                        .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+                        .accessibilityLabel("Play \(track.title) by \(track.artist)")
                     }
                 }
+                .padding(.horizontal, 2)
             }
         }
     }
@@ -675,5 +681,42 @@ struct LibraryView: View {
         guard let first = queue.first else { return }
         player.play(first, queue: queue)
         showNowPlaying = true
+    }
+}
+
+/// One song in the library grid: cover, title and artist.
+private struct LibrarySongGridCard: View {
+    let track: Track
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    ArtworkView(
+                        url: track.artworkURL,
+                        seed: track.title + track.artist,
+                        card: true
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .motifShadow(0.85)
+
+            Text(track.title)
+                .font(.system(size: 13, weight: .semibold))
+                .tracking(-0.1)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .motifTextShadow()
+
+            Text(track.artist)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }

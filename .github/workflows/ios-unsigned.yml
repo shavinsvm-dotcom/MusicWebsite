@@ -28,10 +28,38 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # Two commits so the test step can tell whether LyricSettleCore changed.
+          fetch-depth: 2
+
+      - name: Cache Swift test build
+        uses: actions/cache@v4
+        with:
+          path: ios/LyricSettleCore/.build
+          key: ${{ runner.os }}-lyricsettle-${{ hashFiles('ios/LyricSettleCore/**') }}
+          restore-keys: |
+            ${{ runner.os }}-lyricsettle-
+
+      - name: Cache Xcode build
+        # Incremental build from the previous commit's DerivedData. A code
+        # change makes the exact key miss and the newest older cache is used.
+        uses: actions/cache@v4
+        with:
+          path: ios/build
+          key: ${{ runner.os }}-xcodebuild-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-xcodebuild-
 
       - name: Run lyric motion tests
         if: ${{ !contains(github.event.head_commit.message, '[skipchecks]') }}
-        run: swift test --package-path ios/LyricSettleCore
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify -q HEAD~1 >/dev/null &&
+             git diff --quiet HEAD~1 HEAD -- ios/LyricSettleCore; then
+            echo "LyricSettleCore did not change. Skipping swift test."
+            exit 0
+          fi
+          swift test --package-path ios/LyricSettleCore
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -79,6 +107,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             2>&1 | tee /tmp/motif-build.log
 
       - name: Package unsigned IPA

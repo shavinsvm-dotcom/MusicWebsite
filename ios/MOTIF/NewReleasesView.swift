@@ -1,16 +1,13 @@
 import SwiftUI
 
-/// New to You: releases and songs from the artists in this listener's
-/// library. When the personalized shelves have nothing to show, it falls back
-/// to Deezer's fresh releases so the tab is never blank.
+/// Catalogue: popular songs, artists and albums from the global catalogue,
+/// plus fresh releases. Search stays in its own tab.
 struct NewReleasesView: View {
-    @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
 
-    @State private var content = NewToYouContent()
+    @StateObject private var featured = CatalogFeaturedModel()
     @State private var releases: [NewRelease] = []
-    @State private var isLoading = true
 
     private var columns: [GridItem] {
         [
@@ -19,20 +16,29 @@ struct NewReleasesView: View {
         ]
     }
 
+    private var hasFeatured: Bool {
+        !featured.tracks.isEmpty
+            || !featured.albums.isEmpty
+            || !featured.artists.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
-                    if isLoading && content.isEmpty && releases.isEmpty {
+                    if featured.isLoading && !hasFeatured && releases.isEmpty {
                         loadingState
-                    } else if !content.isEmpty {
-                        if !content.artists.isEmpty { artistSection }
-                        if !content.albums.isEmpty { albumSection }
-                        if !content.songs.isEmpty { songSection }
-                    } else if !releases.isEmpty {
-                        freshReleases
                     } else {
-                        emptyState
+                        if featured.didFail {
+                            errorBanner
+                        }
+                        popularSongs
+                        popularArtists
+                        popularAlbums
+                        newReleases
+                        if !hasFeatured && releases.isEmpty && !featured.isLoading {
+                            emptyState
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -42,15 +48,17 @@ struct NewReleasesView: View {
             .scrollIndicators(.hidden)
             .background(AppBackground())
             .refreshable {
-                await load(force: true)
+                async let fresh = NewReleasesStore.shared.releases(forceRefresh: true)
+                await featured.reload()
+                releases = await fresh
             }
-            .navigationTitle("New to You")
+            .navigationTitle("Catalogue")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
             .task {
-                // The store keeps a 15-minute cache, so opening the tab again
-                // is instant. Pull to refresh asks for a fresh batch.
-                await load(force: false)
+                async let fresh = NewReleasesStore.shared.releases(forceRefresh: false)
+                await featured.loadIfNeeded()
+                releases = await fresh
             }
         }
     }
@@ -59,94 +67,144 @@ struct NewReleasesView: View {
         HStack(spacing: 10) {
             ProgressView()
                 .controlSize(.small)
-            Text("Looking for new music…")
+            Text("Loading the catalogue…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, minHeight: 220)
     }
 
-    private var artistSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "Artists You Play")
-            CarouselScroll {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(content.artists) { artist in
+    private var errorBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(.secondary)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("The catalogue could not load")
+                    .font(.subheadline.weight(.semibold))
+                Text(featured.errorMessage ?? "The catalog did not answer.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 4)
+
+            Button("Try Again") {
+                Task { await featured.reload() }
+            }
+            .font(.footnote.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var popularSongs: some View {
+        if !featured.tracks.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Popular Songs")
+                CarouselScroll {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(featured.tracks.prefix(12)) { track in
+                            TrendingSongCard(track: track) {
+                                player.play(
+                                    track.track,
+                                    queue: featured.tracks.map(\.track)
+                                )
+                                showNowPlaying = true
+                            }
+                            .carouselItemTransition()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var popularArtists: some View {
+        if !featured.artists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Popular Artists")
+                CarouselScroll {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(featured.artists) { artist in
+                            NavigationLink {
+                                CatalogCollectionView(
+                                    collection: artist,
+                                    showNowPlaying: $showNowPlaying
+                                )
+                            } label: {
+                                CatalogCollectionCard(
+                                    collection: artist,
+                                    size: MotifShelf.threeUpWidth
+                                )
+                            }
+                            .buttonStyle(MotifPressStyle(scale: 0.97))
+                            .carouselItemTransition()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var popularAlbums: some View {
+        if !featured.albums.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Popular Albums")
+                CarouselScroll {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(featured.albums) { album in
+                            NavigationLink {
+                                CatalogCollectionView(
+                                    collection: album,
+                                    showNowPlaying: $showNowPlaying
+                                )
+                            } label: {
+                                CatalogCollectionCard(
+                                    collection: album,
+                                    size: MotifShelf.threeUpWidth
+                                )
+                            }
+                            .buttonStyle(MotifPressStyle(scale: 0.97))
+                            .carouselItemTransition()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var newReleases: some View {
+        if !releases.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "New Releases")
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                    ForEach(releases) { release in
                         NavigationLink {
-                            CatalogCollectionView(
-                                collection: artist,
+                            NewReleaseDetailView(
+                                release: release,
                                 showNowPlaying: $showNowPlaying
                             )
                         } label: {
-                            CatalogCollectionCard(collection: artist, size: MotifShelf.threeUpWidth)
+                            NewReleaseTile(release: release)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
-                        .carouselItemTransition()
+                        .accessibilityLabel("\(release.title), \(release.artist)")
                     }
-                }
-                .padding(.horizontal, 2)
-            }
-        }
-    }
-
-    private var albumSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "New Albums")
-            CarouselScroll {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(content.albums) { album in
-                        NavigationLink {
-                            CatalogCollectionView(
-                                collection: album,
-                                showNowPlaying: $showNowPlaying
-                            )
-                        } label: {
-                            CatalogCollectionCard(collection: album, size: MotifShelf.threeUpWidth)
-                        }
-                        .buttonStyle(MotifPressStyle(scale: 0.97))
-                        .carouselItemTransition()
-                    }
-                }
-                .padding(.horizontal, 2)
-            }
-        }
-    }
-
-    private var songSection: some View {
-        let songs = Array(content.songs.prefix(8))
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(title: "New Songs")
-            LazyVStack(spacing: 0) {
-                ForEach(songs) { track in
-                    CatalogTrackRow(
-                        track: track,
-                        queue: songs,
-                        player: player,
-                        showNowPlaying: $showNowPlaying
-                    )
-                    if track.id != songs.last?.id {
-                        Divider().opacity(0.3)
-                    }
-                }
-            }
-        }
-    }
-
-    private var freshReleases: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "New Releases")
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                ForEach(releases) { release in
-                    NavigationLink {
-                        NewReleaseDetailView(
-                            release: release,
-                            showNowPlaying: $showNowPlaying
-                        )
-                    } label: {
-                        NewReleaseTile(release: release)
-                    }
-                    .buttonStyle(MotifPressStyle(scale: 0.97))
-                    .accessibilityLabel("\(release.title), \(release.artist)")
                 }
             }
         }
@@ -154,24 +212,20 @@ struct NewReleasesView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "sparkles")
+            Image(systemName: "square.grid.2x2")
                 .font(.system(size: 22, weight: .regular))
                 .foregroundStyle(.tertiary)
 
-            Text("Nothing new yet")
+            Text("The catalogue is empty")
                 .font(.system(size: 20, weight: .semibold))
 
-            Text(
-                library.tracks.isEmpty
-                    ? "Save a few artists and their new music will show up here."
-                    : "The catalog did not answer. Try again in a moment."
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            Text("Check your connection and try again.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Button("Refresh") {
-                Task { await load(force: true) }
+                Task { await featured.reload() }
             }
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.bordered)
@@ -180,47 +234,6 @@ struct NewReleasesView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 36)
-    }
-
-    private func load(force: Bool) async {
-        let next = await NewToYouStore.shared.content(
-            for: seedArtists(),
-            forceRefresh: force
-        )
-        content = next
-        if next.isEmpty {
-            releases = await NewReleasesStore.shared.releases(forceRefresh: force)
-        } else {
-            releases = []
-        }
-        isLoading = false
-    }
-
-    /// The most-played artists in the library, then the most-saved ones.
-    private func seedArtists() -> [String] {
-        var scores: [String: (name: String, score: Int)] = [:]
-        for track in library.tracks {
-            let name = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty,
-                  name != "Imported",
-                  name.caseInsensitiveCompare("Unknown artist") != .orderedSame
-            else { continue }
-            let key = name.lowercased()
-            let current = scores[key] ?? (name, 0)
-            scores[key] = (
-                current.name,
-                current.score + (library.playCounts[track.id] ?? 0) + 1
-            )
-        }
-        return scores.values
-            .sorted {
-                if $0.score == $1.score {
-                    return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-                }
-                return $0.score > $1.score
-            }
-            .prefix(3)
-            .map { $0.name }
     }
 }
 
@@ -257,8 +270,8 @@ private struct NewReleaseTile: View {
     }
 }
 
-/// A release stays inside the New tab: the catalog is searched for the album
-/// and its songs are listed here.
+/// A release stays inside the Catalogue tab: the catalog is searched for the
+/// album and its songs are listed here.
 struct NewReleaseDetailView: View {
     let release: NewRelease
     @Binding var showNowPlaying: Bool

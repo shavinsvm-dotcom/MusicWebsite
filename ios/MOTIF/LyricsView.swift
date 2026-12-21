@@ -264,8 +264,14 @@ struct LyricsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
+    /// The shared blurred cover from the player, so lyrics never reload or
+    /// fade in a second background.
+    @EnvironmentObject private var ambient: AmbientModel
 
     let track: Track
+    /// Set when lyrics open as a layer over the player. Nil uses the sheet
+    /// dismissal, for example a deep link or the demo capture.
+    var onClose: (() -> Void)? = nil
 
     /// Liner's free-scroll window before follow comes back on its own.
     private static let freeScrollWindow: Double = 6
@@ -274,9 +280,6 @@ struct LyricsView: View {
     @State private var followsPlayback = true
     @State private var showFinder = false
     @State private var contentRevealed = false
-    @State private var selectedDetent: PresentationDetent = .large
-    /// The pre-blurred ambient cover (desktop background system).
-    @StateObject private var ambient = AmbientModel()
     /// The desktop glide / pop / fling engine lives in a reference box, so the
     /// 60 fps frame loop never writes SwiftUI state for scroll positions.
     @State private var engine = DesktopLyricsMotion()
@@ -381,13 +384,11 @@ struct LyricsView: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { close() }
                 }
             }
         }
         .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
         .onDisappear {
             cancelFollowResume()
             flingTask?.cancel()
@@ -897,6 +898,14 @@ struct LyricsView: View {
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
         }
         .padding(.top, 4)
+    }
+
+    private func close() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
     }
 
     private func setFollowing(_ follows: Bool) {

@@ -8,7 +8,6 @@ struct MiniPlayer: View {
     @Binding var showNowPlaying: Bool
     let transitionSourceID: String
     let transitionNamespace: Namespace.ID
-    @State private var simplifySurface = false
     @State private var artworkURL: URL?
 
     var body: some View {
@@ -16,7 +15,6 @@ struct MiniPlayer: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button {
-                        simplifySurface = true
                         showNowPlaying = true
                     } label: {
                         HStack(spacing: 9) {
@@ -31,6 +29,14 @@ struct MiniPlayer: View {
                             .overlay {
                                 ArtworkProgressRing(size: 36, cornerRadius: 11.5)
                             }
+                            // The cover is the zoom source. The player grows out
+                            // of the small cover, not out of the whole pill.
+                            .modifier(
+                                MiniPlayerTransitionSource(
+                                    sourceID: transitionSourceID,
+                                    namespace: transitionNamespace
+                                )
+                            )
                             .transition(.opacity)
 
                             VStack(alignment: .leading, spacing: 1) {
@@ -105,30 +111,21 @@ struct MiniPlayer: View {
                 .padding(.trailing, 8)
                 .frame(height: 46)
             }
-            .background(miniPlayerSurface)
+            .background(
+                Color.clear
+                    .playerGlass(Capsule())
+            )
             .contentShape(Capsule())
             .task(id: track.id) {
                 await resolveArtwork(track)
             }
             .motifShadow(1.0)
-            .modifier(
-                MiniPlayerTransitionSource(
-                    sourceID: transitionSourceID,
-                    namespace: transitionNamespace
-                )
-            )
             .padding(.horizontal, 20)
             .padding(.bottom, 6)
             .transition(
                 .move(edge: .bottom)
                     .combined(with: .opacity)
             )
-            .onChange(of: showNowPlaying) { presented in
-                guard !presented else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    simplifySurface = false
-                }
-            }
         }
     }
 
@@ -156,25 +153,6 @@ struct MiniPlayer: View {
             artist: track.artist,
             album: track.album
         )
-    }
-
-    private var miniPlayerSurface: some View {
-        ZStack {
-            if simplifySurface {
-                Capsule()
-                    .fill(Color(uiColor: .secondarySystemBackground).opacity(0.96))
-                    .overlay {
-                        Capsule()
-                            .stroke(Color.primary.opacity(0.07), lineWidth: 0.8)
-                    }
-                    .transition(.opacity)
-            } else {
-                Color.clear
-                    .playerGlass(Capsule())
-                    .transition(.opacity)
-            }
-        }
-        .animation(MotifMotion.settle, value: simplifySurface)
     }
 
 }
@@ -281,11 +259,11 @@ struct NowPlayingView: View {
     let backdropImage: UIImage?
     let onClose: () -> Void
 
-    @ObservedObject private var equalizer = Equalizer.shared
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
     @AppStorage("motif.animatedCovers") private var animatedCovers = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showQueue = false
-    @State private var showEqualizer = false
+    @State private var contentRevealed = false
     @State private var lyricsTrack: Track?
     @State private var lyricsFinderTrack: Track?
     /// The URL the backdrop blurs. Provider thumbnails are blocked, so the
@@ -303,7 +281,6 @@ struct NowPlayingView: View {
     private var isMotionActive: Bool {
         player.isPlaying
             && !showQueue
-            && !showEqualizer
             && lyricsTrack == nil
             && lyricsFinderTrack == nil
     }
@@ -324,8 +301,17 @@ struct NowPlayingView: View {
                 }
                 .foregroundStyle(.white.opacity(0.8))
             }
+
+            // Lyrics sit over the player as a fade. The same blurred cover
+            // stays in place, so no card or background slides in from a corner.
+            if let track = lyricsTrack {
+                LyricsView(track: track, onClose: closeLyrics)
+                    .transition(.opacity)
+                    .zIndex(2)
+            }
         }
         .environment(\.colorScheme, .dark)
+        .onAppear { revealContent() }
         .task(id: currentTrack.map { "\($0.id)-\(animatedCovers)" }) {
             guard animatedCovers, let track = currentTrack else { return }
             await motionArtwork.prepareForPlayback(track)
@@ -333,15 +319,6 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             UpNextView()
                 .environmentObject(player)
-        }
-        .sheet(isPresented: $showEqualizer) {
-            EqualizerView()
-        }
-        .sheet(item: $lyricsTrack) { track in
-            LyricsView(track: track)
-                .environmentObject(player)
-                .environmentObject(player.progress)
-                .environmentObject(library)
         }
         .sheet(item: $lyricsFinderTrack) { track in
             LyricsFinderView(track: track)
@@ -357,6 +334,28 @@ struct NowPlayingView: View {
             Button("OK") { library.errorMessage = nil }
         } message: {
             Text(library.errorMessage ?? "")
+        }
+    }
+
+    /// The zoom shows only the cover and its backdrop. The rest of the
+    /// player fades in after the zoom lands, so nothing stretches or jumps.
+    private func revealContent() {
+        guard !contentRevealed else { return }
+        if reduceMotion {
+            contentRevealed = true
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            withAnimation(.easeOut(duration: 0.28)) {
+                contentRevealed = true
+            }
+        }
+    }
+
+    private func closeLyrics() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+            lyricsTrack = nil
         }
     }
 
@@ -579,12 +578,14 @@ struct NowPlayingView: View {
                         .padding(.bottom, -14)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
+                .opacity(contentRevealed ? 1 : 0)
 
                 VStack(spacing: 0) {
                     topBar(track)
                         .padding(.top, 4)
                     Spacer(minLength: 0)
                 }
+                .opacity(contentRevealed ? 1 : 0)
             }
         }
     }
@@ -641,12 +642,14 @@ struct NowPlayingView: View {
                         }
 
                         if !library.playlists.isEmpty {
-                            Section("Playlists") {
+                            Menu {
                                 ForEach(library.playlists) { playlist in
                                     Button(playlist.name) {
                                         library.add(track, to: playlist.id)
                                     }
                                 }
+                            } label: {
+                                Label("Add to Playlist", systemImage: "text.badge.plus")
                             }
                         }
 
@@ -658,16 +661,6 @@ struct NowPlayingView: View {
                                 Label(
                                     player.automixEnabled ? "Automix · On" : "Automix",
                                     systemImage: "waveform.path.ecg"
-                                )
-                            }
-
-                            Button {
-                                MotifHaptics.play(.light)
-                                showEqualizer = true
-                            } label: {
-                                Label(
-                                    equalizer.isEnabled ? "Equalizer · On" : "Equalizer",
-                                    systemImage: "slider.vertical.3"
                                 )
                             }
 
@@ -867,7 +860,9 @@ struct NowPlayingView: View {
     private func lyricsOptions(_ track: Track) -> some View {
         if track.lyrics?.isEmpty == false {
             Button {
-                lyricsTrack = track
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                    lyricsTrack = track
+                }
             } label: {
                 Label("View Lyrics", systemImage: "quote.bubble")
             }
@@ -1185,7 +1180,7 @@ private struct MiniPlayerTransitionSource: ViewModifier {
         if #available(iOS 18.0, *) {
             content.matchedTransitionSource(id: sourceID, in: namespace) { source in
                 source.clipShape(
-                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
                 )
             }
         } else {
