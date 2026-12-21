@@ -276,7 +276,6 @@ struct LyricsView: View {
     @State private var contentRevealed = false
     /// The pre-blurred ambient cover (desktop background system).
     @StateObject private var ambient = AmbientModel()
-    @State private var selectedDetent: PresentationDetent = .large
     /// The desktop glide / pop / fling engine lives in a reference box, so the
     /// 60 fps frame loop never writes SwiftUI state for scroll positions.
     @State private var engine = DesktopLyricsMotion()
@@ -311,19 +310,23 @@ struct LyricsView: View {
         NavigationStack {
             Group {
                 if document.lines.isEmpty || !document.isSynced {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if document.lines.isEmpty {
-                                emptyState
-                            } else {
-                                plainLyrics(document)
+                    GeometryReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if document.lines.isEmpty {
+                                    emptyState
+                                } else {
+                                    plainLyrics(document)
+                                }
                             }
+                            .padding(.horizontal, 24)
+                            .padding(.top, 12)
+                            .padding(.bottom, 120)
                         }
-                        .padding(.horizontal, 24)
-                        .padding(.top, 12)
-                        .padding(.bottom, 120)
+                        .scrollIndicators(.hidden)
+                        .mask(edgeFadeMask(height: proxy.size.height))
+                        .overlay(edgeScrim(width: proxy.size.width, height: proxy.size.height))
                     }
-                    .scrollIndicators(.hidden)
                 } else {
                     syncedLyricsScroll(track: track, document: document)
                 }
@@ -331,7 +334,7 @@ struct LyricsView: View {
             .background(lyricsBackdrop(for: track))
             .navigationTitle(track.title)
             .navigationBarTitleDisplayMode(.inline)
-            .nativeScrollHeader()
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -381,8 +384,6 @@ struct LyricsView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
         .onAppear {
             withAnimation(.easeOut(duration: 0.55)) { contentRevealed = true }
         }
@@ -420,12 +421,8 @@ struct LyricsView: View {
             AmbientBackground()
                 .environmentObject(ambient)
 
-            LinearGradient(
-                colors: [.black.opacity(0.10), .black.opacity(0.28), .black.opacity(0.58)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
+            Color.black.opacity(0.18)
+                .allowsHitTesting(false)
         }
         .ignoresSafeArea()
         .task(id: track.artworkURL) {
@@ -558,9 +555,10 @@ struct LyricsView: View {
                     )
                     .offset(y: CGFloat(-frame.position))
 
-                    edgeFog(frame: frame, width: viewport.size.width, height: viewportHeight)
+                    edgeScrim(width: viewport.size.width, height: viewportHeight)
                 }
                 .frame(width: viewport.size.width, height: viewportHeight, alignment: .top)
+                .mask(edgeFadeMask(height: viewportHeight))
                 .clipped()
                 .contentShape(Rectangle())
                 .simultaneousGesture(lyricDragGesture)
@@ -679,34 +677,66 @@ struct LyricsView: View {
         }
     }
 
-    /// Fades the top and bottom edges while the list can still scroll that
-    /// way. The heights come from `LinerEdgeFog` (22% top, 26% bottom).
-    @ViewBuilder
-    private func edgeFog(frame: DesktopLyricsFrame, width: CGFloat, height: CGFloat) -> some View {
-        ZStack(alignment: .top) {
-            if frame.topFog > 0.5 {
-                LinearGradient(
-                    colors: [Color.black.opacity(0.60), Color.black.opacity(0)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: width, height: CGFloat(frame.topFog))
-            }
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                if frame.bottomFog > 0.5 {
+    /// Frosted, feathered edges. Lyrics blur and fade into the cover
+    /// background at the top and bottom, so lines never cut off hard.
+    private func edgeScrim(width: CGFloat, height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .frame(width: width, height: 92)
+                .mask(
                     LinearGradient(
-                        colors: [Color.black.opacity(0), Color.black.opacity(0.66)],
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black.opacity(0.72), location: 0.42),
+                            .init(color: .clear, location: 1)
+                        ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(width: width, height: CGFloat(frame.bottomFog))
-                }
-            }
-            .frame(width: width, height: height)
+                )
+
+            Spacer(minLength: 0)
+
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .frame(width: width, height: 116)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black.opacity(0.78), location: 0.55),
+                            .init(color: .black, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
         }
-        .frame(width: width, height: height, alignment: .top)
+        .frame(width: width, height: height)
         .allowsHitTesting(false)
+    }
+
+    /// Feathers the scrolling content itself to zero alpha at the edges.
+    private func edgeFadeMask(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                colors: [Color.black.opacity(0), Color.black],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 38)
+
+            Color.black
+
+            LinearGradient(
+                colors: [Color.black, Color.black.opacity(0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 58)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// Boxes for the desktop scroll plan. Empty until every row has been laid

@@ -124,7 +124,7 @@ struct RootView: View {
                         )
                     )
             }
-            .sheet(item: $lyricsPreview) { track in
+            .fullScreenCover(item: $lyricsPreview) { track in
                 LyricsView(track: track)
                     .environmentObject(library)
                     .environmentObject(player)
