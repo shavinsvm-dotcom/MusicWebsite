@@ -494,15 +494,21 @@ private struct MiniPlayerHost: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.1, *) {
+            // 26.1+ keeps an empty accessory as a blank pill, so show and hide
+            // it with isEnabled.
             content
                 .tabViewBottomAccessory(isEnabled: hasTrack) {
-                    MiniPlayerBottomAccessory(
-                        showNowPlaying: $showNowPlaying,
-                        transitionSourceID: transitionSourceID,
-                        transitionNamespace: transitionNamespace
-                    )
-                    .environmentObject(player)
+                    accessory
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else if #available(iOS 26.0, *) {
+            // 26.0 hides the accessory when its content is empty.
+            content
+                .tabViewBottomAccessory {
+                    if hasTrack {
+                        accessory
+                    }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
         } else {
@@ -511,6 +517,15 @@ private struct MiniPlayerHost: ViewModifier {
         #else
         legacy(content)
         #endif
+    }
+
+    private var accessory: some View {
+        MiniPlayerBottomAccessory(
+            showNowPlaying: $showNowPlaying,
+            transitionSourceID: transitionSourceID,
+            transitionNamespace: transitionNamespace
+        )
+        .environmentObject(player)
     }
 
     /// iOS 16–18 have no tab accessory. One overlay on the tab view sits above
