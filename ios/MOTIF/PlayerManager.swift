@@ -1559,12 +1559,10 @@ final class PlayerManager: ObservableObject {
     // MARK: - Two-deck PCM engine
 
     private func canUsePCMEngine(_ track: Track) -> Bool {
-        // AVPlayer starts a song at once, local or remote. The PCM engine
-        // decodes the whole file before the first note, which made every song
-        // switch feel slow. Playback stays on AVPlayer; AutoMix uses its
-        // AVPlayer blend path.
-        _ = track
-        return false
+        // The two-deck PCM engine drives the AutoMix beat blend. HLS
+        // packages and m3u8 streams stay on AVPlayer.
+        let ext = track.mediaURL.pathExtension.lowercased()
+        return ext != "movpkg" && ext != "m3u8"
     }
 
     private func stopEngineTick() {

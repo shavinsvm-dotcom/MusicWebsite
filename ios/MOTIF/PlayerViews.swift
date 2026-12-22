@@ -322,21 +322,14 @@ struct NowPlayingView: View {
                 .foregroundStyle(.white.opacity(0.8))
             }
 
-            // Lyrics slide up as a card over the blurred cover that is already
-            // on screen. The cover does not move or reload, so it never slides
-            // in from a corner.
+            // Lyrics rise as a full page from under the player and cover it.
+            // The page draws its own blurred cover, so the player's controls
+            // never show through it.
             if let track = lyricsTrack {
-                ZStack(alignment: .bottom) {
-                    Color.black.opacity(0.28)
-                        .ignoresSafeArea()
-                        .transition(.opacity)
-
-                    LyricsSheetCard(track: track, onClose: closeLyrics)
-                        .padding(.top, 52)
-                        .ignoresSafeArea(edges: .bottom)
-                        .transition(.move(edge: .bottom))
-                }
-                .zIndex(2)
+                LyricsSheetCard(track: track, onClose: closeLyrics)
+                    .ignoresSafeArea(edges: .bottom)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(2)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -383,7 +376,7 @@ struct NowPlayingView: View {
     }
 
     private func closeLyrics() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.88)) {
             lyricsTrack = nil
         }
     }
@@ -893,7 +886,7 @@ struct NowPlayingView: View {
         if track.lyrics?.isEmpty == false {
             Button {
                 withAnimation(
-                    reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.88)
+                    reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)
                 ) {
                     lyricsTrack = track
                 }

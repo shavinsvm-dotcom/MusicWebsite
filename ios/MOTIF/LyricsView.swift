@@ -333,7 +333,6 @@ struct LyricsView: View {
                         }
                         .scrollIndicators(.hidden)
                         .mask(edgeFadeMask(height: proxy.size.height))
-                        .overlay(edgeScrim(width: proxy.size.width, height: proxy.size.height))
                     }
                 } else {
                     syncedLyricsScroll(track: track, document: document)
@@ -443,8 +442,8 @@ struct LyricsView: View {
                     .allowsHitTesting(false)
             }
             .ignoresSafeArea()
-            .task(id: track.artworkURL) {
-                ambient.setArtwork(url: track.artworkURL)
+            .task(id: track.id) {
+                await ambient.setTrackArtwork(track)
             }
         } else {
             Color.clear
@@ -498,8 +497,6 @@ struct LyricsView: View {
                     // here: animating this branch would also slide the offset
                     // in from the top of the song.
                     .opacity(ready ? 1 : 0)
-
-                    edgeScrim(width: viewport.size.width, height: viewportHeight)
                 }
                 .frame(width: viewport.size.width, height: viewportHeight, alignment: .top)
                 .mask(edgeFadeMask(height: viewportHeight))
@@ -608,47 +605,6 @@ struct LyricsView: View {
         .onTapGesture {
             seek(to: line)
         }
-    }
-
-    /// Frosted, feathered edges. Lyrics blur and fade into the cover
-    /// (screenshot capture build).
-    /// background at the top and bottom, so lines never cut off hard.
-    private func edgeScrim(width: CGFloat, height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .frame(width: width, height: 92)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black.opacity(0.72), location: 0.42),
-                            .init(color: .clear, location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-
-            Spacer(minLength: 0)
-
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .frame(width: width, height: 116)
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black.opacity(0.78), location: 0.55),
-                            .init(color: .black, location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-        }
-        .frame(width: width, height: height)
-        .allowsHitTesting(false)
     }
 
     /// Feathers the scrolling content itself to zero alpha at the edges.
@@ -971,36 +927,45 @@ struct LyricsView: View {
     }
 }
 
-/// A rounded lyrics card that slides up over a blurred cover that stays in
-/// place. Drag the grabber down, or tap Done, to close.
+/// A full lyrics page over its own blurred cover. It rises from the bottom
+/// over the player, so nothing behind it shows through. Drag the grabber
+/// down, or tap Done, to close.
 struct LyricsSheetCard: View {
     let track: Track
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var ambient: AmbientModel
     @State private var dragOffset: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            Capsule()
-                .fill(Color.white.opacity(0.4))
-                .frame(width: 38, height: 5)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
-                .contentShape(Rectangle())
-                .gesture(dismissDrag)
-                .accessibilityLabel("Close lyrics")
-                .accessibilityAddTraits(.isButton)
+        ZStack {
+            AmbientBackground()
+                .environmentObject(ambient)
 
-            LyricsView(
-                track: track,
-                onClose: onClose,
-                showsBackdrop: false
-            )
+            Color.black.opacity(0.18)
+                .allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                Capsule()
+                    .fill(Color.white.opacity(0.4))
+                    .frame(width: 38, height: 5)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+                    .contentShape(Rectangle())
+                    .gesture(dismissDrag)
+                    .accessibilityLabel("Close lyrics")
+                    .accessibilityAddTraits(.isButton)
+
+                LyricsView(
+                    track: track,
+                    onClose: onClose,
+                    showsBackdrop: false
+                )
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.34))
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius: 38,
@@ -1011,6 +976,9 @@ struct LyricsSheetCard: View {
             )
         )
         .offset(y: dragOffset)
+        .task(id: track.id) {
+            await ambient.setTrackArtwork(track)
+        }
     }
 
     private var dismissDrag: some Gesture {

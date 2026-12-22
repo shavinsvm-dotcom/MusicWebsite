@@ -298,10 +298,17 @@ final class ForYouRecommender: ObservableObject {
                 collected[index] = tracks
             }
         }
-        guard serial == requestSerial else { return }
+        if Task.isCancelled || serial != requestSerial {
+            if serial == requestSerial {
+                // A cancelled view task must not leave For You stuck on an
+                // error or a spinner. The next appearance retries.
+                loadedKey = ""
+                status = .idle
+            }
+            return
+        }
 
-        // Build one pool per seed (even when empty, so an all-failed load can
-        // still show the error) plus one pool per similar artist with results.
+        // Build one pool per seed plus one pool per similar artist with results.
         var pools: [Pool] = []
         for (index, info) in infos.enumerated() {
             pools.append(
@@ -326,6 +333,34 @@ final class ForYouRecommender: ObservableObject {
             )
         }
         let seedPoolsEmpty = pools.prefix(seedCount).allSatisfy { $0.tracks.isEmpty }
+
+        // When every seed radio call comes back empty (a provider hiccup or a
+        // library row that cannot resolve), fall back to live charts, then the
+        // provider home page, so For You still shows picks instead of an error.
+        var fallbackTracks: [CatalogTrack] = []
+        if seedPoolsEmpty {
+            fallbackTracks = await MusicChartsStore.shared.charts().tracks
+            if fallbackTracks.isEmpty {
+                fallbackTracks = await CatalogClient.shared.featured().tracks
+            }
+            if Task.isCancelled || serial != requestSerial {
+                if serial == requestSerial {
+                    loadedKey = ""
+                    status = .idle
+                }
+                return
+            }
+            if !fallbackTracks.isEmpty {
+                pools.append(
+                    Pool(
+                        title: "Popular right now",
+                        anchorSongs: [],
+                        anchorArtists: [],
+                        tracks: fallbackTracks
+                    )
+                )
+            }
+        }
 
         // Listener rows: the library contexts plus one context per pool.
         var contexts = libraryContexts
@@ -433,8 +468,10 @@ final class ForYouRecommender: ObservableObject {
         let used = poolResult.used
 
         guard !poolSections.isEmpty else {
-            status = seedPoolsEmpty ? .error(RecommendationCore.errorMessage) : .ready
-            sections = []
+            // Last resort: never show an error on For You. Build shelves from
+            // the listener's own songs when the catalogue has nothing fresh.
+            sections = Self.libraryFallbackSections(library: library)
+            status = .ready
             return
         }
 
@@ -478,5 +515,54 @@ final class ForYouRecommender: ObservableObject {
 
         sections = output
         status = .ready
+    }
+
+    /// Last-resort shelves built from the listener's own library, used only
+    /// when every catalogue call failed, so For You never shows an error.
+    private static func libraryFallbackSections(library: LibraryStore) -> [Section] {
+        var seen = Set<UUID>()
+        var ordered: [Track] = []
+        func add(_ tracks: [Track]) {
+            for track in tracks where seen.insert(track.id).inserted {
+                ordered.append(track)
+            }
+        }
+        add(library.recentTracks)
+        add(library.favorites)
+        add(library.tracks.sorted {
+            (library.playCounts[$0.id] ?? 0) > (library.playCounts[$1.id] ?? 0)
+        })
+        add(library.tracks)
+        guard !ordered.isEmpty else { return [] }
+
+        let limit = RecommendationCore.maxPerSection
+        let first = ordered.prefix(limit).map(fallbackCatalogTrack(for:))
+        let rest = ordered.dropFirst(limit).prefix(limit).map(fallbackCatalogTrack(for:))
+        var output: [Section] = []
+        if !first.isEmpty {
+            output.append(Section(title: "From your library", tracks: Array(first)))
+        }
+        if !rest.isEmpty {
+            output.append(Section(title: "More in your library", tracks: Array(rest)))
+        }
+        return output
+    }
+
+    /// A transient catalog row for a library song, so a local or downloaded
+    /// song renders in the same shelf cards as a catalogue pick.
+    private static func fallbackCatalogTrack(for track: Track) -> CatalogTrack {
+        CatalogTrack(
+            id: track.id.uuidString,
+            source: track.source,
+            providerTrackID: track.providerTrackID ?? "motif:\(track.id.uuidString)",
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            duration: track.duration,
+            artworkURL: track.artworkURL,
+            pageURL: track.mediaURL,
+            trackID: track.id,
+            year: track.releaseYear
+        )
     }
 }

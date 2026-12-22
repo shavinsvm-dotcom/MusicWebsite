@@ -185,7 +185,15 @@ struct CatalogView: View {
                 Task { await recommendations.load(library: library) }
             }
             .onAppear {
-                guard !hasTaste else { return }
+                if hasTaste {
+                    // Retry personal shelves when a previous load was cut
+                    // short or came back empty.
+                    if recommendations.sections.isEmpty,
+                       recommendations.status != .loading {
+                        Task { await recommendations.load(library: library, force: true) }
+                    }
+                    return
+                }
                 guard featured.didFail, !featured.isLoading else { return }
                 Task { await featured.retryIfNeeded() }
             }

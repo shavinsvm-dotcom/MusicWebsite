@@ -29,6 +29,36 @@ final class AmbientModel: ObservableObject {
 
     init() {}
 
+    /// Sets the blurred cover for a track. Provider thumbnails are never
+    /// shown, so resolve the same MOTIF artwork the player uses first.
+    func setTrackArtwork(_ track: Track) async {
+        if DemoMode.isEnabled {
+            setArtwork(url: track.artworkURL)
+            return
+        }
+        if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
+            setArtwork(url: url)
+            return
+        }
+        if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        ) {
+            guard !Task.isCancelled else { return }
+            setArtwork(url: cached)
+            return
+        }
+        // Clear the previous song's cover while the new one resolves.
+        setArtwork(url: nil)
+        guard let resolved = await CatalogArtworkStore.shared.artwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        ), !Task.isCancelled else { return }
+        setArtwork(url: resolved)
+    }
+
     func setArtwork(url: URL?) {
         artworkURL = url
         if url == nil { cover = nil; coverKey = "" }

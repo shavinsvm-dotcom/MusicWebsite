@@ -94,8 +94,9 @@ struct RootView: View {
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
             .environmentObject(ambient)
-            .task(id: player.current?.artworkURL) {
-                ambient.setArtwork(url: player.current?.artworkURL)
+            .task(id: player.current?.id) {
+                guard let track = player.current else { return }
+                await ambient.setTrackArtwork(track)
             }
             .overlay {
                 if !showNowPlaying {
@@ -388,28 +389,29 @@ struct RootView: View {
         "now-playing-\(selectedTab.rawValue)"
     }
 
-    /// Lyrics open as a card over a blurred cover that is already in place.
-    /// Kept out of `body` so the long modifier chain stays fast to type-check.
+    /// Lyrics rise as a full page from the bottom over their own blurred
+    /// cover. Kept out of `body` so the long modifier chain stays fast to
+    /// type-check.
     private var lyricsOverlay: some View {
         ZStack {
             if let track = lyricsPreview {
-                AmbientBackground()
-                    .environmentObject(ambient)
-                VStack(spacing: 0) {
-                    Spacer(minLength: 52)
-                    LyricsSheetCard(
-                        track: track,
-                        onClose: { lyricsPreview = nil }
-                    )
-                    .environmentObject(library)
-                    .environmentObject(player)
-                    .environmentObject(player.progress)
-                    .environmentObject(ambient)
-                }
-                .transition(.opacity)
+                LyricsSheetCard(
+                    track: track,
+                    onClose: { lyricsPreview = nil }
+                )
+                .ignoresSafeArea(edges: .bottom)
+                .transition(.move(edge: .bottom))
+                .environmentObject(library)
+                .environmentObject(player)
+                .environmentObject(player.progress)
+                .environmentObject(ambient)
+                .zIndex(1)
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: lyricsPreview?.id)
+        .animation(
+            .spring(response: 0.5, dampingFraction: 0.86),
+            value: lyricsPreview?.id
+        )
     }
 
     @ViewBuilder
