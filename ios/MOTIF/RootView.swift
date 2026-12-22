@@ -94,10 +94,6 @@ struct RootView: View {
             .environmentObject(player.progress)
             .environmentObject(player.nowPlaying)
             .environmentObject(ambient)
-            .task(id: player.current?.id) {
-                guard let track = player.current else { return }
-                await ambient.setTrackArtwork(track)
-            }
             .overlay {
                 if !showNowPlaying {
                     AirPodsMomentOverlay(monitor: routeMonitor)
@@ -113,7 +109,12 @@ struct RootView: View {
                         )
                     )
             }
-            .overlay { lyricsOverlay }
+            .sheet(item: $lyricsPreview) { track in
+                LyricsView(track: track)
+                    .environmentObject(library)
+                    .environmentObject(player)
+                    .environmentObject(player.progress)
+            }
             .sheet(isPresented: $showRootSettings) {
                 SettingsView()
                     .environmentObject(library)
@@ -387,31 +388,6 @@ struct RootView: View {
 
     private var playerTransitionID: String {
         "now-playing-\(selectedTab.rawValue)"
-    }
-
-    /// Lyrics rise as a full page from the bottom over their own blurred
-    /// cover. Kept out of `body` so the long modifier chain stays fast to
-    /// type-check.
-    private var lyricsOverlay: some View {
-        ZStack {
-            if let track = lyricsPreview {
-                LyricsSheetCard(
-                    track: track,
-                    onClose: { lyricsPreview = nil }
-                )
-                .ignoresSafeArea(edges: .bottom)
-                .transition(.move(edge: .bottom))
-                .environmentObject(library)
-                .environmentObject(player)
-                .environmentObject(player.progress)
-                .environmentObject(ambient)
-                .zIndex(1)
-            }
-        }
-        .animation(
-            .spring(response: 0.5, dampingFraction: 0.86),
-            value: lyricsPreview?.id
-        )
     }
 
     @ViewBuilder

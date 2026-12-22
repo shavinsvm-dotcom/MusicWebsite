@@ -321,16 +321,6 @@ struct NowPlayingView: View {
                 }
                 .foregroundStyle(.white.opacity(0.8))
             }
-
-            // Lyrics rise as a full page from under the player and cover it.
-            // The page draws its own blurred cover, so the player's controls
-            // never show through it.
-            if let track = lyricsTrack {
-                LyricsSheetCard(track: track, onClose: closeLyrics)
-                    .ignoresSafeArea(edges: .bottom)
-                    .transition(.move(edge: .bottom))
-                    .zIndex(2)
-            }
         }
         .environment(\.colorScheme, .dark)
         .onAppear { revealContent() }
@@ -341,6 +331,12 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             UpNextView()
                 .environmentObject(player)
+        }
+        .sheet(item: $lyricsTrack) { track in
+            LyricsView(track: track)
+                .environmentObject(library)
+                .environmentObject(player)
+                .environmentObject(player.progress)
         }
         .sheet(item: $lyricsFinderTrack) { track in
             LyricsFinderView(track: track)
@@ -372,12 +368,6 @@ struct NowPlayingView: View {
             withAnimation(.easeOut(duration: 0.28)) {
                 contentRevealed = true
             }
-        }
-    }
-
-    private func closeLyrics() {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.88)) {
-            lyricsTrack = nil
         }
     }
 
@@ -885,11 +875,7 @@ struct NowPlayingView: View {
     private func lyricsOptions(_ track: Track) -> some View {
         if track.lyrics?.isEmpty == false {
             Button {
-                withAnimation(
-                    reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86)
-                ) {
-                    lyricsTrack = track
-                }
+                lyricsTrack = track
             } label: {
                 Label("View Lyrics", systemImage: "quote.bubble")
             }

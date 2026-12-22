@@ -264,17 +264,14 @@ struct LyricsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
-    /// The shared blurred cover from the player, so lyrics never reload or
-    /// fade in a second background.
-    @EnvironmentObject private var ambient: AmbientModel
 
     let track: Track
-    /// Set when lyrics open as a layer over the player. Nil uses the sheet
-    /// dismissal, for example a deep link or the demo capture.
-    var onClose: (() -> Void)? = nil
-    /// False when the blurred cover behind the card is already on screen, so
-    /// lyrics draw no second background.
-    var showsBackdrop: Bool = true
+
+    /// Native sheet detents, as they were a week ago.
+    @State private var selectedDetent: PresentationDetent = .large
+    /// The pre-blurred cover from the player cache. It is drawn as a plain
+    /// image, so the lyrics page never runs a live full-screen blur.
+    @State private var backdropImage: UIImage?
 
     /// Liner's free-scroll window before follow comes back on its own.
     private static let freeScrollWindow: Double = 6
@@ -316,31 +313,38 @@ struct LyricsView: View {
         let document = LyricsDocumentCache.document(for: track)
 
         NavigationStack {
-            Group {
-                if document.lines.isEmpty || !document.isSynced {
-                    GeometryReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 0) {
-                                if document.lines.isEmpty {
-                                    emptyState
-                                } else {
-                                    plainLyrics(document)
+            VStack(spacing: 0) {
+                header(track: track, document: document)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 4)
+
+                Group {
+                    if document.lines.isEmpty || !document.isSynced {
+                        GeometryReader { proxy in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    if document.lines.isEmpty {
+                                        emptyState
+                                    } else {
+                                        plainLyrics(document)
+                                    }
                                 }
+                                .padding(.horizontal, 24)
+                                .padding(.top, 12)
+                                .padding(.bottom, 120)
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.top, 12)
-                            .padding(.bottom, 120)
+                            .scrollIndicators(.hidden)
+                            .mask(edgeFadeMask(height: proxy.size.height))
                         }
-                        .scrollIndicators(.hidden)
-                        .mask(edgeFadeMask(height: proxy.size.height))
+                    } else {
+                        syncedLyricsScroll(track: track, document: document)
                     }
-                } else {
-                    syncedLyricsScroll(track: track, document: document)
                 }
             }
             .background(lyricsBackdrop(for: track))
-            .navigationTitle(track.title)
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Lyrics")
+            .navigationBarTitleDisplayMode(.large)
+            .nativeScrollHeader()
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -386,11 +390,13 @@ struct LyricsView: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { close() }
+                    Button("Done") { dismiss() }
                 }
             }
         }
         .preferredColorScheme(.dark)
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.medium, .large], selection: $selectedDetent)
         .onDisappear {
             cancelFollowResume()
             flingTask?.cancel()
@@ -428,26 +434,160 @@ struct LyricsView: View {
         }
     }
 
-    /// Desktop ambient background: the cover is pre-blurred once (48 px blur,
-    /// 1.3 saturation, 1.3 scale) and drawn under the 40% shade and radial
-    /// vignette. A little extra darkening keeps the lyric text readable.
-    @ViewBuilder
+    /// The cover comes from the player's backdrop cache already blurred and
+    /// colour graded. Drawing it without a blur modifier or an endless scale
+    /// animation removes a full-screen offscreen pass on every frame.
     private func lyricsBackdrop(for track: Track) -> some View {
-        if showsBackdrop {
-            ZStack {
-                AmbientBackground()
-                    .environmentObject(ambient)
+        ZStack {
+            AppBackground()
 
-                Color.black.opacity(0.18)
-                    .allowsHitTesting(false)
+            if let image = backdropImage {
+                GeometryReader { proxy in
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .opacity(0.42)
+                }
             }
-            .ignoresSafeArea()
-            .task(id: track.id) {
-                await ambient.setTrackArtwork(track)
-            }
-        } else {
-            Color.clear
+
+            LinearGradient(
+                colors: [.black.opacity(0.18), .black.opacity(0.42), .black.opacity(0.70)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
+        .ignoresSafeArea()
+        .task(id: track.id) {
+            await loadBackdrop(for: track)
+        }
+    }
+
+    @MainActor
+    private func loadBackdrop(for track: Track) async {
+        backdropImage = nil
+        var url = track.artworkURL
+        if !DemoMode.isEnabled,
+           url == nil || ArtworkImageCache.isProviderThumbnail(url!) {
+            if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            ) {
+                url = cached
+            } else if let resolved = await CatalogArtworkStore.shared.artwork(
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            ) {
+                url = resolved
+            }
+            guard !Task.isCancelled else { return }
+        }
+        guard let url else {
+            backdropImage = nil
+            return
+        }
+        let cached = PlaybackBackdropCache.shared.image(for: url)
+        if backdropImage !== cached {
+            backdropImage = cached
+        }
+        guard cached == nil else { return }
+        let prepared = await PlaybackBackdropCache.shared.prepare(for: url)
+        guard !Task.isCancelled else { return }
+        backdropImage = prepared
+    }
+
+    private func header(track: Track, document: LyricsDocument) -> some View {
+        HStack(spacing: 14) {
+            ArtworkView(
+                url: track.artworkURL,
+                seed: track.title + track.artist,
+                thumbnail: true
+            )
+            .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+                }
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text("LYRICS")
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(1.2)
+                        .foregroundStyle(.secondary)
+
+                    if let badge = syncBadge(document) {
+                        glassBadge(badge)
+                    }
+
+                    if track.lyricsSource == .automatic {
+                        glassBadge("AUTO")
+                    }
+                }
+
+                Text(track.title)
+                    .font(.headline)
+                    .lineLimit(2)
+
+                Text(track.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Text(lyricsStatus(document))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .nativeGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+        }
+        .padding(.bottom, 12)
+    }
+
+    private func syncBadge(_ document: LyricsDocument) -> String? {
+        if document.isWordSynced { return "WORD SYNC" }
+        if document.isSynced { return "SYNCED" }
+        if !document.lines.isEmpty { return "PLAIN" }
+        return nil
+    }
+
+    private func lyricsStatus(_ document: LyricsDocument) -> String {
+        if document.isWordSynced {
+            return "Word-synced to this recording"
+        }
+        if document.isSynced {
+            return "Timed lyrics matched to this recording"
+        }
+        if !document.lines.isEmpty {
+            return "Plain lyrics · timing unavailable"
+        }
+        return "No lyrics matched yet"
+    }
+
+    private func glassBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 8, weight: .bold))
+            .tracking(0.8)
+            .foregroundStyle(.white.opacity(0.80))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .nativeGlass(Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+            }
     }
 
     /// The synced lyric sheet uses the desktop motion engine: the viewport
@@ -764,13 +904,19 @@ struct LyricsView: View {
     }
 
     private func plainLyrics(_ document: LyricsDocument) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
                 plainLyricRow(line, index: index)
             }
         }
+        .padding(20)
+        .nativeGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .opacity(contentRevealed ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: contentRevealed)
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+        }
         .padding(.top, 4)
     }
 
@@ -864,14 +1010,6 @@ struct LyricsView: View {
         .padding(.top, 4)
     }
 
-    private func close() {
-        if let onClose {
-            onClose()
-        } else {
-            dismiss()
-        }
-    }
-
     private func setFollowing(_ follows: Bool) {
         guard follows != followsPlayback else { return }
         cancelFollowResume()
@@ -924,79 +1062,6 @@ struct LyricsView: View {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             }
         }
-    }
-}
-
-/// A full lyrics page over its own blurred cover. It rises from the bottom
-/// over the player, so nothing behind it shows through. Drag the grabber
-/// down, or tap Done, to close.
-struct LyricsSheetCard: View {
-    let track: Track
-    let onClose: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var ambient: AmbientModel
-    @State private var dragOffset: CGFloat = 0
-
-    var body: some View {
-        ZStack {
-            AmbientBackground()
-                .environmentObject(ambient)
-
-            Color.black.opacity(0.18)
-                .allowsHitTesting(false)
-
-            VStack(spacing: 0) {
-                Capsule()
-                    .fill(Color.white.opacity(0.4))
-                    .frame(width: 38, height: 5)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
-                    .padding(.bottom, 4)
-                    .contentShape(Rectangle())
-                    .gesture(dismissDrag)
-                    .accessibilityLabel("Close lyrics")
-                    .accessibilityAddTraits(.isButton)
-
-                LyricsView(
-                    track: track,
-                    onClose: onClose,
-                    showsBackdrop: false
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(
-            UnevenRoundedRectangle(
-                topLeadingRadius: 38,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: 38,
-                style: .continuous
-            )
-        )
-        .offset(y: dragOffset)
-        .task(id: track.id) {
-            await ambient.setTrackArtwork(track)
-        }
-    }
-
-    private var dismissDrag: some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                dragOffset = max(0, value.translation.height)
-            }
-            .onEnded { value in
-                if value.translation.height > 110 {
-                    onClose()
-                } else {
-                    withAnimation(
-                        reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)
-                    ) {
-                        dragOffset = 0
-                    }
-                }
-            }
     }
 }
 
