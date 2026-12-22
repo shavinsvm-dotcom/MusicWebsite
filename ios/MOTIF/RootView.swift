@@ -519,6 +519,7 @@ private struct MiniPlayerHost: ViewModifier {
         #endif
     }
 
+    @available(iOS 26.0, *)
     private var accessory: some View {
         MiniPlayerBottomAccessory(
             showNowPlaying: $showNowPlaying,
