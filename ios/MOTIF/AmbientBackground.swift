@@ -51,12 +51,15 @@ final class AmbientModel: ObservableObject {
         }
         // Clear the previous song's cover while the new one resolves.
         setArtwork(url: nil)
-        guard let resolved = await CatalogArtworkStore.shared.artwork(
+        let resolved = await CatalogArtworkStore.shared.artwork(
             title: track.title,
             artist: track.artist,
             album: track.album
-        ), !Task.isCancelled else { return }
-        setArtwork(url: resolved)
+        )
+        guard !Task.isCancelled else { return }
+        // Fall back to the track's own artwork so the page still has a blurred
+        // background when no MOTIF cover is found.
+        setArtwork(url: resolved ?? track.artworkURL)
     }
 
     func setArtwork(url: URL?) {
