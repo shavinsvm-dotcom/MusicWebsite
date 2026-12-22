@@ -170,6 +170,7 @@ struct LibraryArtistDetailView: View {
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
                         .carouselItemTransition()
+                        .motifZoomSource("album:\(album.id)")
                     }
                 }
                 .padding(.horizontal, 2)

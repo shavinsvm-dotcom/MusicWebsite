@@ -55,6 +55,15 @@ struct RootView: View {
 
     var body: some View {
         tabs
+            .modifier(
+                MiniPlayerHost(
+                    showNowPlaying: playerPresented,
+                    hasTrack: player.current != nil,
+                    player: player,
+                    transitionSourceID: playerTransitionID,
+                    transitionNamespace: playerTransition
+                )
+            )
             .transaction { transaction in
                 if DemoMode.isEnabled {
                     transaction.disablesAnimations = true
@@ -392,7 +401,9 @@ struct RootView: View {
     }
 
     private var playerTransitionID: String {
-        "now-playing-\(selectedTab.rawValue)"
+        // One persistent mini player feeds the zoom, so the source does not
+        // change when another tab becomes active.
+        "now-playing-mini"
     }
 
     @ViewBuilder
@@ -428,22 +439,10 @@ struct RootView: View {
 
     private var forYouTab: some View {
         CatalogView(showNowPlaying: playerPresented)
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.forYou.rawValue)",
-                transitionNamespace: playerTransition
-            ))
     }
 
     private var newReleasesTab: some View {
         NewReleasesView(showNowPlaying: playerPresented)
-        .modifier(MiniPlayerInset(
-            showNowPlaying: playerPresented,
-            currentID: player.current?.id,
-            transitionSourceID: "now-playing-\(AppTab.newReleases.rawValue)",
-            transitionNamespace: playerTransition
-        ))
     }
 
     private var podcastsTab: some View {
@@ -451,12 +450,6 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             showsDoneButton: false
         )
-        .modifier(MiniPlayerInset(
-            showNowPlaying: playerPresented,
-            currentID: player.current?.id,
-            transitionSourceID: "now-playing-\(AppTab.podcasts.rawValue)",
-            transitionNamespace: playerTransition
-        ))
     }
 
     private var searchTab: some View {
@@ -464,22 +457,10 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             pendingQuery: $pendingSearch
         )
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.search.rawValue)",
-                transitionNamespace: playerTransition
-            ))
     }
 
     private var libraryTab: some View {
         LibraryView(showNowPlaying: playerPresented)
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.library.rawValue)",
-                transitionNamespace: playerTransition
-            ))
     }
 
 }
@@ -500,26 +481,71 @@ private struct PlayerZoomDestination: ViewModifier {
     }
 }
 
-private struct MiniPlayerInset: ViewModifier {
+/// Hosts one mini player for the whole app above the tab bar. The player is
+/// no longer rebuilt for each tab, so its cover, progress ring and controls
+/// stay still while the page changes.
+private struct MiniPlayerHost: ViewModifier {
     @Binding var showNowPlaying: Bool
-    let currentID: UUID?
+    let hasTrack: Bool
+    let player: PlayerManager
     let transitionSourceID: String
     let transitionNamespace: Namespace.ID
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            MiniPlayer(
-                showNowPlaying: $showNowPlaying,
-                transitionSourceID: transitionSourceID,
-                transitionNamespace: transitionNamespace
-            )
-                .padding(.bottom, tabBarClearance)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .animation(MotifMotion.control, value: currentID)
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content
+                .tabViewBottomAccessory(isEnabled: hasTrack) {
+                    MiniPlayerBottomAccessory(
+                        showNowPlaying: $showNowPlaying,
+                        transitionSourceID: transitionSourceID,
+                        transitionNamespace: transitionNamespace
+                    )
+                    .environmentObject(player)
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            legacy(content)
         }
+        #else
+        legacy(content)
+        #endif
     }
 
-    /// Keep the mini player tight above the tab bar; the iOS 26 floating bar
-    /// already contributes its own safe-area spacing.
-    private var tabBarClearance: CGFloat { 0 }
+    /// iOS 16–18 have no tab accessory. One overlay on the tab view sits above
+    /// the 49 pt bar and its bottom safe area instead of one player per tab.
+    private func legacy<Content: View>(_ content: Content) -> some View {
+        GeometryReader { proxy in
+            content
+                .overlay(alignment: .bottom) {
+                    MiniPlayer(
+                        showNowPlaying: $showNowPlaying,
+                        transitionSourceID: transitionSourceID,
+                        transitionNamespace: transitionNamespace
+                    )
+                    .environmentObject(player)
+                    .padding(.bottom, 49 + proxy.safeAreaInsets.bottom)
+                }
+        }
+    }
+}
+
+/// The iOS 26 bottom accessory: the system provides the Liquid Glass capsule
+/// and tucks the player inline with the tab bar while it is minimized.
+@available(iOS 26.0, *)
+private struct MiniPlayerBottomAccessory: View {
+    @Binding var showNowPlaying: Bool
+    let transitionSourceID: String
+    let transitionNamespace: Namespace.ID
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        MiniPlayer(
+            showNowPlaying: $showNowPlaying,
+            transitionSourceID: transitionSourceID,
+            transitionNamespace: transitionNamespace,
+            presentation: placement == .inline ? .inline : .accessory
+        )
+    }
 }

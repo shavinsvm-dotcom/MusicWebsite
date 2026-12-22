@@ -202,6 +202,8 @@ struct SearchView: View {
                         catalogError(error)
                     } else {
                         results
+                            .animation(MotifMotion.settle, value: filter)
+                            .animation(MotifMotion.settle, value: verifiedOnly)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -290,7 +292,9 @@ struct SearchView: View {
                 }
 
                 Button {
-                    verifiedOnly.toggle()
+                    withAnimation(LiltMotion.snappy) {
+                        verifiedOnly.toggle()
+                    }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
@@ -309,8 +313,10 @@ struct SearchView: View {
                 .accessibilityHint("Shows official music and established artists only")
 
                 Button {
-                    filter = .all
-                    verifiedOnly = false
+                    withAnimation(LiltMotion.snappy) {
+                        filter = .all
+                        verifiedOnly = false
+                    }
                 } label: {
                     Text("Reset")
                         .font(.system(size: 13, weight: .medium))
@@ -320,6 +326,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(MotifPressStyle(scale: 0.95))
                 .opacity(filter == .all && !verifiedOnly ? 0.4 : 1)
+                .animation(LiltMotion.quick, value: filter == .all && !verifiedOnly)
                 .disabled(filter == .all && !verifiedOnly)
             }
             .padding(.vertical, 2)

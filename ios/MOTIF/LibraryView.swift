@@ -36,6 +36,7 @@ struct LibraryView: View {
     @State private var searchText = ""
     @State private var importError: String?
     @Namespace private var pageTransition
+    @Namespace private var sectionPill
 
     private var section: LibrarySection {
         LibrarySection(rawValue: sectionRaw) ?? .songs
@@ -46,7 +47,7 @@ struct LibraryView: View {
             get: { section },
             set: { next in
                 guard next != section else { return }
-                withAnimation(MotifMotion.control) {
+                withAnimation(LiltMotion.snappy) {
                     sectionRaw = next.rawValue
                 }
             }
@@ -131,7 +132,12 @@ struct LibraryView: View {
                             }
                         }
                         .id(section)
-                        .transition(.opacity)
+                        .transition(
+                            .asymmetric(
+                                insertion: .opacity.combined(with: .offset(y: 8)),
+                                removal: .opacity
+                            )
+                        )
                     } else {
                         emptyState
                     }
@@ -294,7 +300,7 @@ struct LibraryView: View {
             Menu {
                 ForEach(SongSort.allCases) { option in
                     Button {
-                        withAnimation(.easeOut(duration: 0.18)) {
+                        withAnimation(LiltMotion.quick) {
                             sortRaw = option.rawValue
                         }
                     } label: {
@@ -366,25 +372,26 @@ struct LibraryView: View {
         .accessibilityLabel("Library section")
     }
 
-    @ViewBuilder
     private func sectionChipLabel(_ option: LibrarySection) -> some View {
         let selected = section == option
-        if selected {
-            Text(option.title)
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 14)
-                .frame(height: 33)
-                .background(Capsule().fill(Color.primary.opacity(0.9)))
-                .foregroundStyle(Color(uiColor: .systemBackground))
-                .motifShadow(0.6)
-        } else {
-            Text(option.title)
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 14)
-                .frame(height: 33)
-                .foregroundStyle(.secondary)
-                .nativeGlass(Capsule(), interactive: true)
-        }
+        return Text(option.title)
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 33)
+            .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.secondary)
+            .background {
+                if selected {
+                    // One pill slides between the chips as the section
+                    // changes instead of a hard swap.
+                    Capsule()
+                        .fill(Color.primary.opacity(0.9))
+                        .motifShadow(0.6)
+                        .matchedGeometryEffect(id: "library.section.pill", in: sectionPill)
+                } else {
+                    Color.clear
+                        .nativeGlass(Capsule(), interactive: true)
+                }
+            }
     }
 
     @ViewBuilder

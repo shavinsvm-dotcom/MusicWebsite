@@ -747,14 +747,19 @@ private struct MotifTabArrivalModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(reduceMotion || settled ? 1 : 0)
-            .scaleEffect(reduceMotion || settled ? 1 : 0.985)
+            .scaleEffect(reduceMotion || settled ? 1 : 0.992)
+            .offset(y: reduceMotion || settled ? 0 : 6)
             .onChange(of: isActive) { active in
                 guard active, !reduceMotion else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { settled = false }
                 Task { @MainActor in
-                    withAnimation(LiltMotion.smooth) { settled = true }
+                    // Let the tab bar take the tap first, then rise the page
+                    // in. A fast switch cancels the old rise cleanly.
+                    await Task.yield()
+                    guard isActive else { return }
+                    withAnimation(MotifMotion.settle) { settled = true }
                 }
             }
     }

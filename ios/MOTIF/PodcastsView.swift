@@ -62,6 +62,7 @@ struct PodcastsView: View {
     @StateObject private var model = PodcastSearchModel()
     @FocusState private var searchFocused: Bool
     @State private var query = ""
+    @Namespace private var pageTransition
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,6 +101,7 @@ struct PodcastsView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 60)
+                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
@@ -119,6 +121,7 @@ struct PodcastsView: View {
                 }
             }
         }
+        .motifPageNamespace(pageTransition)
     }
 
     // MARK: - Search
@@ -172,6 +175,7 @@ struct PodcastsView: View {
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()
+                        .motifZoomSource("podcast:\(podcast.id)")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -251,6 +255,7 @@ struct PodcastsView: View {
                             PodcastRowContent(podcast: podcast)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.98, opacity: 0.92))
+                        .motifZoomSource("podcast:\(podcast.id)")
 
                         followButton(for: podcast)
                     }
@@ -266,11 +271,14 @@ struct PodcastsView: View {
     private func followButton(for podcast: Podcast) -> some View {
         let following = podcastLibrary.isFollowing(podcast)
         return Button {
-            podcastLibrary.toggle(podcast)
+            withAnimation(LiltMotion.quick) {
+                podcastLibrary.toggle(podcast)
+            }
         } label: {
             Image(systemName: following ? "checkmark.circle.fill" : "plus.circle")
                 .font(.system(size: 20, weight: .regular))
                 .foregroundStyle(following ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                .motifReplace()
                 .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }
@@ -450,6 +458,7 @@ struct PodcastDetailView: View {
         }
         .scrollIndicators(.hidden)
         .background(AppBackground())
+        .motifZoomDestination("podcast:\(podcast.id)")
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
