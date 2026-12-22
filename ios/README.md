@@ -55,15 +55,32 @@ chmod +x build-unsigned-ipa.sh
 
 This writes `MOTIF.ipa` and `MOTIF.ipa.sha256`. The script signs the widget
 extension first, then the app, with an ad-hoc signature that records the
-shared App Group. This is what lets the Lilt widgets read the now-playing
-and recently played data after you sign the IPA again. Install it with
-Sideloadly on Windows using a free Apple ID.
+shared App Group. The signing tool you use next can then see that the app
+and its widget want one shared group.
 
 Check the download first:
 
 ```bash
 shasum -a 256 -c MOTIF.ipa.sha256
 ```
+
+## Install options and widgets
+
+The Lilt widgets read now-playing and recently played data from a shared App
+Group. What works depends on how you sign the IPA:
+
+- **SideStore or AltStore with a free Apple ID:** widgets work. These tools
+  register the App Group for your account, rename it with your team id, and
+  list it in `ALTAppGroups`. Lilt and its widget find that renamed group at
+  run time.
+- **Sideloadly with a free Apple ID:** the app works, but widgets do not.
+  Sideloadly does not grant App Groups on a free Apple ID.
+- **A paid Apple Developer account:** widgets work with any signer that keeps
+  the App Group entitlement. Enable App Groups for the app and the widget
+  extension and include `group.com.example.motif`.
+
+Settings → Widgets shows the group in use and whether the widgets can read
+it.
 
 ## No Mac at all: GitHub Actions
 
@@ -74,8 +91,8 @@ On a public GitHub repository, the standard macOS runner is free.
 2. Open **Actions → Build unsigned iOS IPA → Run workflow**.
 3. Download the `MOTIF-unsigned-ipa` artifact.
 4. Unzip it, check `MOTIF.ipa` against `MOTIF.ipa.sha256`, and install
-   `MOTIF.ipa` with Sideloadly. The app and its widget extension keep the App
-   Group through your own signature.
+   `MOTIF.ipa` with SideStore or AltStore if you want widgets, or with
+   Sideloadly for the app only. See **Install options and widgets** above.
 
 After installation, trust the developer profile on the iPhone:
 

@@ -14,7 +14,7 @@ enum SharedArtwork {
 
     static var directoryURL: URL? {
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SharedNowPlaying.appGroup
+            forSecurityApplicationGroupIdentifier: SharedNowPlaying.activeAppGroup
         ) else { return nil }
 
         let directory = container.appendingPathComponent("WidgetArtwork", isDirectory: true)

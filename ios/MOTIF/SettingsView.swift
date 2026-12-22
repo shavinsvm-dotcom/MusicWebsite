@@ -57,9 +57,7 @@ struct SettingsView: View {
     @State private var confirmCleanUp = false
 
     private var widgetGroupReady: Bool {
-        FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SharedNowPlaying.appGroup
-        ) != nil
+        SharedNowPlaying.hasAppGroup
     }
 
     private var appBundleIdentifier: String {
@@ -391,7 +389,7 @@ struct SettingsView: View {
                     }
 
                     LabeledContent("App Group") {
-                        Text(SharedNowPlaying.appGroup)
+                        Text(SharedNowPlaying.activeAppGroup)
                             .font(.system(.footnote, design: .monospaced))
                             .multilineTextAlignment(.trailing)
                             .textSelection(.enabled)
@@ -406,7 +404,7 @@ struct SettingsView: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = SharedNowPlaying.appGroup
+                        UIPasteboard.general.string = SharedNowPlaying.activeAppGroup
                         appGroupCopied = true
                     } label: {
                         Label(
@@ -437,7 +435,7 @@ struct SettingsView: View {
                     if widgetGroupReady {
                         Text("Widgets read this private container. If a widget looks stale, play a song in Lilt and it refreshes with the current track.")
                     } else {
-                        Text("Lilt is signed without this App Group, so the widgets have nothing to read. App Groups need a paid Apple Developer account: register \(SharedNowPlaying.appGroup) under Identifiers › App Groups, enable App Groups for both \(appBundleIdentifier) and \(appBundleIdentifier).widgets, then sign the app and the widget extension with that group in their entitlements.")
+                        Text("Lilt is signed without an App Group, so the widgets cannot read your music. Sideloadly with a free Apple ID never grants App Groups. Install Lilt with SideStore or AltStore and a free Apple ID; they register a group for the app and its widget. With a paid Apple Developer account, enable App Groups for \(appBundleIdentifier) and \(appBundleIdentifier).widgets and include \(SharedNowPlaying.appGroup) when you sign.")
                     }
                 }
 

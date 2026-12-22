@@ -52,8 +52,8 @@ struct SharedLibrarySnapshot: Codable, Equatable {
         self.updatedAt = updatedAt
     }
 
-    /// Matches SharedNowPlaying.appGroup, including inside the widget.
-    static var appGroup: String { SharedNowPlaying.appGroup }
+    /// Matches SharedNowPlaying, including inside the widget.
+    static var appGroup: String { SharedNowPlaying.activeAppGroup }
     private static let storageKey = "motif.library"
 
     static func save(_ snapshot: SharedLibrarySnapshot) {
