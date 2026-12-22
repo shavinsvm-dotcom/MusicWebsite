@@ -10,6 +10,7 @@ struct NewReleasesView: View {
     @State private var charts = CatalogHighlights()
     @State private var releases: [NewRelease] = []
     @State private var isLoading = true
+    @Namespace private var pageTransition
 
     private var columns: [GridItem] {
         [
@@ -69,6 +70,7 @@ struct NewReleasesView: View {
                 await load(force: false)
             }
         }
+        .motifPageNamespace(pageTransition)
     }
 
     private func load(force: Bool) async {
@@ -172,6 +174,7 @@ struct NewReleasesView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource(artist.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -203,6 +206,7 @@ struct NewReleasesView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource(album.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -228,6 +232,7 @@ struct NewReleasesView: View {
                             NewReleaseTile(release: release)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
+                        .motifZoomSource(release.id)
                         .accessibilityLabel("\(release.title), \(release.artist)")
                     }
                 }
@@ -344,6 +349,7 @@ struct NewReleaseDetailView: View {
         }
         .scrollIndicators(.hidden)
         .background(AppBackground())
+        .motifZoomDestination(release.id)
         .navigationTitle(release.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()

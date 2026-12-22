@@ -111,19 +111,54 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf \
             2>&1 | tee /tmp/motif-build.log
 
-      - name: Package unsigned IPA
+      - name: Package and sign unsigned IPA
         working-directory: ios
         run: |
-          rm -rf Payload MOTIF.ipa
+          set -euo pipefail
+          rm -rf Payload MOTIF.ipa MOTIF.ipa.sha256
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/MOTIF.app Payload/
-          zip -qry MOTIF.ipa Payload
 
-      - name: Verify widget extension
+          # The app and its widget extension share data through one App Group.
+          # An unsigned IPA carries that group only if it is in the ad-hoc
+          # signature, so sign the extension first, then the app, with that
+          # group as the only entitlement. Without it the widget installs but
+          # stays empty.
+          GROUP=$(sed -n 's/.*static let appGroup = "\([^"]*\)".*/\1/p' MOTIF/SharedNowPlaying.swift | head -n 1)
+          test -n "$GROUP"
+          ENTITLEMENTS=$(mktemp)
+          cat > "$ENTITLEMENTS" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>com.apple.security.application-groups</key>
+              <array>
+                  <string>$GROUP</string>
+              </array>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none Payload/MOTIF.app/PlugIns/MOTIFWidgets.appex
+          codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none Payload/MOTIF.app
+          codesign --verify --deep --strict Payload/MOTIF.app
+          rm -f "$ENTITLEMENTS"
+
+          zip -qry MOTIF.ipa Payload
+          shasum -a 256 MOTIF.ipa > MOTIF.ipa.sha256
+
+      - name: Verify widget extension and app group
         working-directory: ios
         run: |
           set -euo pipefail
           unzip -l MOTIF.ipa | grep -q 'Payload/MOTIF.app/PlugIns/MOTIFWidgets.appex/MOTIFWidgets'
+          rm -rf /tmp/ipa-sign-check
+          unzip -q MOTIF.ipa -d /tmp/ipa-sign-check
+          GROUP=$(sed -n 's/.*static let appGroup = "\([^"]*\)".*/\1/p' MOTIF/SharedNowPlaying.swift | head -n 1)
+          test -n "$GROUP"
+          codesign -d --entitlements :- /tmp/ipa-sign-check/Payload/MOTIF.app 2>/dev/null | grep -q "$GROUP"
+          codesign -d --entitlements :- /tmp/ipa-sign-check/Payload/MOTIF.app/PlugIns/MOTIFWidgets.appex 2>/dev/null | grep -q "$GROUP"
+          echo "App and widget both carry $GROUP."
 
       - name: Launch smoke test
         if: contains(github.event.head_commit.message, '[smoke]')
@@ -492,7 +527,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MOTIF-unsigned-ipa
-          path: ios/MOTIF.ipa
+          path: |
+            ios/MOTIF.ipa
+            ios/MOTIF.ipa.sha256
           if-no-files-found: error
           retention-days: 14
 

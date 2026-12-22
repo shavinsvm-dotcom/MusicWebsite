@@ -122,6 +122,39 @@ final class CatalogSearchModel: ObservableObject {
     }
 }
 
+enum SearchFilter: String, CaseIterable, Identifiable {
+    case all
+    case songs
+    case artists
+    case albums
+    case playlists
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .songs: return "Songs"
+        case .artists: return "Artists"
+        case .albums: return "Albums"
+        case .playlists: return "Playlists"
+        }
+    }
+}
+
+private struct SearchChipSurface: ViewModifier {
+    let selected: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if selected {
+            content.background(Capsule().fill(Color.primary))
+        } else {
+            content.nativeGlass(Capsule(), interactive: true)
+        }
+    }
+}
+
 /// Search is its own tab: one field finds saved songs in your library and the
 /// whole YouTube Music and SoundCloud catalog.
 struct SearchView: View {
@@ -133,6 +166,8 @@ struct SearchView: View {
     @StateObject private var model = CatalogSearchModel()
     @FocusState private var searchFocused: Bool
     @State private var query = ""
+    @State private var filter: SearchFilter = .all
+    @Namespace private var pageTransition
     @AppStorage("motif.search.verifiedOnly.v2") private var verifiedOnly = true
     @State private var recentSearches: [String] =
         UserDefaults.standard.stringArray(forKey: "motif.catalog.recentSearches") ?? []
@@ -151,8 +186,12 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     searchField
+
+                    if !trimmedQuery.isEmpty {
+                        filterBar
+                    }
 
                     if trimmedQuery.isEmpty {
                         recentSection
@@ -168,6 +207,7 @@ struct SearchView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 120)
+                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
@@ -185,6 +225,7 @@ struct SearchView: View {
                 applyPendingSearch()
             }
         }
+        .motifPageNamespace(pageTransition)
     }
 
     /// "New releases" hands its album to the search tab, which opens with the
@@ -211,18 +252,6 @@ struct SearchView: View {
                     remember(trimmedQuery)
                 }
 
-            Button {
-                verifiedOnly.toggle()
-            } label: {
-                Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(verifiedOnly ? .primary : .tertiary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Verified only")
-            .accessibilityValue(verifiedOnly ? "On" : "Off")
-            .accessibilityHint("Shows official music and established artists only")
-
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -238,6 +267,63 @@ struct SearchView: View {
         .padding(.horizontal, 14)
         .frame(height: 44)
         .nativeGlass(Capsule())
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SearchFilter.allCases) { item in
+                    Button {
+                        withAnimation(LiltMotion.snappy) { filter = item }
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(
+                                filter == item ? Color(uiColor: .systemBackground) : Color.primary
+                            )
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .modifier(SearchChipSurface(selected: filter == item))
+                    }
+                    .buttonStyle(MotifPressStyle(scale: 0.95))
+                    .accessibilityAddTraits(filter == item ? .isSelected : [])
+                }
+
+                Button {
+                    verifiedOnly.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: verifiedOnly ? "checkmark.seal.fill" : "checkmark.seal")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Verified")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(verifiedOnly ? Color(uiColor: .systemBackground) : Color.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .modifier(SearchChipSurface(selected: verifiedOnly))
+                }
+                .buttonStyle(MotifPressStyle(scale: 0.95))
+                .accessibilityLabel("Verified only")
+                .accessibilityValue(verifiedOnly ? "On" : "Off")
+                .accessibilityHint("Shows official music and established artists only")
+
+                Button {
+                    filter = .all
+                    verifiedOnly = false
+                } label: {
+                    Text("Reset")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(MotifPressStyle(scale: 0.95))
+                .opacity(filter == .all && !verifiedOnly ? 0.4 : 1)
+                .disabled(filter == .all && !verifiedOnly)
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     @ViewBuilder
@@ -309,19 +395,26 @@ struct SearchView: View {
     }
 
     private var results: some View {
-        let saved = libraryMatches
-        let artists = model.results.collections.filter {
-            $0.kind == .artist && (!verifiedOnly || isVerifiedArtist($0))
-        }
-        let albums = model.results.collections.filter {
-            $0.kind == .album && (!verifiedOnly || $0.isVerified)
-        }
-        let playlists = model.results.collections.filter {
-            $0.kind == .playlist && (!verifiedOnly || $0.isVerified)
-        }
-        let catalogTracks = model.results.tracks.filter {
-            !verifiedOnly || $0.verified
-        }
+        let isAll = filter == .all
+        let saved: [Track] = (isAll || filter == .songs) ? libraryMatches : []
+        let artists: [CatalogCollection] = (isAll || filter == .artists)
+            ? model.results.collections.filter {
+                $0.kind == .artist && (!verifiedOnly || isVerifiedArtist($0))
+            }
+            : []
+        let albums: [CatalogCollection] = (isAll || filter == .albums)
+            ? model.results.collections.filter {
+                $0.kind == .album && (!verifiedOnly || $0.isVerified)
+            }
+            : []
+        let playlists: [CatalogCollection] = (isAll || filter == .playlists)
+            ? model.results.collections.filter {
+                $0.kind == .playlist && (!verifiedOnly || $0.isVerified)
+            }
+            : []
+        let catalogTracks: [CatalogTrack] = (isAll || filter == .songs)
+            ? model.results.tracks.filter { !verifiedOnly || $0.verified }
+            : []
 
         return VStack(alignment: .leading, spacing: 26) {
             if !saved.isEmpty {
@@ -382,7 +475,8 @@ struct SearchView: View {
                 collectionSection(title: "Playlists", collections: playlists)
             }
 
-            if saved.isEmpty && model.results.isEmpty {
+            if saved.isEmpty && catalogTracks.isEmpty && artists.isEmpty
+                && albums.isEmpty && playlists.isEmpty {
                 emptyResults
             }
         }
@@ -417,6 +511,7 @@ struct SearchView: View {
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()
+                        .motifZoomSource(artist.id)
                     }
                 }
                 .padding(.horizontal, 2)
@@ -447,6 +542,7 @@ struct SearchView: View {
                         CatalogCollectionCard(collection: collection, size: nil)
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.97))
+                    .motifZoomSource(collection.id)
                 }
             }
         }
@@ -456,11 +552,21 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Nothing found for “\(trimmedQuery)”.")
                 .font(.subheadline.weight(.semibold))
-            Text("Try a different spelling, artist, album or playlist.")
+            Text(emptyHint)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .padding(.top, 4)
+    }
+
+    private var emptyHint: String {
+        switch filter {
+        case .all: return "Try a different spelling, artist, album or playlist."
+        case .songs: return "Try another song title, or check the other filters."
+        case .artists: return "Try another artist name, or check the other filters."
+        case .albums: return "Try another album name, or check the other filters."
+        case .playlists: return "Try another playlist name, or check the other filters."
+        }
     }
 
     private func catalogError(_ message: String) -> some View {

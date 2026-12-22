@@ -51,6 +51,30 @@ actor CatalogArtworkStore {
         return match.artworkURL
     }
 
+    /// Looks up a cover again for a row whose current cover is wrong. The old
+    /// cached answer is dropped first so the lookup cannot return it again.
+    func freshArtwork(title: String, artist: String, album: String) async -> URL? {
+        guard !DemoMode.isEnabled else { return nil }
+        let key = Self.key(title: title, artist: artist, album: album)
+        resolved.removeValue(forKey: key)
+        UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
+
+        let trimmedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        var found = await Self.deezerArtwork(title: title, artist: artist)
+        if found == nil,
+           let match = await ArtworkFinder.find(
+               title: title,
+               artist: artist,
+               album: trimmedAlbum.isEmpty ? title : trimmedAlbum
+           ) {
+            found = match.artworkURL
+        }
+        guard let found else { return nil }
+        resolved[key] = found.absoluteString
+        UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
+        return found
+    }
+
     private static func deezerArtwork(title: String, artist: String) async -> URL? {
         let query = [artist, title]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

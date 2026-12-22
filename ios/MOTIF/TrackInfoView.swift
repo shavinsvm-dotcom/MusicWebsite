@@ -8,6 +8,7 @@ struct TrackInfoView: View {
     let track: Track
 
     @State private var fileSize: Int64?
+    @State private var coverStatus: String?
 
     private var liveTrack: Track {
         library.tracks.first { $0.id == track.id } ?? track
@@ -107,6 +108,39 @@ struct TrackInfoView: View {
                     infoRow("Status", lyricsText)
                     if let lyricsSourceText {
                         infoRow("Source", lyricsSourceText)
+                    }
+                }
+
+                Section("Cover") {
+                    Button {
+                        Task {
+                            coverStatus = nil
+                            let changed = await library.reloadCover(for: liveTrack)
+                            coverStatus = changed
+                                ? "Cover updated."
+                                : "No other cover was found."
+                        }
+                    } label: {
+                        HStack {
+                            Label(
+                                library.isReloadingCover(liveTrack)
+                                    ? "Reloading cover…"
+                                    : "Reload cover",
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                            Spacer()
+                            if library.isReloadingCover(liveTrack) {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(library.isReloadingCover(liveTrack))
+
+                    if let coverStatus {
+                        Text(coverStatus)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }

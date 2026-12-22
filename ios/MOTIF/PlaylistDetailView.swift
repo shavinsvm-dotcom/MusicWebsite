@@ -51,6 +51,7 @@ struct PlaylistDetailView: View {
         .background {
             DetailBackdrop(artworkURL: playlistArtworkURL)
         }
+        .motifZoomDestination(playlistID.uuidString)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()

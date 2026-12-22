@@ -259,11 +259,13 @@ final class ForYouRecommender: ObservableObject {
             MusicRecommendationEngine.similarArtists(
                 to: seedArtists,
                 contexts: libraryContexts,
-                limit: 2
-            ).prefix(4)
+                limit: 4
+            ).prefix(6)
         )
 
         let seedCount = infos.count
+        let chartIndex = seedCount + similarArtists.count
+        let featuredIndex = chartIndex + 1
         var collected: [Int: [CatalogTrack]] = [:]
         await withTaskGroup(of: (Int, [CatalogTrack]).self) { group in
             for (index, info) in infos.enumerated() {
@@ -293,6 +295,16 @@ final class ForYouRecommender: ObservableObject {
                     }
                     return (poolIndex, Array(search.tracks.prefix(RecommendationCore.maxPerSection)))
                 }
+            }
+            // Extra shelves so For You stays full: live charts and the home
+            // page picks. Both run beside the seed pools and never block them.
+            group.addTask {
+                let charts = await MusicChartsStore.shared.charts()
+                return (chartIndex, charts.tracks)
+            }
+            group.addTask {
+                let home = await CatalogClient.shared.featured(limit: 12)
+                return (featuredIndex, home.tracks)
             }
             for await (index, tracks) in group {
                 collected[index] = tracks
@@ -333,13 +345,15 @@ final class ForYouRecommender: ObservableObject {
             )
         }
         let seedPoolsEmpty = pools.prefix(seedCount).allSatisfy { $0.tracks.isEmpty }
+        let chartTracks = collected[chartIndex] ?? []
+        let featuredTracks = collected[featuredIndex] ?? []
 
         // When every seed radio call comes back empty (a provider hiccup or a
         // library row that cannot resolve), fall back to live charts, then the
         // provider home page, so For You still shows picks instead of an error.
         var fallbackTracks: [CatalogTrack] = []
         if seedPoolsEmpty {
-            fallbackTracks = await MusicChartsStore.shared.charts().tracks
+            fallbackTracks = chartTracks
             if fallbackTracks.isEmpty {
                 fallbackTracks = await CatalogClient.shared.featured().tracks
             }
@@ -350,16 +364,30 @@ final class ForYouRecommender: ObservableObject {
                 }
                 return
             }
-            if !fallbackTracks.isEmpty {
-                pools.append(
-                    Pool(
-                        title: "Popular right now",
-                        anchorSongs: [],
-                        anchorArtists: [],
-                        tracks: fallbackTracks
-                    )
+        }
+
+        // Chart and home picks always add fresh shelves below the personal
+        // ones, so the page never looks empty on a small library.
+        let chartPool = chartTracks.isEmpty ? fallbackTracks : chartTracks
+        if !chartPool.isEmpty {
+            pools.append(
+                Pool(
+                    title: "Popular right now",
+                    anchorSongs: [],
+                    anchorArtists: [],
+                    tracks: chartPool
                 )
-            }
+            )
+        }
+        if !featuredTracks.isEmpty {
+            pools.append(
+                Pool(
+                    title: "Fresh discoveries",
+                    anchorSongs: [],
+                    anchorArtists: [],
+                    tracks: featuredTracks
+                )
+            )
         }
 
         // Listener rows: the library contexts plus one context per pool.

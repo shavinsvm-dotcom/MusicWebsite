@@ -35,6 +35,7 @@ struct LibraryView: View {
     @State private var showSmartPlaylist = false
     @State private var searchText = ""
     @State private var importError: String?
+    @Namespace private var pageTransition
 
     private var section: LibrarySection {
         LibrarySection(rawValue: sectionRaw) ?? .songs
@@ -238,6 +239,7 @@ struct LibraryView: View {
                 Text(importError ?? library.errorMessage ?? "")
             }
         }
+        .motifPageNamespace(pageTransition)
     }
 
     private var sectionCount: Int {
@@ -504,6 +506,7 @@ struct LibraryView: View {
                             LibraryAlbumGridCard(album: album)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+                        .motifZoomSource("album:\(album.id)")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -539,6 +542,7 @@ struct LibraryView: View {
                             LibraryArtistGridCard(artist: artist)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.95, opacity: 0.92))
+                        .motifZoomSource("artist:\(artist.name)")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -609,6 +613,7 @@ struct LibraryView: View {
             PlaylistTile(playlist: playlist, tracks: tracks)
         }
         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+        .motifZoomSource(playlist.id.uuidString)
         .contextMenu {
             Button {
                 play(tracks)

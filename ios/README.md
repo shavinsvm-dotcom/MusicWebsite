@@ -53,8 +53,17 @@ chmod +x build-unsigned-ipa.sh
 ./build-unsigned-ipa.sh
 ```
 
-This writes `MOTIF.ipa`. Install it with Sideloadly on Windows using a free
-Apple ID.
+This writes `MOTIF.ipa` and `MOTIF.ipa.sha256`. The script signs the widget
+extension first, then the app, with an ad-hoc signature that records the
+shared App Group. This is what lets the Lilt widgets read the now-playing
+and recently played data after you sign the IPA again. Install it with
+Sideloadly on Windows using a free Apple ID.
+
+Check the download first:
+
+```bash
+shasum -a 256 -c MOTIF.ipa.sha256
+```
 
 ## No Mac at all: GitHub Actions
 
@@ -64,7 +73,9 @@ On a public GitHub repository, the standard macOS runner is free.
 1. Push the repository to GitHub.
 2. Open **Actions → Build unsigned iOS IPA → Run workflow**.
 3. Download the `MOTIF-unsigned-ipa` artifact.
-4. Unzip it and install `MOTIF.ipa` with Sideloadly.
+4. Unzip it, check `MOTIF.ipa` against `MOTIF.ipa.sha256`, and install
+   `MOTIF.ipa` with Sideloadly. The app and its widget extension keep the App
+   Group through your own signature.
 
 After installation, trust the developer profile on the iPhone:
 

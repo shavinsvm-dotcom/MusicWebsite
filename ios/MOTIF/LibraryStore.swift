@@ -25,6 +25,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var downloadingIDs: Set<UUID> = []
     @Published private(set) var downloadJobs: [DownloadJob] = []
     @Published private(set) var enrichingIDs: Set<UUID> = []
+    @Published private(set) var reloadingCoverIDs: Set<UUID> = []
     @Published private(set) var enrichmentMessage: String?
     @Published var errorMessage: String?
     /// True once the saved library has been read and applied. Views show a
@@ -957,6 +958,44 @@ final class LibraryStore: ObservableObject {
         _ = await enrich(track, forceIdentification: true)
     }
 
+    func isReloadingCover(_ track: Track) -> Bool {
+        reloadingCoverIDs.contains(track.id)
+    }
+
+    /// Finds a different cover for one song and stores it as a local artwork
+    /// file. The new file has a new name, so every row and card redraws it.
+    @discardableResult
+    func reloadCover(for track: Track) async -> Bool {
+        await ensureLoaded()
+        guard let current = canonicalTrack(for: track) ?? (contains(track) ? track : nil) else {
+            return false
+        }
+        guard !reloadingCoverIDs.contains(current.id) else { return false }
+        reloadingCoverIDs.insert(current.id)
+        defer { reloadingCoverIDs.remove(current.id) }
+
+        let album = current.album
+        guard let remoteURL = await CatalogArtworkStore.shared.freshArtwork(
+            title: current.title,
+            artist: current.artist,
+            album: album
+        ),
+        let data = await ArtworkFinder.imageData(from: remoteURL),
+        let saved = storeArtwork(data, for: current.id, versioned: true)
+        else { return false }
+
+        if let old = current.artworkURL, old.isFileURL, old != saved,
+           old.path.contains("/Artwork/") {
+            try? fileManager.removeItem(at: old)
+        }
+        ArtworkImageCache.shared.evict(remoteURL)
+        if let old = current.artworkURL {
+            ArtworkImageCache.shared.evict(old)
+        }
+        ArtworkImageCache.shared.evict(saved)
+        return applyTrackChanges([current.id: TrackEdit(artworkURL: saved)])
+    }
+
     /// Saved provider rows keep the thumbnail of the page they came from,
     /// which the artwork pipeline refuses to draw. Replace it with MOTIF's own
     /// cover so library rows, the mini player and the lock screen all have art.
@@ -1131,14 +1170,17 @@ final class LibraryStore: ObservableObject {
         return current
     }
 
-    private func storeArtwork(_ data: Data, for trackID: UUID) -> URL? {
+    private func storeArtwork(_ data: Data, for trackID: UUID, versioned: Bool = false) -> URL? {
         guard
             let image = UIImage(data: data),
             let jpeg = image.jpegData(compressionQuality: 0.9)
         else { return nil }
 
+        let name = versioned
+            ? "track-\(trackID.uuidString)-\(Int(Date().timeIntervalSince1970)).jpg"
+            : "track-\(trackID.uuidString).jpg"
         let destination = artworkDirectory
-            .appendingPathComponent("track-\(trackID.uuidString).jpg")
+            .appendingPathComponent(name)
         do {
             try jpeg.write(to: destination, options: .atomic)
             return destination

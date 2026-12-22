@@ -104,6 +104,7 @@ struct CatalogView: View {
     @ObservedObject private var profile = ProfileStore.shared
     @State private var startedPrefetch = false
     @State private var showProfile = false
+    @Namespace private var pageTransition
 
     var body: some View {
         NavigationStack {
@@ -201,6 +202,7 @@ struct CatalogView: View {
                 ProfileView()
             }
         }
+        .motifPageNamespace(pageTransition)
     }
 
     /// True once the listener has music of their own. For You then shows
@@ -254,6 +256,7 @@ struct CatalogView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource("artist:\(artist.name)")
                         }
                     }
                     .padding(.horizontal, 2)
@@ -419,6 +422,7 @@ struct CatalogView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource(artist.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -454,6 +458,7 @@ struct CatalogView: View {
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.97))
                     .carouselItemTransition()
+                    .motifZoomSource(album.id)
                 }
             }
             .padding(.horizontal, 2)
@@ -475,6 +480,7 @@ struct CatalogView: View {
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
                     .carouselItemTransition()
+                    .motifZoomSource("album:\(album.id)")
                 }
             }
             .padding(.horizontal, 2)
@@ -894,6 +900,7 @@ struct CatalogCollectionView: View {
             }
             .scrollIndicators(.hidden)
         }
+        .motifZoomDestination(collection.id)
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()

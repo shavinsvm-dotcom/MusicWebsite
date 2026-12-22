@@ -103,6 +103,7 @@ struct LibraryArtistDetailView: View {
             .scrollIndicators(.hidden)
             .background(Color.clear)
         }
+        .motifZoomDestination("artist:\(artistName)")
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.large)
         .nativeScrollHeader()
@@ -552,6 +553,7 @@ struct LibraryAlbumDetailView: View {
             .scrollIndicators(.hidden)
             .background(Color.clear)
         }
+        .motifZoomDestination("album:\(album.id)")
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.large)
         .nativeScrollHeader()

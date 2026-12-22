@@ -676,6 +676,90 @@ extension View {
     }
 }
 
+// MARK: - Page transitions
+
+private struct MotifPageNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var motifPageNamespace: Namespace.ID? {
+        get { self[MotifPageNamespaceKey.self] }
+        set { self[MotifPageNamespaceKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Shares one zoom namespace with every pushed page in a navigation stack.
+    func motifPageNamespace(_ namespace: Namespace.ID) -> some View {
+        environment(\.motifPageNamespace, namespace)
+    }
+
+    /// Marks a card as the source of a zoom page transition on iOS 18+.
+    func motifZoomSource(_ id: String) -> some View {
+        modifier(MotifZoomSourceModifier(id: id))
+    }
+
+    /// Zooms the pushed page out of the card that opened it on iOS 18+.
+    func motifZoomDestination(_ id: String) -> some View {
+        modifier(MotifZoomDestinationModifier(id: id))
+    }
+
+    /// Gently fades and settles a tab's content when the tab becomes active.
+    func motifTabArrival(_ isActive: Bool) -> some View {
+        modifier(MotifTabArrivalModifier(isActive: isActive))
+    }
+}
+
+private struct MotifZoomSourceModifier: ViewModifier {
+    @Environment(\.motifPageNamespace) private var namespace
+    let id: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+private struct MotifZoomDestinationModifier: ViewModifier {
+    @Environment(\.motifPageNamespace) private var namespace
+    let id: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let namespace {
+            content.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
+private struct MotifTabArrivalModifier: ViewModifier {
+    let isActive: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reduceMotion || settled ? 1 : 0)
+            .scaleEffect(reduceMotion || settled ? 1 : 0.985)
+            .onChange(of: isActive) { active in
+                guard active, !reduceMotion else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { settled = false }
+                Task { @MainActor in
+                    withAnimation(LiltMotion.smooth) { settled = true }
+                }
+            }
+    }
+}
+
 enum MotifMotion {
     static var control: Animation {
         if #available(iOS 17.0, *) {
@@ -1135,6 +1219,25 @@ final class ArtworkImageCache {
 
     func thumbnail(for url: URL) -> UIImage? {
         thumbnailCache.object(forKey: url as NSURL)
+    }
+
+    /// Drops every size of one URL so a reloaded cover draws the new image.
+    func evict(_ url: URL) {
+        let key = url as NSURL
+        taskLock.lock()
+        loadingTasks[key]?.cancel()
+        heroLoadingTasks[key]?.cancel()
+        cardLoadingTasks[key]?.cancel()
+        thumbnailLoadingTasks[key]?.cancel()
+        loadingTasks[key] = nil
+        heroLoadingTasks[key] = nil
+        cardLoadingTasks[key] = nil
+        thumbnailLoadingTasks[key] = nil
+        taskLock.unlock()
+        cache.removeObject(forKey: key)
+        heroCache.removeObject(forKey: key)
+        cardCache.removeObject(forKey: key)
+        thumbnailCache.removeObject(forKey: key)
     }
 
     func loadHeroImage(for url: URL, maxPixelSize: Int = 1200) async -> UIImage? {
@@ -2063,6 +2166,16 @@ struct TrackRow: View {
                 } label: {
                     Label("Song Info", systemImage: "info.circle")
                 }
+
+                Button {
+                    Task { await library.reloadCover(for: track) }
+                } label: {
+                    Label(
+                        library.isReloadingCover(track) ? "Reloading cover…" : "Reload cover",
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                }
+                .disabled(library.isReloadingCover(track))
 
                 Button {
                     library.toggleFavorite(track)
