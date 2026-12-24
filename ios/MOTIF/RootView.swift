@@ -120,7 +120,6 @@ struct RootView: View {
                             namespace: playerTransition
                         )
                     )
-                    .presentationBackground(.black)
             }
             .sheet(item: $lyricsPreview) { track in
                 LyricsView(track: track)
