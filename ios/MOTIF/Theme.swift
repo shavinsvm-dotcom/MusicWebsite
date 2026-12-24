@@ -705,18 +705,25 @@ extension View {
         modifier(MotifZoomDestinationModifier(id: id))
     }
 
+    /// Holds a page's heavy content back until a zoom push has landed. The
+    /// scaled destination then draws only its backdrop and cover, which keeps
+    /// the zoom at display rate; the content fades in right after.
+    func motifLandingReveal(_ landed: Binding<Bool>) -> some View {
+        modifier(MotifLandingRevealModifier(landed: landed))
+    }
 }
 
 private struct MotifZoomSourceModifier: ViewModifier {
     @Environment(\.motifPageNamespace) private var namespace
     let id: String
 
-    // The zoom navigation transition scales the full destination page every
-    // frame, which stutters on dense detail screens. The native push already
-    // runs at display rate and keeps the swipe-back gesture, so the source
-    // and destination are left unchanged.
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        if #available(iOS 18.0, *), let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
     }
 }
 
@@ -724,8 +731,35 @@ private struct MotifZoomDestinationModifier: ViewModifier {
     @Environment(\.motifPageNamespace) private var namespace
     let id: String
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        if #available(iOS 18.0, *), let namespace {
+            content.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
+private struct MotifLandingRevealModifier: ViewModifier {
+    @Binding var landed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            guard !landed else { return }
+            if reduceMotion {
+                landed = true
+                return
+            }
+            Task { @MainActor in
+                // Let the zoom land first, then fade the page in.
+                try? await Task.sleep(nanoseconds: 190_000_000)
+                withAnimation(.easeOut(duration: 0.24)) {
+                    landed = true
+                }
+            }
+        }
     }
 }
 

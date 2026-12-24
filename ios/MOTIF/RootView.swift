@@ -111,6 +111,16 @@ struct RootView: View {
             .fullScreenCover(isPresented: $showNowPlaying) {
                 playerCoverContent
                     .environmentObject(ambient)
+                    // Paint the host before the transition so the zoom never
+                    // shows the system's black cover behind it.
+                    .background(Color.black.ignoresSafeArea())
+                    .modifier(
+                        PlayerZoomDestination(
+                            sourceID: playerTransitionID,
+                            namespace: playerTransition
+                        )
+                    )
+                    .presentationBackground(.black)
             }
             .sheet(item: $lyricsPreview) { track in
                 LyricsView(track: track)
@@ -482,6 +492,22 @@ struct RootView: View {
         LibraryView(showNowPlaying: playerPresented)
     }
 
+}
+
+private struct PlayerZoomDestination: ViewModifier {
+    let sourceID: String
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.navigationTransition(
+                .zoom(sourceID: sourceID, in: namespace)
+            )
+        } else {
+            content
+        }
+    }
 }
 
 /// Hosts one mini player for the whole app above the tab bar. The player is

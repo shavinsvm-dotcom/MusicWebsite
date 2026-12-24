@@ -414,42 +414,45 @@ struct PodcastDetailView: View {
     @State private var episodes: [PodcastEpisode] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var landed = false
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header
 
-                if isLoading {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading episodes…")
+                if landed {
+                    if isLoading {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading episodes…")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 4)
+                    } else if let errorMessage {
+                        Text(errorMessage)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                } else if let errorMessage {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 20)
-                } else if episodes.isEmpty {
-                    Text("No episodes have been published yet.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
-                } else {
-                    LazyVStack(spacing: 0) {
-                        ForEach(episodes) { episode in
-                            episodeRow(episode)
-                            if episode.id != episodes.last?.id {
-                                Divider().opacity(0.35)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 20)
+                    } else if episodes.isEmpty {
+                        Text("No episodes have been published yet.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(episodes) { episode in
+                                episodeRow(episode)
+                                if episode.id != episodes.last?.id {
+                                    Divider().opacity(0.35)
+                                }
                             }
                         }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
                 }
 
                 Spacer(minLength: 100)
@@ -459,6 +462,7 @@ struct PodcastDetailView: View {
         .scrollIndicators(.hidden)
         .background(AppBackground())
         .motifZoomDestination("podcast:\(podcast.id)")
+        .motifLandingReveal($landed)
         .navigationTitle(podcast.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
@@ -479,44 +483,46 @@ struct PodcastDetailView: View {
             .frame(width: 160, height: 160)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            Text(podcast.title)
-                .font(.system(size: 24, weight: .bold))
-                .tracking(-0.5)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
+            if landed {
+                Text(podcast.title)
+                    .font(.system(size: 24, weight: .bold))
+                    .tracking(-0.5)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
 
-            Text(podcast.author)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 20)
+                Text(podcast.author)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 20)
 
-            HStack(spacing: 10) {
-                LiltPrimaryButton(
-                    title: "Play latest",
-                    systemImage: "play.fill",
-                    expands: false,
-                    isEnabled: !episodes.isEmpty,
-                    accessibilityLabel: "Play the latest episode of \(podcast.title)"
-                ) {
-                    guard let latest = episodes.first else { return }
-                    play(latest)
+                HStack(spacing: 10) {
+                    LiltPrimaryButton(
+                        title: "Play latest",
+                        systemImage: "play.fill",
+                        expands: false,
+                        isEnabled: !episodes.isEmpty,
+                        accessibilityLabel: "Play the latest episode of \(podcast.title)"
+                    ) {
+                        guard let latest = episodes.first else { return }
+                        play(latest)
+                    }
+
+                    GlassActionButton(
+                        title: podcastLibrary.isFollowing(podcast) ? "Following" : "Follow",
+                        systemImage: podcastLibrary.isFollowing(podcast) ? "checkmark" : "plus",
+                        accessibilityLabel: podcastLibrary.isFollowing(podcast)
+                            ? "Unfollow \(podcast.title)"
+                            : "Follow \(podcast.title)"
+                    ) {
+                        podcastLibrary.toggle(podcast)
+                    }
                 }
-
-                GlassActionButton(
-                    title: podcastLibrary.isFollowing(podcast) ? "Following" : "Follow",
-                    systemImage: podcastLibrary.isFollowing(podcast) ? "checkmark" : "plus",
-                    accessibilityLabel: podcastLibrary.isFollowing(podcast)
-                        ? "Unfollow \(podcast.title)"
-                        : "Follow \(podcast.title)"
-                ) {
-                    podcastLibrary.toggle(podcast)
-                }
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)

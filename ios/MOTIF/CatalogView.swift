@@ -846,6 +846,7 @@ struct CatalogCollectionView: View {
     @EnvironmentObject private var library: LibraryStore
     @StateObject private var model = CatalogCollectionModel()
     @State private var artworkURL: URL?
+    @State private var landed = false
 
     private var cornerRadius: CGFloat {
         collection.isArtist ? 110 : 20
@@ -859,38 +860,40 @@ struct CatalogCollectionView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header
 
-                    if model.isLoading {
-                        CatalogLoadingView()
-                            .padding(.horizontal, 20)
-                    } else if let error = model.errorMessage {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 4)
-                    } else if let details = model.details {
-                        if details.tracks.isEmpty {
-                            Text("No songs were returned for this page.")
+                    if landed {
+                        if model.isLoading {
+                            CatalogLoadingView()
+                                .padding(.horizontal, 20)
+                        } else if let error = model.errorMessage {
+                            Text(error)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 20)
                                 .padding(.top, 4)
-                        } else {
-                            LazyVStack(spacing: 0) {
-                                ForEach(details.tracks) { track in
-                                    CatalogTrackRow(
-                                        track: track,
-                                        queue: details.tracks,
-                                        player: player,
-                                        showNowPlaying: $showNowPlaying,
-                                        artworkURL: artworkURL
-                                    )
-                                    if track.id != details.tracks.last?.id {
-                                        Divider().opacity(0.35)
+                        } else if let details = model.details {
+                            if details.tracks.isEmpty {
+                                Text("No songs were returned for this page.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 20)
+                                    .padding(.top, 4)
+                            } else {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(details.tracks) { track in
+                                        CatalogTrackRow(
+                                            track: track,
+                                            queue: details.tracks,
+                                            player: player,
+                                            showNowPlaying: $showNowPlaying,
+                                            artworkURL: artworkURL
+                                        )
+                                        if track.id != details.tracks.last?.id {
+                                            Divider().opacity(0.35)
+                                        }
                                     }
                                 }
+                                .padding(.horizontal, 20)
                             }
-                            .padding(.horizontal, 20)
                         }
                     }
 
@@ -901,6 +904,7 @@ struct CatalogCollectionView: View {
             .scrollIndicators(.hidden)
         }
         .motifZoomDestination(collection.id)
+        .motifLandingReveal($landed)
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
@@ -943,60 +947,62 @@ struct CatalogCollectionView: View {
             }
             .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
 
-            Text(collection.kind.rawValue.uppercased())
-                .font(.system(size: 9, weight: .bold))
-                .tracking(1.6)
-                .foregroundStyle(.tertiary)
-                .padding(.top, 4)
+            if landed {
+                Text(collection.kind.rawValue.uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(1.6)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 4)
 
-            Text(collection.title)
-                .font(.system(size: 28, weight: .bold))
-                .tracking(-0.7)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
+                Text(collection.title)
+                    .font(.system(size: 28, weight: .bold))
+                    .tracking(-0.7)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
 
-            Text(headerSubtitle)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 20)
+                Text(headerSubtitle)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 20)
 
-            if let details = model.details, !details.tracks.isEmpty {
-                HStack(spacing: 10) {
-                    LiltPrimaryButton(
-                        title: "Play",
-                        systemImage: "play.fill",
-                        expands: false,
-                        accessibilityLabel: "Play \(collection.title)"
-                    ) {
-                        guard let first = details.tracks.first else { return }
-                        player.play(
-                            first.track,
-                            queue: details.tracks.map(\.track)
-                        )
-                        showNowPlaying = true
-                    }
-
-                    if collection.kind == .album || collection.kind == .playlist {
-                        GlassActionButton(
-                            title: albumDownloadTitle(details.tracks),
-                            systemImage: albumIsDownloaded(details.tracks)
-                                ? "checkmark.circle"
-                                : "arrow.down.circle",
-                            accessibilityLabel: "Download \(collection.title) for offline"
+                if let details = model.details, !details.tracks.isEmpty {
+                    HStack(spacing: 10) {
+                        LiltPrimaryButton(
+                            title: "Play",
+                            systemImage: "play.fill",
+                            expands: false,
+                            accessibilityLabel: "Play \(collection.title)"
                         ) {
-                            downloadAlbum(details.tracks)
+                            guard let first = details.tracks.first else { return }
+                            player.play(
+                                first.track,
+                                queue: details.tracks.map(\.track)
+                            )
+                            showNowPlaying = true
                         }
-                        .disabled(
-                            albumIsDownloaded(details.tracks)
+
+                        if collection.kind == .album || collection.kind == .playlist {
+                            GlassActionButton(
+                                title: albumDownloadTitle(details.tracks),
+                                systemImage: albumIsDownloaded(details.tracks)
+                                    ? "checkmark.circle"
+                                    : "arrow.down.circle",
+                                accessibilityLabel: "Download \(collection.title) for offline"
+                            ) {
+                                downloadAlbum(details.tracks)
+                            }
+                            .disabled(
+                                albumIsDownloaded(details.tracks)
                                 || albumIsDownloading(details.tracks)
-                        )
+                            )
+                        }
                     }
+                    .padding(.top, 6)
                 }
-                .padding(.top, 6)
             }
         }
         .frame(maxWidth: .infinity)

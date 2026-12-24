@@ -235,6 +235,15 @@ struct MiniPlayer: View {
         }
         // The cover is the zoom source. The player grows out of the small
         // cover, not out of the whole pill.
+        // The cover is the zoom source. The player grows out of the small
+        // cover, not out of the whole pill. The clip keeps the snapshot
+        // painted and rounded while it scales.
+        .modifier(
+            MiniPlayerTransitionSource(
+                sourceID: transitionSourceID,
+                namespace: transitionNamespace
+            )
+        )
         .transition(.opacity)
     }
 
@@ -1270,6 +1279,24 @@ private final class ThickTrackSlider: UISlider {
             width: base.width,
             height: trackHeight
         )
+    }
+}
+
+private struct MiniPlayerTransitionSource: ViewModifier {
+    let sourceID: String
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.matchedTransitionSource(id: sourceID, in: namespace) { source in
+                source.clipShape(
+                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                )
+            }
+        } else {
+            content
+        }
     }
 }
 

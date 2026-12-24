@@ -36,6 +36,7 @@ struct LibraryArtistDetailView: View {
 
     let artistName: String
     @Binding var showNowPlaying: Bool
+    @State private var landed = false
 
     private var tracks: [Track] {
         library.tracks.filter {
@@ -64,37 +65,39 @@ struct LibraryArtistDetailView: View {
                 VStack(spacing: 0) {
                     header
 
-                    if artistTracks.isEmpty {
-                        Text("No songs by this artist.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if landed {
+                        if artistTracks.isEmpty {
+                            Text("No songs by this artist.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 20)
+                        } else {
+                            if !albums.isEmpty {
+                                albumSection
+                            }
+
+                            HStack(alignment: .firstTextBaseline) {
+                                SectionTitle(title: "All songs")
+                                Spacer()
+                                Text("\(artistTracks.count)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.tertiary)
+                            }
                             .padding(.horizontal, 20)
-                    } else {
-                        if !albums.isEmpty {
-                            albumSection
-                        }
+                            .padding(.bottom, 8)
 
-                        HStack(alignment: .firstTextBaseline) {
-                            SectionTitle(title: "All songs")
-                            Spacer()
-                            Text("\(artistTracks.count)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 8)
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(artistTracks.enumerated()), id: \.element.id) { index, track in
+                                    TrackRow(track: track, queue: artistTracks, player: player, showNowPlaying: $showNowPlaying)
 
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(artistTracks.enumerated()), id: \.element.id) { index, track in
-                                TrackRow(track: track, queue: artistTracks, player: player, showNowPlaying: $showNowPlaying)
-
-                                if index < artistTracks.count - 1 {
-                                    Divider().opacity(0.35)
+                                    if index < artistTracks.count - 1 {
+                                        Divider().opacity(0.35)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 20)
                         }
-                        .padding(.horizontal, 20)
                     }
 
                     Spacer(minLength: 120)
@@ -104,6 +107,7 @@ struct LibraryArtistDetailView: View {
             .background(Color.clear)
         }
         .motifZoomDestination("artist:\(artistName)")
+        .motifLandingReveal($landed)
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.large)
         .nativeScrollHeader()
@@ -119,30 +123,32 @@ struct LibraryArtistDetailView: View {
                     Circle()
                         .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
                 }
-                .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
+                .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
 
-            Text(metadataText)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
+            if landed {
+                Text(metadataText)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
 
-            if !tracks.isEmpty {
-                HStack(spacing: 10) {
-                    GlassActionButton(
-                        title: "Play",
-                        prominent: true,
-                        accessibilityLabel: "Play artist"
-                    ) {
-                        play(shuffled: false)
-                    }
+                if !tracks.isEmpty {
+                    HStack(spacing: 10) {
+                        GlassActionButton(
+                            title: "Play",
+                            prominent: true,
+                            accessibilityLabel: "Play artist"
+                        ) {
+                            play(shuffled: false)
+                        }
 
-                    GlassIconButton(
-                        systemImage: "shuffle",
-                        label: "Shuffle artist",
-                        size: 42
-                    ) {
-                        play(shuffled: true)
+                        GlassIconButton(
+                            systemImage: "shuffle",
+                            label: "Shuffle artist",
+                            size: 42
+                        ) {
+                            play(shuffled: true)
+                        }
                     }
                 }
             }
@@ -526,6 +532,7 @@ struct LibraryAlbumDetailView: View {
     @EnvironmentObject private var player: PlayerManager
     let album: LibraryAlbumGroup
     @Binding var showNowPlaying: Bool
+    @State private var landed = false
 
     private var tracks: [Track] { album.tracks }
 
@@ -537,16 +544,18 @@ struct LibraryAlbumDetailView: View {
                 VStack(spacing: 0) {
                     header
 
-                    LazyVStack(spacing: 0) {
-                        ForEach(tracks) { track in
-                            TrackRow(track: track, queue: tracks, player: player, showNowPlaying: $showNowPlaying)
+                    if landed {
+                        LazyVStack(spacing: 0) {
+                            ForEach(tracks) { track in
+                                TrackRow(track: track, queue: tracks, player: player, showNowPlaying: $showNowPlaying)
 
-                            if track.id != tracks.last?.id {
-                                Divider().opacity(0.35)
+                                if track.id != tracks.last?.id {
+                                    Divider().opacity(0.35)
+                                }
                             }
                         }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
 
                     Spacer(minLength: 120)
                 }
@@ -555,6 +564,7 @@ struct LibraryAlbumDetailView: View {
             .background(Color.clear)
         }
         .motifZoomDestination("album:\(album.id)")
+        .motifLandingReveal($landed)
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.large)
         .nativeScrollHeader()
@@ -575,19 +585,21 @@ struct LibraryAlbumDetailView: View {
                 }
                 .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
 
-            Text(albumSubtitle)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
+            if landed {
+                Text(albumSubtitle)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
 
-            if !tracks.isEmpty {
-                GlassActionButton(
-                    title: "Play",
-                    prominent: true,
-                    accessibilityLabel: "Play album"
-                ) {
-                    play(shuffled: false)
+                if !tracks.isEmpty {
+                    GlassActionButton(
+                        title: "Play",
+                        prominent: true,
+                        accessibilityLabel: "Play album"
+                    ) {
+                        play(shuffled: false)
+                    }
                 }
             }
         }

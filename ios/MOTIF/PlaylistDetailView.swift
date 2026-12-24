@@ -13,6 +13,7 @@ struct PlaylistDetailView: View {
     @State private var showEditTracks = false
     @State private var showAddSongs = false
     @State private var showsInlineTitle = false
+    @State private var landed = false
 
     private var playlist: Playlist? {
         library.playlists.first(where: { $0.id == playlistID })
@@ -39,10 +40,12 @@ struct PlaylistDetailView: View {
         List {
             headerSection
 
-            if tracks.isEmpty {
-                emptySection
-            } else {
-                tracksSection
+            if landed {
+                if tracks.isEmpty {
+                    emptySection
+                } else {
+                    tracksSection
+                }
             }
         }
         .listStyle(.plain)
@@ -52,6 +55,7 @@ struct PlaylistDetailView: View {
             DetailBackdrop(artworkURL: playlistArtworkURL)
         }
         .motifZoomDestination(playlistID.uuidString)
+        .motifLandingReveal($landed)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
@@ -91,44 +95,46 @@ struct PlaylistDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 artworkHero
 
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("PLAYLIST")
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(1.7)
-                        .foregroundStyle(.secondary)
+                if landed {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("PLAYLIST")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(1.7)
+                            .foregroundStyle(.secondary)
 
-                    Text(playlist?.name ?? "Playlist")
-                        .font(.system(size: 28, weight: .bold))
-                        .tracking(-0.7)
-                        .foregroundStyle(.primary)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        // The Bool transform means the action runs only when
-                        // the title crosses the bar, not on every scroll frame.
-                        .onGeometryChange(for: Bool.self) { proxy in
-                            proxy.frame(in: .named("playlistDetail")).maxY < 86
-                        } action: { collapsed in
-                            guard collapsed != showsInlineTitle else { return }
-                            withAnimation(reduceMotion ? nil : MotifMotion.control) {
-                                showsInlineTitle = collapsed
+                        Text(playlist?.name ?? "Playlist")
+                            .font(.system(size: 28, weight: .bold))
+                            .tracking(-0.7)
+                            .foregroundStyle(.primary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            // The Bool transform means the action runs only when
+                            // the title crosses the bar, not on every scroll frame.
+                            .onGeometryChange(for: Bool.self) { proxy in
+                                proxy.frame(in: .named("playlistDetail")).maxY < 86
+                            } action: { collapsed in
+                                guard collapsed != showsInlineTitle else { return }
+                                withAnimation(reduceMotion ? nil : MotifMotion.control) {
+                                    showsInlineTitle = collapsed
+                                }
                             }
+
+                        if let description = playlist?.description, !description.isEmpty {
+                            Text(description)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
 
-                    if let description = playlist?.description, !description.isEmpty {
-                        Text(description)
-                            .font(.subheadline)
+                        Text(subtitle)
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .padding(.top, 2)
                     }
 
-                    Text(subtitle)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                }
-
-                if !tracks.isEmpty {
-                    actions
+                    if !tracks.isEmpty {
+                        actions
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
