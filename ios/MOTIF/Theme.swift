@@ -705,10 +705,6 @@ extension View {
         modifier(MotifZoomDestinationModifier(id: id))
     }
 
-    /// Gently fades and settles a tab's content when the tab becomes active.
-    func motifTabArrival(_ isActive: Bool) -> some View {
-        modifier(MotifTabArrivalModifier(isActive: isActive))
-    }
 }
 
 private struct MotifZoomSourceModifier: ViewModifier {
@@ -736,32 +732,6 @@ private struct MotifZoomDestinationModifier: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-private struct MotifTabArrivalModifier: ViewModifier {
-    let isActive: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var settled = true
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(reduceMotion || settled ? 1 : 0)
-            .scaleEffect(reduceMotion || settled ? 1 : 0.992)
-            .offset(y: reduceMotion || settled ? 0 : 6)
-            .onChange(of: isActive) { active in
-                guard active, !reduceMotion else { return }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { settled = false }
-                Task { @MainActor in
-                    // Let the tab bar take the tap first, then rise the page
-                    // in. A fast switch cancels the old rise cleanly.
-                    await Task.yield()
-                    guard isActive else { return }
-                    withAnimation(MotifMotion.settle) { settled = true }
-                }
-            }
     }
 }
 

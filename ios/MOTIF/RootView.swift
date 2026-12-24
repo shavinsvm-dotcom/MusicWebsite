@@ -344,19 +344,19 @@ struct RootView: View {
         if #available(iOS 18.0, *) {
             TabView(selection: $selectedTab) {
                 Tab("For You", systemImage: "sparkles", value: AppTab.forYou) {
-                    forYouTab.motifTabArrival(selectedTab == .forYou)
+                    forYouTab
                 }
 
                 Tab("Catalogue", systemImage: "square.grid.2x2", value: AppTab.newReleases) {
-                    newReleasesTab.motifTabArrival(selectedTab == .newReleases)
+                    newReleasesTab
                 }
 
                 Tab("Podcasts", systemImage: "dot.radiowaves.left.and.right", value: AppTab.podcasts) {
-                    podcastsTab.motifTabArrival(selectedTab == .podcasts)
+                    podcastsTab
                 }
 
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
-                    libraryTab.motifTabArrival(selectedTab == .library)
+                    libraryTab
                 }
 
                 // A search-role tab renders as its own glass circle at the
@@ -367,33 +367,28 @@ struct RootView: View {
                     value: AppTab.search,
                     role: .search
                 ) {
-                    searchTab.motifTabArrival(selectedTab == .search)
+                    searchTab
                 }
             }
         } else {
             TabView(selection: $selectedTab) {
                 forYouTab
-                    .motifTabArrival(selectedTab == .forYou)
                     .tabItem { Label("For You", systemImage: "sparkles") }
                     .tag(AppTab.forYou)
 
                 newReleasesTab
-                    .motifTabArrival(selectedTab == .newReleases)
                     .tabItem { Label("Catalogue", systemImage: "square.grid.2x2") }
                     .tag(AppTab.newReleases)
 
                 podcastsTab
-                    .motifTabArrival(selectedTab == .podcasts)
                     .tabItem { Label("Podcasts", systemImage: "dot.radiowaves.left.and.right") }
                     .tag(AppTab.podcasts)
 
                 libraryTab
-                    .motifTabArrival(selectedTab == .library)
                     .tabItem { Label("Library", systemImage: "square.stack") }
                     .tag(AppTab.library)
 
                 searchTab
-                    .motifTabArrival(selectedTab == .search)
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }
                     .tag(AppTab.search)
             }
