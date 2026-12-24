@@ -711,13 +711,12 @@ private struct MotifZoomSourceModifier: ViewModifier {
     @Environment(\.motifPageNamespace) private var namespace
     let id: String
 
-    @ViewBuilder
+    // The zoom navigation transition scales the full destination page every
+    // frame, which stutters on dense detail screens. The native push already
+    // runs at display rate and keeps the swipe-back gesture, so the source
+    // and destination are left unchanged.
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *), let namespace {
-            content.matchedTransitionSource(id: id, in: namespace)
-        } else {
-            content
-        }
+        content
     }
 }
 
@@ -725,13 +724,8 @@ private struct MotifZoomDestinationModifier: ViewModifier {
     @Environment(\.motifPageNamespace) private var namespace
     let id: String
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *), let namespace {
-            content.navigationTransition(.zoom(sourceID: id, in: namespace))
-        } else {
-            content
-        }
+        content
     }
 }
 

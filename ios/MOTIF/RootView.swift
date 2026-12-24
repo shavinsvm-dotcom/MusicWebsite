@@ -111,12 +111,6 @@ struct RootView: View {
             .fullScreenCover(isPresented: $showNowPlaying) {
                 playerCoverContent
                     .environmentObject(ambient)
-                    .modifier(
-                        PlayerZoomDestination(
-                            sourceID: playerTransitionID,
-                            namespace: playerTransition
-                        )
-                    )
             }
             .sheet(item: $lyricsPreview) { track in
                 LyricsView(track: track)
@@ -186,9 +180,10 @@ struct RootView: View {
         }
         guard let url else { return }
 
+        async let hero = ArtworkImageCache.shared.loadHeroImage(for: url)
         async let gradient = PlaybackBackdropCache.shared.prepareGradient(for: url)
         async let rendered = PlaybackBackdropCache.shared.prepare(for: url)
-        _ = await (gradient, rendered)
+        _ = await (hero, gradient, rendered)
     }
 
     private func preparePlayback() async {
@@ -487,22 +482,6 @@ struct RootView: View {
         LibraryView(showNowPlaying: playerPresented)
     }
 
-}
-
-private struct PlayerZoomDestination: ViewModifier {
-    let sourceID: String
-    let namespace: Namespace.ID
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.navigationTransition(
-                .zoom(sourceID: sourceID, in: namespace)
-            )
-        } else {
-            content
-        }
-    }
 }
 
 /// Hosts one mini player for the whole app above the tab bar. The player is

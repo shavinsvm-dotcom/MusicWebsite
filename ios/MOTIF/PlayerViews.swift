@@ -235,12 +235,6 @@ struct MiniPlayer: View {
         }
         // The cover is the zoom source. The player grows out of the small
         // cover, not out of the whole pill.
-        .modifier(
-            MiniPlayerTransitionSource(
-                sourceID: transitionSourceID,
-                namespace: transitionNamespace
-            )
-        )
         .transition(.opacity)
     }
 
@@ -459,9 +453,9 @@ struct NowPlayingView: View {
             return
         }
         Task { @MainActor in
-            // Let the zoom settle first, then fade the chrome in.
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            withAnimation(.easeOut(duration: 0.22)) {
+            // Let the cover settle first, then fade the chrome in.
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            withAnimation(.easeOut(duration: 0.26)) {
                 contentRevealed = true
             }
         }
@@ -587,7 +581,6 @@ struct NowPlayingView: View {
                 )
                 .animation(LiltMotion.smooth, value: track.id)
 
-                if contentRevealed {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
 
@@ -689,15 +682,14 @@ struct NowPlayingView: View {
                         .padding(.bottom, -14)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .transition(.opacity)
+                .opacity(contentRevealed ? 1 : 0)
 
                 VStack(spacing: 0) {
                     topBar(track)
                         .padding(.top, 4)
                     Spacer(minLength: 0)
                 }
-                .transition(.opacity)
-                }
+                .opacity(contentRevealed ? 1 : 0)
             }
         }
     }
@@ -1278,20 +1270,6 @@ private final class ThickTrackSlider: UISlider {
             width: base.width,
             height: trackHeight
         )
-    }
-}
-
-private struct MiniPlayerTransitionSource: ViewModifier {
-    let sourceID: String
-    let namespace: Namespace.ID
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.matchedTransitionSource(id: sourceID, in: namespace)
-        } else {
-            content
-        }
     }
 }
 

@@ -118,7 +118,7 @@ struct PlaylistDetailView: View {
                         Text(description)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(2)
                     }
 
                     Text(subtitle)
@@ -147,39 +147,13 @@ struct PlaylistDetailView: View {
             tracks: tracks,
             card: false
         )
-        .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .frame(width: 176, height: 176)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.28),
-                            Color.white.opacity(0.05),
-                            Color.white.opacity(0.13)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.7
-                )
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
         }
-        .shadow(color: .black.opacity(0.20), radius: 12, y: 8)
-        .overlay(alignment: .bottomTrailing) {
-            Button {
-                generateCover()
-            } label: {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 38, height: 38)
-                    .nativeGlass(Circle(), interactive: true)
-            }
-            .buttonStyle(MotifPressStyle(scale: 0.9))
-            .padding(12)
-            .accessibilityLabel("Generate playlist cover")
-        }
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 6)
     }
 
     private var actions: some View {
@@ -201,29 +175,6 @@ struct PlaylistDetailView: View {
 
                 circleButton("plus", label: "Add songs") {
                     showAddSongs = true
-                }
-
-                if tracks.contains(where: { $0.isDownloadable }) {
-                    Button {
-                        Task { await library.downloadAll(downloadable) }
-                    } label: {
-                        Group {
-                            if isDownloading {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.primary)
-                            } else {
-                                Image(systemName: downloadable.isEmpty ? "checkmark.circle.fill" : "arrow.down.circle")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                        .frame(width: 38, height: 38)
-                        .nativeGlass(Circle(), interactive: true)
-                    }
-                    .buttonStyle(MotifPressStyle(scale: 0.9, opacity: 0.9))
-                    .disabled(downloadable.isEmpty || isDownloading)
-                    .accessibilityLabel(downloadable.isEmpty ? "Playlist downloaded" : "Download playlist")
                 }
 
                 Spacer(minLength: 0)
@@ -296,23 +247,6 @@ struct PlaylistDetailView: View {
                     .foregroundStyle(.tertiary)
 
                 Spacer(minLength: 8)
-
-                Button {
-                    showEditTracks = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("Edit")
-                            .font(.system(size: 12, weight: .semibold))
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .nativeGlass(Capsule(), interactive: true)
-                }
-                .buttonStyle(MotifPressStyle(scale: 0.94))
-                .accessibilityLabel("Edit track order")
             }
             .textCase(nil)
             .listRowInsets(EdgeInsets())
@@ -538,8 +472,6 @@ private struct PlaylistTrackRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(MotifPressStyle(scale: 0.985, opacity: 0.9))
-
-            trackMenu
         }
         .padding(.leading, 4)
         .padding(.trailing, 6)
@@ -566,70 +498,6 @@ private struct PlaylistTrackRow: View {
         .animation(.easeOut(duration: 0.22), value: isCurrent)
     }
 
-    private var trackMenu: some View {
-        Menu {
-            Button {
-                player.play(track, queue: queue)
-                showNowPlaying = true
-            } label: {
-                Label("Play", systemImage: "play.fill")
-            }
-
-            Button {
-                player.playNext(track)
-            } label: {
-                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-
-            Button {
-                player.addToQueue(track)
-            } label: {
-                Label("Add to Queue", systemImage: "text.badge.plus")
-            }
-
-            Button {
-                library.toggleFavorite(track)
-            } label: {
-                Label(
-                    library.isFavorite(track) ? "Remove favorite" : "Favorite",
-                    systemImage: library.isFavorite(track) ? "heart.slash" : "heart"
-                )
-            }
-
-            if track.isDownloadable {
-                if library.isDownloaded(track) {
-                    Button(role: .destructive) {
-                        library.removeDownload(track)
-                    } label: {
-                        Label("Remove download", systemImage: "icloud.slash")
-                    }
-                } else {
-                    Button {
-                        Task { await library.download(track) }
-                    } label: {
-                        Label("Download for offline", systemImage: "arrow.down.circle")
-                    }
-                    .disabled(library.isDownloading(track))
-                }
-            }
-
-            Divider()
-
-            Button(role: .destructive) {
-                library.remove(track, from: playlistID)
-            } label: {
-                Label("Remove from playlist", systemImage: "minus.circle")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 30, height: 30)
-                .rowControl(Circle())
-                .frame(width: 32, height: 38)
-                .contentShape(Rectangle())
-        }
-    }
 }
 
 private struct EmptyPlaylistArtwork: View {
