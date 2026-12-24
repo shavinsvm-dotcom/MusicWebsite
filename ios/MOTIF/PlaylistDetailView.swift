@@ -165,7 +165,7 @@ struct PlaylistDetailView: View {
                     lineWidth: 0.7
                 )
         }
-        .shadow(color: .black.opacity(0.20), radius: 20, y: 12)
+        .shadow(color: .black.opacity(0.20), radius: 12, y: 8)
         .overlay(alignment: .bottomTrailing) {
             Button {
                 generateCover()

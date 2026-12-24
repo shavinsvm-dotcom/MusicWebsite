@@ -160,6 +160,35 @@ struct RootView: View {
             .task(id: player.current?.id) {
                 await fetchAutomaticLyrics()
             }
+            .task(id: player.current?.id) {
+                await prefetchBackdrop()
+            }
+    }
+
+    /// Prepares the player backdrop in the background after a track starts,
+    /// so opening the player finds it in the cache instead of doing Core Image
+    /// work while the zoom transition runs.
+    private func prefetchBackdrop() async {
+        guard let track = player.current, !track.isPodcastEpisode else { return }
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        guard !Task.isCancelled, player.current?.id == track.id else { return }
+
+        let url: URL?
+        if let direct = track.artworkURL,
+           !ArtworkImageCache.isProviderThumbnail(direct) {
+            url = direct
+        } else {
+            url = await CatalogArtworkStore.shared.cachedArtwork(
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            )
+        }
+        guard let url else { return }
+
+        async let gradient = PlaybackBackdropCache.shared.prepareGradient(for: url)
+        async let rendered = PlaybackBackdropCache.shared.prepare(for: url)
+        _ = await (gradient, rendered)
     }
 
     private func preparePlayback() async {

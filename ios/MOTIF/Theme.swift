@@ -627,7 +627,7 @@ private struct MotifPageEntranceModifier: ViewModifier {
                 if reduceMotion {
                     shown = true
                 } else {
-                    withAnimation(LiltMotion.smooth) { shown = true }
+                    withAnimation(.easeOut(duration: 0.28)) { shown = true }
                 }
             }
     }
@@ -1403,39 +1403,28 @@ struct PlayerGradientView: View {
     let gradient: PlayerGradient
 
     var body: some View {
-        if #available(iOS 18.0, *) {
-            MeshGradient(
-                width: 3,
-                height: 3,
-                points: [
-                    [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
-                    [0.0, 0.5], [0.5, 0.5], [1.0, 0.5],
-                    [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
+        // Two plain gradients cost far less per frame than a 3×3 mesh, so the
+        // player and detail pages stay smooth while they scale.
+        ZStack {
+            LinearGradient(
+                colors: [
+                    gradient.colors[0],
+                    gradient.colors[4],
+                    gradient.colors[8]
                 ],
-                colors: gradient.colors
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
-        } else {
-            ZStack {
-                LinearGradient(
-                    colors: [
-                        gradient.colors[0],
-                        gradient.colors[4],
-                        gradient.colors[8]
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
 
-                RadialGradient(
-                    colors: [
-                        gradient.colors[4].opacity(0.55),
-                        .clear
-                    ],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: 420
-                )
-            }
+            RadialGradient(
+                colors: [
+                    gradient.colors[4].opacity(0.55),
+                    .clear
+                ],
+                center: .center,
+                startRadius: 0,
+                endRadius: 420
+            )
         }
     }
 }
@@ -1458,7 +1447,6 @@ struct DetailBackdrop: View {
 
             PlayerGradientView(gradient: gradient)
                 .opacity(colorScheme == .dark ? 0.76 : 0.18)
-                .saturation(colorScheme == .dark ? 1.16 : 0.88)
 
             LinearGradient(
                 stops: [
@@ -1480,6 +1468,13 @@ struct DetailBackdrop: View {
                 return
             }
 
+            if let cached = PlaybackBackdropCache.shared.gradient(for: artworkURL) {
+                gradient = cached
+                return
+            }
+            // Let the push transition finish before sampling a new cover.
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard !Task.isCancelled else { return }
             let next = await PlaybackBackdropCache.shared.prepareGradient(for: artworkURL)
             guard !Task.isCancelled else { return }
             gradient = next

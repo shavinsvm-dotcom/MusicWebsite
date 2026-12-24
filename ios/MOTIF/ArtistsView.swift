@@ -573,7 +573,7 @@ struct LibraryAlbumDetailView: View {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
                 }
-                .shadow(color: .black.opacity(0.24), radius: 24, y: 12)
+                .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
 
             Text(albumSubtitle)
                 .font(.system(size: 12, weight: .regular))

@@ -459,8 +459,9 @@ struct NowPlayingView: View {
             return
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            withAnimation(.easeOut(duration: 0.28)) {
+            // Let the zoom settle first, then fade the chrome in.
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            withAnimation(.easeOut(duration: 0.22)) {
                 contentRevealed = true
             }
         }
@@ -556,7 +557,6 @@ struct NowPlayingView: View {
 
                     }
                 }
-                .compositingGroup()
                 .id(track.id)
                 .transition(
                     .asymmetric(
@@ -587,6 +587,7 @@ struct NowPlayingView: View {
                 )
                 .animation(LiltMotion.smooth, value: track.id)
 
+                if contentRevealed {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
 
@@ -688,14 +689,15 @@ struct NowPlayingView: View {
                         .padding(.bottom, -14)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .opacity(contentRevealed ? 1 : 0)
+                .transition(.opacity)
 
                 VStack(spacing: 0) {
                     topBar(track)
                         .padding(.top, 4)
                     Spacer(minLength: 0)
                 }
-                .opacity(contentRevealed ? 1 : 0)
+                .transition(.opacity)
+                }
             }
         }
     }
@@ -1286,11 +1288,7 @@ private struct MiniPlayerTransitionSource: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.matchedTransitionSource(id: sourceID, in: namespace) { source in
-                source.clipShape(
-                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                )
-            }
+            content.matchedTransitionSource(id: sourceID, in: namespace)
         } else {
             content
         }

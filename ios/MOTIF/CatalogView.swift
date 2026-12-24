@@ -941,7 +941,7 @@ struct CatalogCollectionView: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
             }
-            .shadow(color: .black.opacity(0.24), radius: 24, y: 12)
+            .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
 
             Text(collection.kind.rawValue.uppercased())
                 .font(.system(size: 9, weight: .bold))
