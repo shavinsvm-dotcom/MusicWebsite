@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The playlist page kept to the essentials: cover, note, count, one Play
-/// button and a plain list of songs. Editing and sharing live in the toolbar
-/// menu, and the song list keeps queue actions on long press.
+/// A clean playlist page: artwork, name, count, Play and Shuffle, then one
+/// flat list of songs. Everything else lives in the toolbar menu, and song
+/// actions sit on long press. A lazy stack replaces the List so the push and
+/// the zoom stay light even for long playlists.
 struct PlaylistDetailView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerManager
@@ -37,22 +38,35 @@ struct PlaylistDetailView: View {
     }
 
     var body: some View {
-        List {
-            headerSection
-
-            if tracks.isEmpty {
-                emptySection
-            } else {
-                tracksSection
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background {
+        let rows = tracks
+        ZStack {
             DetailBackdrop(artworkURL: playlistArtworkURL)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header(rows)
+
+                    if rows.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(rows) { track in
+                            PlaylistTrackRow(
+                                track: track,
+                                player: player,
+                                queue: rows,
+                                playlistID: playlistID,
+                                showNowPlaying: $showNowPlaying
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 120)
+            }
+            .scrollIndicators(.hidden)
         }
         .motifZoomDestination(playlistID.uuidString)
-        .navigationTitle(playlist?.name ?? "Playlist")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
         .toolbar(.visible, for: .navigationBar)
@@ -77,32 +91,41 @@ struct PlaylistDetailView: View {
 
     // MARK: - Header
 
-    private var headerSection: some View {
-        Section {
-            VStack(spacing: 12) {
-                PlaylistArtwork(
-                    playlist: playlist ?? Playlist(name: "Playlist"),
-                    tracks: tracks,
-                    card: false
-                )
-                .aspectRatio(1, contentMode: .fit)
-                .frame(width: 200, height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityHidden(true)
+    private func header(_ rows: [Track]) -> some View {
+        VStack(spacing: 9) {
+            PlaylistArtwork(
+                playlist: playlist ?? Playlist(name: "Playlist"),
+                tracks: rows,
+                card: false
+            )
+            .aspectRatio(1, contentMode: .fit)
+            .frame(width: 216, height: 216)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
+            .padding(.bottom, 5)
+            .accessibilityHidden(true)
 
-                if let description = playlist?.description, !description.isEmpty {
-                    Text(description)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            Text(playlist?.name ?? "Playlist")
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.4)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
 
-                Text(subtitle)
-                    .font(.system(size: 12, weight: .medium))
+            if let description = playlist?.description, !description.isEmpty {
+                Text(description)
+                    .font(.system(size: 13))
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                if !tracks.isEmpty {
+            Text(subtitle(rows))
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+
+            if !rows.isEmpty {
+                HStack(spacing: 10) {
                     LiltPrimaryButton(
                         title: "Play",
                         systemImage: "play.fill",
@@ -112,89 +135,49 @@ struct PlaylistDetailView: View {
                     ) {
                         play(shuffled: false)
                     }
-                    .padding(.top, 2)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 8)
-            .padding(.bottom, 14)
-            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        }
-    }
 
-    // MARK: - Tracks
-
-    private var tracksSection: some View {
-        Section {
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                PlaylistTrackRow(
-                    track: track,
-                    player: player,
-                    index: index + 1,
-                    queue: tracks,
-                    playlistID: playlistID,
-                    showNowPlaying: $showNowPlaying
-                )
-                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    Button {
-                        library.toggleFavorite(track)
-                        MotifHaptics.play(.light)
-                    } label: {
-                        Label(
-                            library.isFavorite(track) ? "Unfavorite" : "Favorite",
-                            systemImage: library.isFavorite(track) ? "heart.slash" : "heart"
-                        )
+                    GlassIconButton(
+                        systemImage: "shuffle",
+                        label: "Shuffle playlist",
+                        size: 40
+                    ) {
+                        play(shuffled: true)
                     }
-                    .tint(.gray)
                 }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
-                        library.remove(track, from: playlistID)
-                    } label: {
-                        Label("Remove", systemImage: "minus.circle")
-                    }
-                    .tint(.gray)
-                }
+                .padding(.top, 4)
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
     }
 
     // MARK: - Empty
 
-    private var emptySection: some View {
-        Section {
-            VStack(spacing: 12) {
-                Text("No songs yet")
-                    .font(.system(size: 20, weight: .semibold))
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Text("No songs yet")
+                .font(.system(size: 20, weight: .semibold))
 
-                Text("Add songs from your library to fill this playlist.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 24)
+            Text("Add songs from your library to fill this playlist.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
 
-                LiltPrimaryButton(
-                    title: "Add Songs",
-                    systemImage: "plus",
-                    height: 40,
-                    expands: false
-                ) {
-                    showAddSongs = true
-                }
-                .padding(.top, 4)
+            LiltPrimaryButton(
+                title: "Add Songs",
+                systemImage: "plus",
+                height: 40,
+                expands: false
+            ) {
+                showAddSongs = true
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            .padding(.top, 4)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
     }
 
     // MARK: - Toolbar menu
@@ -288,15 +271,14 @@ struct PlaylistDetailView: View {
 
     // MARK: - Data
 
-    private var subtitle: String {
-        let count = tracks.count
-        let songText = count == 1 ? "1 song" : "\(count) songs"
-        guard let durationText else { return songText }
+    private func subtitle(_ rows: [Track]) -> String {
+        let songText = rows.count == 1 ? "1 song" : "\(rows.count) songs"
+        guard let durationText = durationText(rows) else { return songText }
         return "\(songText) · \(durationText)"
     }
 
-    private var durationText: String? {
-        let total = Int(tracks.reduce(0) { $0 + $1.duration }.rounded())
+    private func durationText(_ rows: [Track]) -> String? {
+        let total = Int(rows.reduce(0) { $0 + $1.duration }.rounded())
         guard total > 0 else { return nil }
         let hours = total / 3600
         let minutes = (total % 3600) / 60
@@ -332,7 +314,6 @@ private struct PlaylistTrackRow: View {
     let track: Track
     /// A plain reference so the row never observes the whole player.
     let player: PlayerManager
-    let index: Int
     let queue: [Track]
     let playlistID: UUID
     @Binding var showNowPlaying: Bool
@@ -347,18 +328,6 @@ private struct PlaylistTrackRow: View {
             showNowPlaying = true
         } label: {
             HStack(spacing: 12) {
-                Text("\(index)")
-                    .font(
-                        .system(
-                            size: 11,
-                            weight: isCurrent ? .semibold : .regular,
-                            design: .monospaced
-                        )
-                    )
-                    .foregroundStyle(isCurrent ? .primary : .tertiary)
-                    .frame(width: 18, alignment: .center)
-                    .accessibilityHidden(true)
-
                 ArtworkView(
                     url: track.artworkURL,
                     seed: track.title + track.artist,
@@ -379,13 +348,14 @@ private struct PlaylistTrackRow: View {
                         .lineLimit(1)
                 }
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
 
                 Text(track.durationText)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12))
+                    .monospacedDigit()
                     .foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 7)
             .contentShape(Rectangle())
         }
         .buttonStyle(MotifPressStyle(scale: 0.985, opacity: 0.9))

@@ -234,13 +234,13 @@ struct SettingsView: View {
                     Toggle(isOn: $animatedCovers) {
                         Label("Animated Covers", systemImage: "sparkles")
                     }
-                    .tint(.primary)
+                    .tint(Color.motifControlTint)
                     .accessibilityHint("Plays official Apple Music motion artwork as the main cover")
 
                     Toggle(isOn: $offlineAnimatedCovers) {
                         Label("Download Covers on Wi-Fi", systemImage: "wifi")
                     }
-                    .tint(.primary)
+                    .tint(Color.motifControlTint)
                     .accessibilityHint("Saves played motion artwork on Wi-Fi only for offline use")
 
                     Button(action: findAnimatedCovers) {
@@ -291,12 +291,12 @@ struct SettingsView: View {
                     Toggle(isOn: automix) {
                         Label("Automix", systemImage: "waveform.path.ecg")
                     }
-                    .tint(.primary)
+                    .tint(Color.motifControlTint)
 
                     Toggle(isOn: $automaticLyrics) {
                         Label("Automatic Lyrics", systemImage: "text.quote")
                     }
-                    .tint(.primary)
+                    .tint(Color.motifControlTint)
                     .accessibilityHint("Finds and saves timed lyrics whenever a song starts")
 
                     sleepTimerRow
@@ -522,7 +522,7 @@ struct SettingsView: View {
                     .environmentObject(library)
             }
         }
-        .tint(.primary)
+        .tint(Color.motifControlTint)
         .preferredColorScheme(AppAppearance.resolved(appearanceRaw))
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)

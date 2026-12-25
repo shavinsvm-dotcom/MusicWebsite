@@ -429,9 +429,20 @@ extension Color {
     static var motifGlassHighlight: Color {
         Color(uiColor: UIColor { traits in
             if traits.userInterfaceStyle == .dark {
-                return UIColor(white: 1.0, alpha: 0.18)
+                return UIColor(white: 1.0, alpha: 0.24)
             }
-            return UIColor(white: 0.0, alpha: 0.11)
+            return UIColor(white: 0.0, alpha: 0.14)
+        })
+    }
+
+    /// Readable muted grey for selected tab items, toolbar buttons and
+    /// controls in the navigation bar. It replaces the hard black/white tint.
+    static var motifControlTint: Color {
+        Color(uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(white: 0.82, alpha: 1)
+            }
+            return UIColor(white: 0.32, alpha: 1)
         })
     }
 }
@@ -1484,7 +1495,19 @@ struct DetailBackdrop: View {
     let artworkURL: URL?
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var gradient = PlayerGradient.fallback
+    @State private var gradient: PlayerGradient
+
+    init(artworkURL: URL?) {
+        self.artworkURL = artworkURL
+        // Start from an already-sampled cover wash, so the first frame of a
+        // page push is final and never flashes the fallback colours.
+        if let url = artworkURL,
+           let cached = PlaybackBackdropCache.shared.gradient(for: url) {
+            _gradient = State(initialValue: cached)
+        } else {
+            _gradient = State(initialValue: .fallback)
+        }
+    }
 
     private var base: Color {
         Color(uiColor: .systemBackground)
@@ -1563,11 +1586,18 @@ final class PlaybackBackdropCache {
     func prepareGradient(for url: URL) async -> PlayerGradient {
         if let cached = gradient(for: url) { return cached }
 
-        // A 3×3 colour sample only needs a tiny decode. Loading the original
-        // file here used to put a full-resolution cover back into the row
-        // cache, so every list item that reused the artwork rendered a huge
-        // texture.
-        guard let artwork = await ArtworkImageCache.shared.loadThumbnail(for: url) else {
+        // A 3×3 colour sample only needs a tiny decode. Any rendition already
+        // in the cache is enough, and reusing it avoids a second download when
+        // a grid tile has already loaded the card art.
+        let artwork: UIImage?
+        if let ready = ArtworkImageCache.shared.card(for: url)
+            ?? ArtworkImageCache.shared.image(for: url)
+            ?? ArtworkImageCache.shared.thumbnail(for: url) {
+            artwork = ready
+        } else {
+            artwork = await ArtworkImageCache.shared.loadThumbnail(for: url)
+        }
+        guard let artwork else {
             return .fallback
         }
 
@@ -1895,7 +1925,7 @@ struct GlassActionButton: View {
             .padding(.vertical, prominent ? 11 : 7)
             .background {
                 if prominent {
-                    Capsule().fill(Color.primary.opacity(0.12))
+                    Capsule().fill(Color.motifGlassHighlight)
                 }
             }
             .nativeGlass(Capsule(), interactive: true)
@@ -1930,12 +1960,15 @@ struct LiltPrimaryButton: View {
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color(uiColor: .systemBackground))
+            .foregroundStyle(Color.primary)
             .padding(.horizontal, 18)
             .frame(maxWidth: expands ? CGFloat.infinity : nil)
             .frame(height: height)
-            .background(Color.primary, in: Capsule())
-            .motifShadow(0.75)
+            .background(Color.motifGlassHighlight, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            }
+            .motifShadow(0.5)
             .contentShape(Capsule())
         }
         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.94))

@@ -69,7 +69,7 @@ struct RootView: View {
                     transaction.disablesAnimations = true
                 }
             }
-            .tint(.primary)
+            .tint(Color.motifControlTint)
             .preferredColorScheme(resolvedColorScheme)
             // The saved library is read in the background. Until it lands, a
             // plain loading surface stands in for the tabs, so no screen can

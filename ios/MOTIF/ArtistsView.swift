@@ -12,6 +12,7 @@ struct LibraryArtistGridCard: View {
                     ArtworkView(url: artist.artworkURL, seed: artist.name, card: true)
                 }
                 .clipShape(Circle())
+                .motifZoomSource("artist:\(artist.name)")
                 .motifShadow(0.85)
 
             Text(artist.name)
@@ -27,6 +28,12 @@ struct LibraryArtistGridCard: View {
                 .lineLimit(1)
         }
         .contentShape(Rectangle())
+        .task(id: artist.id) {
+            // Sample the cover wash while the card sits in the grid, so the
+            // artist page opens with its colour already in place.
+            guard let url = artist.artworkURL else { return }
+            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
+        }
     }
 }
 
@@ -112,7 +119,7 @@ struct LibraryArtistDetailView: View {
 
     private var header: some View {
         VStack(spacing: 16) {
-            ArtworkView(url: artworkURL, seed: artistName)
+            ArtworkView(url: artworkURL, seed: artistName, card: true)
                 .frame(width: 184, height: 184)
                 .clipShape(Circle())
                 .overlay {
@@ -501,6 +508,7 @@ struct LibraryAlbumGridCard: View {
                     ArtworkView(url: album.artworkURL, seed: album.title + album.artist, card: true)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .motifZoomSource("album:\(album.id)")
                 .motifShadow(0.85)
 
             Text(album.title)
@@ -518,6 +526,12 @@ struct LibraryAlbumGridCard: View {
                 .truncationMode(.tail)
         }
         .contentShape(Rectangle())
+        .task(id: album.id) {
+            // Sample the cover wash while the card sits in the grid, so the
+            // album page opens with its colour already in place.
+            guard let url = album.artworkURL else { return }
+            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
+        }
     }
 }
 
@@ -564,7 +578,8 @@ struct LibraryAlbumDetailView: View {
         VStack(spacing: 16) {
             ArtworkView(
                 url: album.artworkURL,
-                seed: album.title + album.artist
+                seed: album.title + album.artist,
+                card: true
             )
                 .frame(width: 220, height: 220)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))

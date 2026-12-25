@@ -50,7 +50,7 @@ struct EqualizerView: View {
             }
             .scrollContentBackground(.hidden)
             .background(AppBackground())
-            .tint(.primary)
+            .tint(Color.motifControlTint)
             .navigationTitle("Equalizer")
             .navigationBarTitleDisplayMode(.large)
             .nativeScrollHeader()
