@@ -5,24 +5,33 @@ struct LibraryArtistGridCard: View {
     let artist: LibraryArtistGroup
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    ArtworkView(url: artist.artworkURL, seed: artist.name, card: true)
+                    // Real artist photo first, with the saved cover as fallback.
+                    MotifCover(
+                        title: artist.name,
+                        artist: artist.name,
+                        card: true,
+                        artistPhoto: true,
+                        suppliedArtwork: artist.artworkURL
+                    )
                 }
                 .clipShape(Circle())
                 .motifShadow(0.85)
+                .motifZoomSource("artist:\(artist.name)", clip: .circle)
+                .accessibilityHidden(true)
 
             Text(artist.name)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .tracking(-0.1)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .motifTextShadow()
 
             Text(artist.count == 1 ? "1 song" : "\(artist.count) songs")
-                .font(.system(size: 10, weight: .regular))
+                .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
@@ -37,6 +46,7 @@ struct LibraryArtistDetailView: View {
     let artistName: String
     @Binding var showNowPlaying: Bool
     @State private var landed = false
+    @State private var photoURL: URL?
 
     private var tracks: [Track] {
         library.tracks.filter {
@@ -44,7 +54,7 @@ struct LibraryArtistDetailView: View {
         }
     }
 
-    private var artworkURL: URL? {
+    private var fallbackArtworkURL: URL? {
         tracks.compactMap(\.artworkURL).first
     }
 
@@ -59,13 +69,15 @@ struct LibraryArtistDetailView: View {
     var body: some View {
         let artistTracks = tracks
         ZStack {
-            DetailBackdrop(artworkURL: artworkURL)
+            DetailBackdrop(artworkURL: photoURL ?? fallbackArtworkURL)
 
             ScrollView {
                 VStack(spacing: 0) {
-                    header
+                    heroPhoto
 
                     if landed {
+                        header
+
                         if artistTracks.isEmpty {
                             Text("No songs by this artist.")
                                 .font(.subheadline)
@@ -108,55 +120,91 @@ struct LibraryArtistDetailView: View {
         }
         .motifZoomDestination("artist:\(artistName)")
         .motifLandingReveal($landed)
-        .navigationTitle(artistName)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
         .toolbar(.visible, for: .navigationBar)
+        .task(id: artistName) {
+            photoURL = await ArtistPhotoStore.shared.cachedPhoto(name: artistName)
+            if photoURL == nil {
+                photoURL = await ArtistPhotoStore.shared.photo(name: artistName)
+            }
+        }
+    }
+
+    /// Edge-to-edge artist photo that fades into the page. It fills the whole
+    /// width, so the zoom from a round card lands on a full-frame photo
+    /// instead of a small circle floating over empty background.
+    private var heroPhoto: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: 380)
+            .overlay {
+                MotifCover(
+                    title: artistName,
+                    artist: artistName,
+                    highResolution: true,
+                    artistPhoto: true,
+                    suppliedArtwork: fallbackArtworkURL
+                )
+            }
+            .clipped()
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.64),
+                        .init(color: .black.opacity(0.35), location: 0.84),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .accessibilityHidden(true)
     }
 
     private var header: some View {
-        VStack(spacing: 16) {
-            ArtworkView(url: artworkURL, seed: artistName)
-                .frame(width: 184, height: 184)
-                .clipShape(Circle())
-                .overlay {
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
+        VStack(spacing: 10) {
+            Text(artistName)
+                .font(.system(size: 30, weight: .bold))
+                .tracking(-0.8)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(.primary)
+                .motifTextShadow()
 
-            if landed {
-                Text(metadataText)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
+            Text(metadataText)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
 
-                if !tracks.isEmpty {
-                    HStack(spacing: 10) {
-                        GlassActionButton(
-                            title: "Play",
-                            prominent: true,
-                            accessibilityLabel: "Play artist"
-                        ) {
-                            play(shuffled: false)
-                        }
+            if !tracks.isEmpty {
+                HStack(spacing: 10) {
+                    GlassActionButton(
+                        title: "Play",
+                        prominent: true,
+                        accessibilityLabel: "Play artist"
+                    ) {
+                        play(shuffled: false)
+                    }
 
-                        GlassIconButton(
-                            systemImage: "shuffle",
-                            label: "Shuffle artist",
-                            size: 42
-                        ) {
-                            play(shuffled: true)
-                        }
+                    GlassIconButton(
+                        systemImage: "shuffle",
+                        label: "Shuffle artist",
+                        size: 42
+                    ) {
+                        play(shuffled: true)
                     }
                 }
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
-        .padding(.top, 10)
-        .padding(.bottom, 28)
+        .padding(.top, -24)
+        .padding(.bottom, 26)
     }
 
     private var albumSection: some View {
@@ -176,7 +224,6 @@ struct LibraryArtistDetailView: View {
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
                         .carouselItemTransition()
-                        .motifZoomSource("album:\(album.id)")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -204,7 +251,6 @@ struct LibraryArtistDetailView: View {
             player.toggleShuffle()
         }
         player.play(first, queue: tracks)
-        showNowPlaying = true
     }
 }
 
@@ -467,24 +513,31 @@ struct LibraryAlbumCard: View {
         VStack(alignment: .leading, spacing: 8) {
             ArtworkView(url: album.artworkURL, seed: album.title + album.artist, card: true)
                 .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .motifShadow(0.85)
+                .motifZoomSource("album:\(album.id)", clip: .rounded(12))
 
             Text(album.title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .tracking(-0.1)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .motifTextShadow()
 
             Text(albumSubtitle)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .frame(width: MotifShelf.threeUpWidth, alignment: .leading)
         .contentShape(Rectangle())
+        .task(id: album.artworkURL) {
+            guard let url = album.artworkURL, !DemoMode.isEnabled else { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
+        }
     }
 
     private var albumSubtitle: String {
@@ -507,11 +560,12 @@ struct LibraryAlbumGridCard: View {
                 .overlay {
                     ArtworkView(url: album.artworkURL, seed: album.title + album.artist, card: true)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .motifShadow(0.85)
+                .motifZoomSource("album:\(album.id)", clip: .rounded(12))
 
             Text(album.title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .tracking(-0.1)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -519,12 +573,18 @@ struct LibraryAlbumGridCard: View {
                 .motifTextShadow()
 
             Text(album.artist)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .contentShape(Rectangle())
+        .task(id: album.artworkURL) {
+            guard let url = album.artworkURL, !DemoMode.isEnabled else { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
+        }
     }
 }
 
@@ -577,10 +637,10 @@ struct LibraryAlbumDetailView: View {
                 url: album.artworkURL,
                 seed: album.title + album.artist
             )
-                .frame(width: 220, height: 220)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .frame(width: 236, height: 236)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
                 }
                 .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
@@ -623,6 +683,5 @@ struct LibraryAlbumDetailView: View {
             player.toggleShuffle()
         }
         player.play(first, queue: tracks)
-        showNowPlaying = true
     }
 }

@@ -695,9 +695,12 @@ extension View {
         environment(\.motifPageNamespace, namespace)
     }
 
-    /// Marks a card as the source of a zoom page transition on iOS 18+.
-    func motifZoomSource(_ id: String) -> some View {
-        modifier(MotifZoomSourceModifier(id: id))
+    /// Marks a view as the source of a zoom page transition on iOS 18+.
+    /// Mark only the cover or photo itself, never a whole card, so the
+    /// snapshot carries no background around the artwork. `clip` interpolates
+    /// a rounded cover's corners into the destination page.
+    func motifZoomSource(_ id: String, clip: MotifZoomClip = .none) -> some View {
+        modifier(MotifZoomSourceModifier(id: id, clip: clip))
     }
 
     /// Zooms the pushed page out of the card that opened it on iOS 18+.
@@ -713,14 +716,37 @@ extension View {
     }
 }
 
+/// The outline a zoom source keeps while it grows into the next page.
+/// SwiftUI's transition configuration only accepts a `RoundedRectangle`, so a
+/// circle source keeps the clip that its own view already applies.
+enum MotifZoomClip {
+    case none
+    case circle
+    case rounded(CGFloat)
+
+    var cornerRadius: CGFloat? {
+        if case .rounded(let radius) = self { return radius }
+        return nil
+    }
+}
+
 private struct MotifZoomSourceModifier: ViewModifier {
     @Environment(\.motifPageNamespace) private var namespace
     let id: String
+    let clip: MotifZoomClip
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *), let namespace {
-            content.matchedTransitionSource(id: id, in: namespace)
+            if let radius = clip.cornerRadius {
+                content.matchedTransitionSource(id: id, in: namespace) { source in
+                    source.clipShape(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    )
+                }
+            } else {
+                content.matchedTransitionSource(id: id, in: namespace)
+            }
         } else {
             content
         }
@@ -934,7 +960,12 @@ struct ArtworkView: View {
 
         let cached: UIImage?
         if highResolution, let url {
+            // Start from the best smaller rendition already cached so a hero
+            // never shows a spinner during a zoom. The 1200 px decode replaces
+            // it as soon as it is ready.
             cached = ArtworkImageCache.shared.heroImage(for: url)
+                ?? ArtworkImageCache.shared.card(for: url)
+                ?? ArtworkImageCache.shared.thumbnail(for: url)
                 ?? ArtworkImageCache.shared.image(for: url)
         } else if card, let url {
             cached = ArtworkImageCache.shared.card(for: url)
@@ -957,6 +988,8 @@ struct ArtworkView: View {
         guard let url = effectiveURL else { return nil }
         if highResolution {
             return ArtworkImageCache.shared.heroImage(for: url)
+                ?? ArtworkImageCache.shared.card(for: url)
+                ?? ArtworkImageCache.shared.thumbnail(for: url)
                 ?? ArtworkImageCache.shared.image(for: url)
         }
         if card {
@@ -985,15 +1018,10 @@ struct ArtworkView: View {
                     .antialiased(true)
                     .scaledToFill()
             } else if effectiveURL != nil, !failed {
-                // Rows and cards sit in lazy stacks and shelves; a spinning
-                // ProgressView in every loading cell keeps dozens of animations
-                // alive while scrolling. The gradient is placeholder enough.
-                if thumbnail || card {
-                    Color.clear
-                } else {
-                    ProgressView()
-                        .tint(.white)
-                }
+                // The seeded gradient already stands in for the cover while it
+                // loads. Showing a spinner in every loading cell keeps many
+                // animations alive during scroll and zoom.
+                Color.clear
             } else {
                 fallback
             }
@@ -1010,6 +1038,8 @@ struct ArtworkView: View {
                 let cached: UIImage?
                 if highResolution {
                     cached = ArtworkImageCache.shared.heroImage(for: url)
+                        ?? ArtworkImageCache.shared.card(for: url)
+                        ?? ArtworkImageCache.shared.thumbnail(for: url)
                         ?? ArtworkImageCache.shared.image(for: url)
                 } else if card {
                     cached = ArtworkImageCache.shared.card(for: url)
@@ -1464,9 +1494,20 @@ struct DetailBackdrop: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var gradient = PlayerGradient.fallback
+    @State private var hasSample = false
 
     private var base: Color {
         Color(uiColor: .systemBackground)
+    }
+
+    /// A sampled cover gives the page the full-screen artwork wash Apple
+    /// Music uses. Until it lands, the plain background stays quiet instead
+    /// of showing the dark fallback gradient.
+    private var gradientOpacity: Double {
+        if hasSample {
+            return colorScheme == .dark ? 0.86 : 0.46
+        }
+        return colorScheme == .dark ? 0.42 : 0.10
     }
 
     var body: some View {
@@ -1474,15 +1515,23 @@ struct DetailBackdrop: View {
             base
 
             PlayerGradientView(gradient: gradient)
-                .opacity(colorScheme == .dark ? 0.76 : 0.18)
+                .opacity(gradientOpacity)
+                .overlay {
+                    // Keep white text readable in dark mode when the cover is
+                    // light: the wash stays deep instead of turning pastel.
+                    if colorScheme == .dark, hasSample {
+                        Color.black.opacity(0.28)
+                    }
+                }
+                .animation(.easeOut(duration: 0.35), value: hasSample)
 
             LinearGradient(
                 stops: [
-                    .init(color: base.opacity(0.58), location: 0),
-                    .init(color: .clear, location: 0.22),
-                    .init(color: .clear, location: 0.54),
-                    .init(color: base.opacity(0.54), location: 0.82),
-                    .init(color: base.opacity(0.94), location: 1)
+                    .init(color: base.opacity(0.40), location: 0),
+                    .init(color: .clear, location: 0.20),
+                    .init(color: .clear, location: 0.52),
+                    .init(color: base.opacity(0.34), location: 0.80),
+                    .init(color: base.opacity(0.90), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -1493,11 +1542,13 @@ struct DetailBackdrop: View {
         .task(id: artworkURL) {
             guard let artworkURL else {
                 gradient = .fallback
+                hasSample = false
                 return
             }
 
             if let cached = PlaybackBackdropCache.shared.gradient(for: artworkURL) {
                 gradient = cached
+                hasSample = true
                 return
             }
             // Let the push transition finish before sampling a new cover.
@@ -1506,6 +1557,9 @@ struct DetailBackdrop: View {
             let next = await PlaybackBackdropCache.shared.prepareGradient(for: artworkURL)
             guard !Task.isCancelled else { return }
             gradient = next
+            hasSample = ArtworkImageCache.shared.thumbnail(for: artworkURL) != nil
+                || ArtworkImageCache.shared.image(for: artworkURL) != nil
+                || ArtworkImageCache.shared.card(for: artworkURL) != nil
         }
     }
 }
@@ -1551,8 +1605,16 @@ final class PlaybackBackdropCache {
         // A 3×3 colour sample only needs a tiny decode. Loading the original
         // file here used to put a full-resolution cover back into the row
         // cache, so every list item that reused the artwork rendered a huge
-        // texture.
-        guard let artwork = await ArtworkImageCache.shared.loadThumbnail(for: url) else {
+        // texture. A card rendition that is already cached is enough and
+        // saves a second download when a grid warms the page wash.
+        let artwork: UIImage?
+        if let ready = ArtworkImageCache.shared.card(for: url)
+            ?? ArtworkImageCache.shared.image(for: url) {
+            artwork = ready
+        } else {
+            artwork = await ArtworkImageCache.shared.loadThumbnail(for: url)
+        }
+        guard let artwork else {
             return .fallback
         }
 

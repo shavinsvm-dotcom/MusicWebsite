@@ -518,7 +518,6 @@ struct SearchView: View {
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97))
                         .carouselItemTransition()
-                        .motifZoomSource(artist.id)
                     }
                 }
                 .padding(.horizontal, 2)
@@ -549,7 +548,6 @@ struct SearchView: View {
                         CatalogCollectionCard(collection: collection, size: nil)
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.97))
-                    .motifZoomSource(collection.id)
                 }
             }
         }

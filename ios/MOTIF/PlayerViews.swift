@@ -422,8 +422,9 @@ struct NowPlayingView: View {
         }
         .environment(\.colorScheme, .dark)
         .onAppear { revealContent() }
-        .task(id: currentTrack.map { "\($0.id)-\(animatedCovers)" }) {
-            guard animatedCovers, let track = currentTrack else { return }
+        .task(id: "\(currentTrack?.id.uuidString ?? "")-\(animatedCovers)-\(contentRevealed)") {
+            // Wait until the zoom lands before any motion-cover network work.
+            guard contentRevealed, animatedCovers, let track = currentTrack else { return }
             await motionArtwork.prepareForPlayback(track)
         }
         .sheet(isPresented: $showQueue) {
@@ -462,9 +463,9 @@ struct NowPlayingView: View {
             return
         }
         Task { @MainActor in
-            // Let the cover settle first, then fade the chrome in.
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            withAnimation(.easeOut(duration: 0.26)) {
+            // Let the zoom land first, then fade the chrome in over it.
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            withAnimation(.easeOut(duration: 0.28)) {
                 contentRevealed = true
             }
         }
@@ -590,6 +591,10 @@ struct NowPlayingView: View {
                 )
                 .animation(LiltMotion.smooth, value: track.id)
 
+                // The chrome is not built until the zoom lands. During the
+                // zoom only the backdrop and the hero cover are on screen, so
+                // every frame stays light.
+                if contentRevealed {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
 
@@ -691,14 +696,15 @@ struct NowPlayingView: View {
                         .padding(.bottom, -14)
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .opacity(contentRevealed ? 1 : 0)
+                .transition(.opacity)
 
                 VStack(spacing: 0) {
                     topBar(track)
                         .padding(.top, 4)
                     Spacer(minLength: 0)
                 }
-                .opacity(contentRevealed ? 1 : 0)
+                .transition(.opacity)
+                }
             }
         }
     }

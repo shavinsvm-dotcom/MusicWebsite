@@ -173,26 +173,36 @@ struct RootView: View {
     /// work while the zoom transition runs.
     private func prefetchBackdrop() async {
         guard let track = player.current, !track.isPodcastEpisode else { return }
-        try? await Task.sleep(nanoseconds: 900_000_000)
+        // Start soon after the track changes so the hero cover and backdrop
+        // are already cached when the mini player is tapped.
+        try? await Task.sleep(nanoseconds: 350_000_000)
         guard !Task.isCancelled, player.current?.id == track.id else { return }
 
         let url: URL?
         if let direct = track.artworkURL,
            !ArtworkImageCache.isProviderThumbnail(direct) {
             url = direct
+        } else if let cached = await CatalogArtworkStore.shared.cachedArtwork(
+            title: track.title,
+            artist: track.artist,
+            album: track.album
+        ) {
+            url = cached
         } else {
-            url = await CatalogArtworkStore.shared.cachedArtwork(
+            url = await CatalogArtworkStore.shared.artwork(
                 title: track.title,
                 artist: track.artist,
                 album: track.album
             )
         }
-        guard let url else { return }
+        guard let url, player.current?.id == track.id else { return }
 
+        // The card decode also warms the zoom source thumbnail.
+        async let card = ArtworkImageCache.shared.loadCard(for: url)
         async let hero = ArtworkImageCache.shared.loadHeroImage(for: url)
         async let gradient = PlaybackBackdropCache.shared.prepareGradient(for: url)
         async let rendered = PlaybackBackdropCache.shared.prepare(for: url)
-        _ = await (hero, gradient, rendered)
+        _ = await (card, hero, gradient, rendered)
     }
 
     private func preparePlayback() async {

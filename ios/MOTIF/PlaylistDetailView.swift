@@ -24,14 +24,6 @@ struct PlaylistDetailView: View {
         return library.tracks(in: playlist)
     }
 
-    private var downloadable: [Track] {
-        tracks.filter { $0.isDownloadable && !library.isDownloaded($0) }
-    }
-
-    private var isDownloading: Bool {
-        tracks.contains { library.isDownloading($0) }
-    }
-
     private var playlistArtworkURL: URL? {
         playlist?.customCoverURL ?? tracks.compactMap(\.artworkURL).first
     }
@@ -46,6 +38,13 @@ struct PlaylistDetailView: View {
                 } else {
                     tracksSection
                 }
+
+                Color.clear
+                    .frame(height: 96)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityHidden(true)
             }
         }
         .listStyle(.plain)
@@ -92,26 +91,23 @@ struct PlaylistDetailView: View {
 
     private var headerSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 14) {
                 artworkHero
 
                 if landed {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("PLAYLIST")
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(1.7)
-                            .foregroundStyle(.secondary)
-
+                    VStack(spacing: 8) {
                         Text(playlist?.name ?? "Playlist")
-                            .font(.system(size: 28, weight: .bold))
-                            .tracking(-0.7)
-                            .foregroundStyle(.primary)
+                            .font(.system(size: 26, weight: .bold))
+                            .tracking(-0.6)
+                            .multilineTextAlignment(.center)
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(.primary)
+                            .motifTextShadow()
                             // The Bool transform means the action runs only when
                             // the title crosses the bar, not on every scroll frame.
                             .onGeometryChange(for: Bool.self) { proxy in
-                                proxy.frame(in: .named("playlistDetail")).maxY < 86
+                                proxy.frame(in: .named("playlistDetail")).maxY < 74
                             } action: { collapsed in
                                 guard collapsed != showsInlineTitle else { return }
                                 withAnimation(reduceMotion ? nil : MotifMotion.control) {
@@ -121,27 +117,30 @@ struct PlaylistDetailView: View {
 
                         if let description = playlist?.description, !description.isEmpty {
                             Text(description)
-                                .font(.subheadline)
+                                .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        Text(subtitle)
-                            .font(.system(size: 12, weight: .medium))
+                        Text(metadataText)
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(.secondary)
-                            .padding(.top, 2)
                     }
+                    .padding(.horizontal, 4)
 
                     if !tracks.isEmpty {
                         actions
+                            .padding(.top, 4)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+            .padding(.top, 4)
+            .padding(.bottom, 18)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
@@ -153,55 +152,74 @@ struct PlaylistDetailView: View {
             tracks: tracks,
             card: false
         )
-        .frame(width: 176, height: 176)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(width: 232, height: 232)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
         }
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 6)
+        .shadow(color: .black.opacity(0.22), radius: 16, y: 10)
     }
 
     private var actions: some View {
-        GlassGroup(spacing: 8) {
-            HStack(spacing: 8) {
-                LiltPrimaryButton(
-                    title: "Play",
-                    systemImage: "play.fill",
-                    height: 38,
-                    expands: false,
-                    accessibilityLabel: "Play playlist"
-                ) {
-                    play(shuffled: false)
-                }
+        HStack(spacing: 10) {
+            actionButton(
+                title: "Play",
+                systemImage: "play.fill",
+                filled: true,
+                accessibilityLabel: "Play playlist"
+            ) {
+                play(shuffled: false)
+            }
 
-                circleButton("shuffle", label: "Shuffle playlist") {
-                    play(shuffled: true)
-                }
-
-                circleButton("plus", label: "Add songs") {
-                    showAddSongs = true
-                }
-
-                Spacer(minLength: 0)
+            actionButton(
+                title: "Shuffle",
+                systemImage: "shuffle",
+                filled: false,
+                accessibilityLabel: "Shuffle playlist"
+            ) {
+                play(shuffled: true)
             }
         }
     }
 
-    private func circleButton(
-        _ systemImage: String,
-        label: String,
+    @ViewBuilder
+    private func actionButton(
+        title: String,
+        systemImage: String,
+        filled: Bool,
+        accessibilityLabel: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 38, height: 38)
-                .nativeGlass(Circle(), interactive: true)
+            if filled {
+                pillLabel(title: title, systemImage: systemImage)
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .background(Color.primary, in: Capsule())
+                    .motifShadow(0.75)
+                    .contentShape(Capsule())
+            } else {
+                pillLabel(title: title, systemImage: systemImage)
+                    .foregroundStyle(.primary)
+                    .nativeGlass(Capsule(), interactive: true)
+                    .motifShadow(0.55)
+                    .contentShape(Capsule())
+            }
         }
-        .buttonStyle(MotifPressStyle(scale: 0.9, opacity: 0.9))
-        .accessibilityLabel(label)
+        .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.94))
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private func pillLabel(title: String, systemImage: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .bold))
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
     }
 
     // MARK: - Tracks
@@ -214,9 +232,7 @@ struct PlaylistDetailView: View {
                     player: player,
                     index: index + 1,
                     queue: tracks,
-                    playlistID: playlistID,
-                    showNowPlaying: $showNowPlaying,
-                    showsDivider: index < tracks.count - 1
+                    playlistID: playlistID
                 )
                 .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                 .listRowBackground(Color.clear)
@@ -242,23 +258,6 @@ struct PlaylistDetailView: View {
                     .tint(.gray)
                 }
             }
-        } header: {
-            HStack(spacing: 8) {
-                Text("Tracks")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Text("\(tracks.count)")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-
-                Spacer(minLength: 8)
-            }
-            .textCase(nil)
-            .listRowInsets(EdgeInsets())
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
         }
     }
 
@@ -372,11 +371,11 @@ struct PlaylistDetailView: View {
 
     // MARK: - Data
 
-    private var subtitle: String {
+    private var metadataText: String {
         let count = tracks.count
         let songText = count == 1 ? "1 song" : "\(count) songs"
-        guard let durationText else { return songText }
-        return "\(songText) · \(durationText)"
+        guard let durationText else { return "Playlist · \(songText)" }
+        return "Playlist · \(songText) · \(durationText)"
     }
 
     private var durationText: String? {
@@ -405,7 +404,6 @@ struct PlaylistDetailView: View {
             player.toggleShuffle()
         }
         player.play(first, queue: tracks)
-        showNowPlaying = true
     }
 }
 
@@ -419,91 +417,111 @@ private struct PlaylistTrackRow: View {
     let index: Int
     let queue: [Track]
     let playlistID: UUID
-    @Binding var showNowPlaying: Bool
-    let showsDivider: Bool
 
     private var isCurrent: Bool {
         nowPlaying.trackID == track.id
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Group {
                 if isCurrent {
                     PlayingWaveform(isPlaying: nowPlaying.isPlaying, color: .primary)
                 } else {
                     Text("\(index)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 15, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 18, alignment: .center)
+            .frame(width: 24, alignment: .center)
             .accessibilityHidden(true)
 
             Button {
                 player.play(track, queue: queue)
-                showNowPlaying = true
             } label: {
-                HStack(spacing: 11) {
+                HStack(spacing: 12) {
                     ArtworkView(
                         url: track.artworkURL,
                         seed: track.title + track.artist,
-                        thumbnail: true
+                        thumbnail: true,
+                        lookupTitle: track.title,
+                        lookupArtist: track.artist,
+                        lookupAlbum: track.album
                     )
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
                     }
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.system(size: 15, weight: isCurrent ? .semibold : .medium))
+                            .font(.system(size: 16, weight: isCurrent ? .semibold : .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
                         Text(track.artist)
-                            .font(.system(size: 12, weight: .regular))
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 8)
 
                     Text(track.durationText)
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 13, weight: .regular).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(MotifPressStyle(scale: 0.985, opacity: 0.9))
+            .accessibilityLabel("Play \(track.title) by \(track.artist)")
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
         .background {
             if isCurrent {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.clear)
-                    .nativeGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                    }
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.07))
             }
         }
-        .overlay(alignment: .bottom) {
-            if showsDivider, !isCurrent {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.06))
-                    .frame(height: 0.5)
-                    .padding(.leading, 74)
+        .animation(.easeOut(duration: 0.2), value: isCurrent)
+        .contextMenu {
+            Button {
+                player.playNext(track)
+                MotifHaptics.play(.light)
+            } label: {
+                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
-        }
-        .animation(.easeOut(duration: 0.22), value: isCurrent)
-    }
 
+            Button {
+                player.addToQueue(track)
+                MotifHaptics.play(.light)
+            } label: {
+                Label("Add to Queue", systemImage: "text.badge.plus")
+            }
+
+            Divider()
+
+            Button {
+                library.toggleFavorite(track)
+                MotifHaptics.play(.light)
+            } label: {
+                Label(
+                    library.isFavorite(track) ? "Remove favorite" : "Favorite",
+                    systemImage: library.isFavorite(track) ? "heart.slash" : "heart"
+                )
+            }
+
+            Button(role: .destructive) {
+                library.remove(track, from: playlistID)
+            } label: {
+                Label("Remove from Playlist", systemImage: "minus.circle")
+            }
+        }
+    }
 }
 
 private struct EmptyPlaylistArtwork: View {

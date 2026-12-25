@@ -83,23 +83,19 @@ struct PlaylistMosaic: View {
     private func cell(_ index: Int, width: CGFloat, height: CGFloat) -> some View {
         if index < tracks.count {
             let track = tracks[index]
-            if card {
-                ArtworkView(
-                    url: track.artworkURL,
-                    seed: track.title + track.artist,
-                    thumbnail: true
-                )
-                .frame(width: width, height: height)
-                .clipped()
-            } else {
-                ArtworkView(
-                    url: track.artworkURL,
-                    seed: track.title + track.artist,
-                    card: true
-                )
-                .frame(width: width, height: height)
-                .clipped()
-            }
+            // Grid tiles and the big hero both read the 480 px card decode, so
+            // a playlist mosaic stays sharp and still resolves real covers for
+            // provider rows.
+            ArtworkView(
+                url: track.artworkURL,
+                seed: track.title + track.artist,
+                card: true,
+                lookupTitle: track.title,
+                lookupArtist: track.artist,
+                lookupAlbum: track.album
+            )
+            .frame(width: width, height: height)
+            .clipped()
         } else {
             Color(white: 0.12)
                 .frame(width: width, height: height)
@@ -115,23 +111,34 @@ struct PlaylistTile: View {
         VStack(alignment: .leading, spacing: 6) {
             PlaylistArtwork(playlist: playlist, tracks: tracks)
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .motifShadow(0.85)
+                // Only the cover feeds the zoom, clipped to its own corners.
+                .motifZoomSource(playlist.id.uuidString, clip: .rounded(12))
 
             Text(playlist.name)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .lineLimit(2)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .motifTextShadow()
 
             Text(tracks.count == 1 ? "1 song" : "\(tracks.count) songs")
-                .font(.caption)
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: playlist.customCoverURL ?? tracks.compactMap(\.artworkURL).first) {
+            let url = playlist.customCoverURL ?? tracks.compactMap(\.artworkURL).first
+            guard let url, !DemoMode.isEnabled else { return }
+            // Warm the page wash while the tile sits in the grid, so the zoom
+            // lands on the cover's colors instead of a white page.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
+        }
     }
 }
 

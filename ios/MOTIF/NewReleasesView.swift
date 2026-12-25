@@ -174,7 +174,6 @@ struct NewReleasesView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
-                            .motifZoomSource(artist.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -206,7 +205,6 @@ struct NewReleasesView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
-                            .motifZoomSource(album.id)
                         }
                     }
                     .padding(.horizontal, 2)
