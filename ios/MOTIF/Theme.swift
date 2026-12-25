@@ -637,26 +637,6 @@ private struct MotifTextShadowModifier: ViewModifier {
     }
 }
 
-/// Page entrance from the guide: fade in and rise 7 pt on the smooth spring.
-private struct MotifPageEntranceModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 7)
-            .onAppear {
-                guard !shown else { return }
-                if reduceMotion {
-                    shown = true
-                } else {
-                    withAnimation(LiltMotion.smooth) { shown = true }
-                }
-            }
-    }
-}
-
 /// Staggered rise-in for the children of the full-screen player.
 private struct MotifRiseModifier: ViewModifier {
     var delay: Double = 0
@@ -687,11 +667,6 @@ extension View {
     /// Keeps headings readable over the blurred cover background.
     func motifTextShadow() -> some View {
         modifier(MotifTextShadowModifier())
-    }
-
-    /// Page content fades in and rises 7 pt on the smooth spring.
-    func motifPageEntrance() -> some View {
-        modifier(MotifPageEntranceModifier())
     }
 
     /// Staggered rise-in for the full-screen player sections.
@@ -728,11 +703,6 @@ extension View {
     func motifZoomDestination(_ id: String) -> some View {
         modifier(MotifZoomDestinationModifier(id: id))
     }
-
-    /// Gently fades and settles a tab's content when the tab becomes active.
-    func motifTabArrival(_ isActive: Bool) -> some View {
-        modifier(MotifTabArrivalModifier(isActive: isActive))
-    }
 }
 
 private struct MotifZoomSourceModifier: ViewModifier {
@@ -760,27 +730,6 @@ private struct MotifZoomDestinationModifier: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-private struct MotifTabArrivalModifier: ViewModifier {
-    let isActive: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var settled = true
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(reduceMotion || settled ? 1 : 0)
-            .scaleEffect(reduceMotion || settled ? 1 : 0.985)
-            .onChange(of: isActive) { active in
-                guard active, !reduceMotion else { return }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { settled = false }
-                Task { @MainActor in
-                    withAnimation(LiltMotion.smooth) { settled = true }
-                }
-            }
     }
 }
 

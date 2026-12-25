@@ -207,7 +207,6 @@ struct SearchView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 120)
-                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
