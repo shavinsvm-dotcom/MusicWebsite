@@ -55,15 +55,6 @@ struct RootView: View {
 
     var body: some View {
         tabs
-            .modifier(
-                MiniPlayerHost(
-                    showNowPlaying: playerPresented,
-                    hasTrack: player.current != nil,
-                    player: player,
-                    transitionSourceID: playerTransitionID,
-                    transitionNamespace: playerTransition
-                )
-            )
             .transaction { transaction in
                 if DemoMode.isEnabled {
                     transaction.disablesAnimations = true
@@ -111,9 +102,6 @@ struct RootView: View {
             .fullScreenCover(isPresented: $showNowPlaying) {
                 playerCoverContent
                     .environmentObject(ambient)
-                    // Paint the host before the transition so the zoom never
-                    // shows the system's black cover behind it.
-                    .background(Color.black.ignoresSafeArea())
                     .modifier(
                         PlayerZoomDestination(
                             sourceID: playerTransitionID,
@@ -163,46 +151,6 @@ struct RootView: View {
             .task(id: player.current?.id) {
                 await fetchAutomaticLyrics()
             }
-            .task(id: player.current?.id) {
-                await prefetchBackdrop()
-            }
-    }
-
-    /// Prepares the player backdrop in the background after a track starts,
-    /// so opening the player finds it in the cache instead of doing Core Image
-    /// work while the zoom transition runs.
-    private func prefetchBackdrop() async {
-        guard let track = player.current, !track.isPodcastEpisode else { return }
-        // Start soon after the track changes so the hero cover and backdrop
-        // are already cached when the mini player is tapped.
-        try? await Task.sleep(nanoseconds: 350_000_000)
-        guard !Task.isCancelled, player.current?.id == track.id else { return }
-
-        let url: URL?
-        if let direct = track.artworkURL,
-           !ArtworkImageCache.isProviderThumbnail(direct) {
-            url = direct
-        } else if let cached = await CatalogArtworkStore.shared.cachedArtwork(
-            title: track.title,
-            artist: track.artist,
-            album: track.album
-        ) {
-            url = cached
-        } else {
-            url = await CatalogArtworkStore.shared.artwork(
-                title: track.title,
-                artist: track.artist,
-                album: track.album
-            )
-        }
-        guard let url, player.current?.id == track.id else { return }
-
-        // The card decode also warms the zoom source thumbnail.
-        async let card = ArtworkImageCache.shared.loadCard(for: url)
-        async let hero = ArtworkImageCache.shared.loadHeroImage(for: url)
-        async let gradient = PlaybackBackdropCache.shared.prepareGradient(for: url)
-        async let rendered = PlaybackBackdropCache.shared.prepare(for: url)
-        _ = await (card, hero, gradient, rendered)
     }
 
     private func preparePlayback() async {
@@ -387,19 +335,19 @@ struct RootView: View {
         if #available(iOS 18.0, *) {
             TabView(selection: $selectedTab) {
                 Tab("For You", systemImage: "sparkles", value: AppTab.forYou) {
-                    forYouTab
+                    forYouTab.motifTabArrival(selectedTab == .forYou)
                 }
 
                 Tab("Catalogue", systemImage: "square.grid.2x2", value: AppTab.newReleases) {
-                    newReleasesTab
+                    newReleasesTab.motifTabArrival(selectedTab == .newReleases)
                 }
 
                 Tab("Podcasts", systemImage: "dot.radiowaves.left.and.right", value: AppTab.podcasts) {
-                    podcastsTab
+                    podcastsTab.motifTabArrival(selectedTab == .podcasts)
                 }
 
                 Tab("Library", systemImage: "square.stack", value: AppTab.library) {
-                    libraryTab
+                    libraryTab.motifTabArrival(selectedTab == .library)
                 }
 
                 // A search-role tab renders as its own glass circle at the
@@ -410,28 +358,33 @@ struct RootView: View {
                     value: AppTab.search,
                     role: .search
                 ) {
-                    searchTab
+                    searchTab.motifTabArrival(selectedTab == .search)
                 }
             }
         } else {
             TabView(selection: $selectedTab) {
                 forYouTab
+                    .motifTabArrival(selectedTab == .forYou)
                     .tabItem { Label("For You", systemImage: "sparkles") }
                     .tag(AppTab.forYou)
 
                 newReleasesTab
+                    .motifTabArrival(selectedTab == .newReleases)
                     .tabItem { Label("Catalogue", systemImage: "square.grid.2x2") }
                     .tag(AppTab.newReleases)
 
                 podcastsTab
+                    .motifTabArrival(selectedTab == .podcasts)
                     .tabItem { Label("Podcasts", systemImage: "dot.radiowaves.left.and.right") }
                     .tag(AppTab.podcasts)
 
                 libraryTab
+                    .motifTabArrival(selectedTab == .library)
                     .tabItem { Label("Library", systemImage: "square.stack") }
                     .tag(AppTab.library)
 
                 searchTab
+                    .motifTabArrival(selectedTab == .search)
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }
                     .tag(AppTab.search)
             }
@@ -439,9 +392,7 @@ struct RootView: View {
     }
 
     private var playerTransitionID: String {
-        // One persistent mini player feeds the zoom, so the source does not
-        // change when another tab becomes active.
-        "now-playing-mini"
+        "now-playing-\(selectedTab.rawValue)"
     }
 
     @ViewBuilder
@@ -477,10 +428,22 @@ struct RootView: View {
 
     private var forYouTab: some View {
         CatalogView(showNowPlaying: playerPresented)
+            .modifier(MiniPlayerInset(
+                showNowPlaying: playerPresented,
+                currentID: player.current?.id,
+                transitionSourceID: "now-playing-\(AppTab.forYou.rawValue)",
+                transitionNamespace: playerTransition
+            ))
     }
 
     private var newReleasesTab: some View {
         NewReleasesView(showNowPlaying: playerPresented)
+        .modifier(MiniPlayerInset(
+            showNowPlaying: playerPresented,
+            currentID: player.current?.id,
+            transitionSourceID: "now-playing-\(AppTab.newReleases.rawValue)",
+            transitionNamespace: playerTransition
+        ))
     }
 
     private var podcastsTab: some View {
@@ -488,6 +451,12 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             showsDoneButton: false
         )
+        .modifier(MiniPlayerInset(
+            showNowPlaying: playerPresented,
+            currentID: player.current?.id,
+            transitionSourceID: "now-playing-\(AppTab.podcasts.rawValue)",
+            transitionNamespace: playerTransition
+        ))
     }
 
     private var searchTab: some View {
@@ -495,10 +464,22 @@ struct RootView: View {
             showNowPlaying: playerPresented,
             pendingQuery: $pendingSearch
         )
+            .modifier(MiniPlayerInset(
+                showNowPlaying: playerPresented,
+                currentID: player.current?.id,
+                transitionSourceID: "now-playing-\(AppTab.search.rawValue)",
+                transitionNamespace: playerTransition
+            ))
     }
 
     private var libraryTab: some View {
         LibraryView(showNowPlaying: playerPresented)
+            .modifier(MiniPlayerInset(
+                showNowPlaying: playerPresented,
+                currentID: player.current?.id,
+                transitionSourceID: "now-playing-\(AppTab.library.rawValue)",
+                transitionNamespace: playerTransition
+            ))
     }
 
 }
@@ -519,87 +500,26 @@ private struct PlayerZoomDestination: ViewModifier {
     }
 }
 
-/// Hosts one mini player for the whole app above the tab bar. The player is
-/// no longer rebuilt for each tab, so its cover, progress ring and controls
-/// stay still while the page changes.
-private struct MiniPlayerHost: ViewModifier {
+private struct MiniPlayerInset: ViewModifier {
     @Binding var showNowPlaying: Bool
-    let hasTrack: Bool
-    let player: PlayerManager
+    let currentID: UUID?
     let transitionSourceID: String
     let transitionNamespace: Namespace.ID
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.1, *) {
-            // 26.1+ keeps an empty accessory as a blank pill, so show and hide
-            // it with isEnabled.
-            content
-                .tabViewBottomAccessory(isEnabled: hasTrack) {
-                    accessory
-                }
-                .tabBarMinimizeBehavior(.onScrollDown)
-        } else if #available(iOS 26.0, *) {
-            // 26.0 hides the accessory when its content is empty.
-            content
-                .tabViewBottomAccessory {
-                    if hasTrack {
-                        accessory
-                    }
-                }
-                .tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            legacy(content)
-        }
-        #else
-        legacy(content)
-        #endif
-    }
-
-    @available(iOS 26.0, *)
-    private var accessory: some View {
-        MiniPlayerBottomAccessory(
-            showNowPlaying: $showNowPlaying,
-            transitionSourceID: transitionSourceID,
-            transitionNamespace: transitionNamespace
-        )
-        .environmentObject(player)
-    }
-
-    /// iOS 16–18 have no tab accessory. One overlay on the tab view sits above
-    /// the 49 pt bar and its bottom safe area instead of one player per tab.
-    private func legacy<Content: View>(_ content: Content) -> some View {
-        GeometryReader { proxy in
-            content
-                .overlay(alignment: .bottom) {
-                    MiniPlayer(
-                        showNowPlaying: $showNowPlaying,
-                        transitionSourceID: transitionSourceID,
-                        transitionNamespace: transitionNamespace
-                    )
-                    .environmentObject(player)
-                    .padding(.bottom, 49 + proxy.safeAreaInsets.bottom)
-                }
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            MiniPlayer(
+                showNowPlaying: $showNowPlaying,
+                transitionSourceID: transitionSourceID,
+                transitionNamespace: transitionNamespace
+            )
+                .padding(.bottom, tabBarClearance)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .animation(MotifMotion.control, value: currentID)
         }
     }
-}
 
-/// The iOS 26 bottom accessory: the system provides the Liquid Glass capsule
-/// and tucks the player inline with the tab bar while it is minimized.
-@available(iOS 26.0, *)
-private struct MiniPlayerBottomAccessory: View {
-    @Binding var showNowPlaying: Bool
-    let transitionSourceID: String
-    let transitionNamespace: Namespace.ID
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-
-    var body: some View {
-        MiniPlayer(
-            showNowPlaying: $showNowPlaying,
-            transitionSourceID: transitionSourceID,
-            transitionNamespace: transitionNamespace,
-            presentation: placement == .inline ? .inline : .accessory
-        )
-    }
+    /// Keep the mini player tight above the tab bar; the iOS 26 floating bar
+    /// already contributes its own safe-area spacing.
+    private var tabBarClearance: CGFloat { 0 }
 }

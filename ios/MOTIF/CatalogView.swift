@@ -256,6 +256,7 @@ struct CatalogView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource("artist:\(artist.name)")
                         }
                     }
                     .padding(.horizontal, 2)
@@ -421,6 +422,7 @@ struct CatalogView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource(artist.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -456,6 +458,7 @@ struct CatalogView: View {
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.97))
                     .carouselItemTransition()
+                    .motifZoomSource(album.id)
                 }
             }
             .padding(.horizontal, 2)
@@ -477,6 +480,7 @@ struct CatalogView: View {
                     }
                     .buttonStyle(MotifPressStyle(scale: 0.96, opacity: 0.92))
                     .carouselItemTransition()
+                    .motifZoomSource("album:\(album.id)")
                 }
             }
             .padding(.horizontal, 2)
@@ -550,19 +554,18 @@ private struct ForYouAlbumCard: View {
                 resolveMotion: true
             )
             .frame(width: MotifShelf.threeUpWidth, height: MotifShelf.threeUpWidth)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .motifShadow(0.85)
-            .motifZoomSource("album:\(album.id)", clip: .rounded(12))
 
             Text(album.title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .tracking(-0.1)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .motifTextShadow()
 
             Text(album.artist.isEmpty ? "\(album.tracks.count) songs" : album.artist)
-                .font(.system(size: 12, weight: .regular))
+                .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -781,33 +784,30 @@ struct CatalogCollectionCard: View {
     let collection: CatalogCollection
     var size: CGFloat? = 146
 
-    private var artworkShape: AnyShape {
-        collection.isArtist
-            ? AnyShape(Circle())
-            : AnyShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    private var cornerRadius: CGFloat {
+        collection.isArtist ? 80 : 10
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             artwork
-                .clipShape(artworkShape)
-                .motifShadow(0.85)
-                // The cover alone feeds the zoom, clipped to its own outline so
-                // no square of background travels with a round artist photo.
-                .motifZoomSource(
-                    collection.id,
-                    clip: collection.isArtist ? .circle : .rounded(12)
+                .clipShape(
+                    RoundedRectangle(
+                        cornerRadius: cornerRadius,
+                        style: .continuous
+                    )
                 )
+                .motifShadow(0.85)
 
             Text(collection.title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: size ?? .infinity, alignment: .leading)
                 .motifTextShadow()
 
             Text(collection.displaySubtitle)
-                .font(.system(size: 12, weight: .regular))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -846,84 +846,77 @@ struct CatalogCollectionView: View {
     @EnvironmentObject private var library: LibraryStore
     @StateObject private var model = CatalogCollectionModel()
     @State private var artworkURL: URL?
-    @State private var landed = false
+
+    private var cornerRadius: CGFloat {
+        collection.isArtist ? 110 : 20
+    }
 
     var body: some View {
         ZStack {
-            DetailBackdrop(artworkURL: artworkURL)
+            DetailBackdrop(artworkURL: nil)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header
 
-                    if landed {
-                        if model.isLoading {
-                            CatalogLoadingView()
-                                .padding(.horizontal, 20)
-                        } else if let error = model.errorMessage {
-                            Text(error)
+                    if model.isLoading {
+                        CatalogLoadingView()
+                            .padding(.horizontal, 20)
+                    } else if let error = model.errorMessage {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 4)
+                    } else if let details = model.details {
+                        if details.tracks.isEmpty {
+                            Text("No songs were returned for this page.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 20)
                                 .padding(.top, 4)
-                        } else if let details = model.details {
-                            if details.tracks.isEmpty {
-                                Text("No songs were returned for this page.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 20)
-                                    .padding(.top, 4)
-                            } else {
-                                LazyVStack(spacing: 0) {
-                                    ForEach(details.tracks) { track in
-                                        CatalogTrackRow(
-                                            track: track,
-                                            queue: details.tracks,
-                                            player: player,
-                                            showNowPlaying: $showNowPlaying,
-                                            artworkURL: artworkURL
-                                        )
-                                        if track.id != details.tracks.last?.id {
-                                            Divider().opacity(0.35)
-                                        }
+                        } else {
+                            LazyVStack(spacing: 0) {
+                                ForEach(details.tracks) { track in
+                                    CatalogTrackRow(
+                                        track: track,
+                                        queue: details.tracks,
+                                        player: player,
+                                        showNowPlaying: $showNowPlaying,
+                                        artworkURL: artworkURL
+                                    )
+                                    if track.id != details.tracks.last?.id {
+                                        Divider().opacity(0.35)
                                     }
                                 }
-                                .padding(.horizontal, 20)
                             }
+                            .padding(.horizontal, 20)
                         }
                     }
 
                     Spacer(minLength: 120)
                 }
-                .padding(.top, collection.isArtist ? 0 : 8)
+                .padding(.top, 8)
             }
             .scrollIndicators(.hidden)
         }
         .motifZoomDestination(collection.id)
-        .motifLandingReveal($landed)
-        .navigationTitle(collection.isArtist ? "" : collection.title)
+        .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
         .toolbar(.visible, for: .navigationBar)
         .task {
-            if collection.isArtist {
-                artworkURL = await ArtistPhotoStore.shared.cachedPhoto(name: collection.title)
-                if artworkURL == nil {
-                    artworkURL = await ArtistPhotoStore.shared.photo(name: collection.title)
-                }
-            } else {
-                artworkURL = await CatalogArtworkStore.shared.cachedArtwork(
+            artworkURL = await CatalogArtworkStore.shared.cachedArtwork(
+                title: collection.title,
+                artist: collection.subtitle,
+                album: collection.title
+            )
+            if artworkURL == nil {
+                artworkURL = await CatalogArtworkStore.shared.artwork(
                     title: collection.title,
                     artist: collection.subtitle,
                     album: collection.title
                 )
-                if artworkURL == nil {
-                    artworkURL = await CatalogArtworkStore.shared.artwork(
-                        title: collection.title,
-                        artist: collection.subtitle,
-                        album: collection.title
-                    )
-                }
             }
             await model.load(collection)
         }
@@ -931,150 +924,54 @@ struct CatalogCollectionView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            if collection.isArtist {
-                artistHero
-            } else {
-                collectionCover
-            }
-
-            if landed {
-                if collection.isArtist {
-                    artistTitleBlock
-                } else {
-                    collectionTitleBlock
-                }
-
-                actionRow
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 22)
-    }
-
-    /// Edge-to-edge artist photo that fades into the page. The full-width
-    /// frame gives the zoom from a round card a true photo to grow into, so
-    /// no empty background shows around it.
-    private var artistHero: some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .frame(height: 380)
-            .overlay {
-                MotifCover(
-                    title: collection.title,
-                    artist: collection.subtitle,
-                    album: "",
-                    highResolution: true,
-                    artistPhoto: true,
-                    suppliedArtwork: artworkURL
-                )
-            }
-            .clipped()
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.64),
-                        .init(color: .black.opacity(0.35), location: 0.84),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+            MotifCover(
+                title: collection.title,
+                artist: collection.subtitle,
+                album: collection.isArtist ? "" : collection.title,
+                card: true,
+                artistPhoto: collection.isArtist,
+                suppliedArtwork: artworkURL,
+                resolveMotion: true
             )
-            .padding(.horizontal, -20)
-            .accessibilityHidden(true)
-    }
+            .frame(width: 220, height: 220)
+            .clipShape(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.24), radius: 24, y: 12)
 
-    private var collectionCover: some View {
-        MotifCover(
-            title: collection.title,
-            artist: collection.subtitle,
-            album: collection.title,
-            card: true,
-            suppliedArtwork: artworkURL,
-            resolveMotion: true
-        )
-        .frame(width: 236, height: 236)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
-    }
-
-    private var artistTitleBlock: some View {
-        VStack(spacing: 6) {
-            Text(collection.title)
-                .font(.system(size: 30, weight: .bold))
-                .tracking(-0.8)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .motifTextShadow()
-
-            Text(headerSubtitle)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-        }
-        .padding(.top, -24)
-        .padding(.horizontal, 8)
-    }
-
-    private var collectionTitleBlock: some View {
-        VStack(spacing: 8) {
             Text(collection.kind.rawValue.uppercased())
                 .font(.system(size: 9, weight: .bold))
                 .tracking(1.6)
                 .foregroundStyle(.tertiary)
+                .padding(.top, 4)
 
             Text(collection.title)
-                .font(.system(size: 26, weight: .bold))
-                .tracking(-0.6)
+                .font(.system(size: 28, weight: .bold))
+                .tracking(-0.7)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 20)
 
             Text(headerSubtitle)
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
-                .padding(.horizontal, 8)
-        }
-    }
+                .padding(.horizontal, 20)
 
-    @ViewBuilder
-    private var actionRow: some View {
-        if let details = model.details, !details.tracks.isEmpty {
-            HStack(spacing: 10) {
-                LiltPrimaryButton(
-                    title: "Play",
-                    systemImage: "play.fill",
-                    expands: false,
-                    accessibilityLabel: "Play \(collection.title)"
-                ) {
-                    guard let first = details.tracks.first else { return }
-                    player.play(
-                        first.track,
-                        queue: details.tracks.map(\.track)
-                    )
-                    showNowPlaying = true
-                }
-
-                if collection.isArtist {
-                    GlassIconButton(
-                        systemImage: "shuffle",
-                        label: "Shuffle \(collection.title)",
-                        size: 42
+            if let details = model.details, !details.tracks.isEmpty {
+                HStack(spacing: 10) {
+                    LiltPrimaryButton(
+                        title: "Play",
+                        systemImage: "play.fill",
+                        expands: false,
+                        accessibilityLabel: "Play \(collection.title)"
                     ) {
-                        if !player.isShuffled {
-                            player.toggleShuffle()
-                        }
                         guard let first = details.tracks.first else { return }
                         player.play(
                             first.track,
@@ -1082,24 +979,29 @@ struct CatalogCollectionView: View {
                         )
                         showNowPlaying = true
                     }
-                } else if collection.kind == .album || collection.kind == .playlist {
-                    GlassActionButton(
-                        title: albumDownloadTitle(details.tracks),
-                        systemImage: albumIsDownloaded(details.tracks)
-                            ? "checkmark.circle"
-                            : "arrow.down.circle",
-                        accessibilityLabel: "Download \(collection.title) for offline"
-                    ) {
-                        downloadAlbum(details.tracks)
+
+                    if collection.kind == .album || collection.kind == .playlist {
+                        GlassActionButton(
+                            title: albumDownloadTitle(details.tracks),
+                            systemImage: albumIsDownloaded(details.tracks)
+                                ? "checkmark.circle"
+                                : "arrow.down.circle",
+                            accessibilityLabel: "Download \(collection.title) for offline"
+                        ) {
+                            downloadAlbum(details.tracks)
+                        }
+                        .disabled(
+                            albumIsDownloaded(details.tracks)
+                                || albumIsDownloading(details.tracks)
+                        )
                     }
-                    .disabled(
-                        albumIsDownloaded(details.tracks)
-                        || albumIsDownloading(details.tracks)
-                    )
                 }
+                .padding(.top, 6)
             }
-            .padding(.top, 6)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 22)
     }
 
     private func albumIsDownloaded(_ tracks: [CatalogTrack]) -> Bool {

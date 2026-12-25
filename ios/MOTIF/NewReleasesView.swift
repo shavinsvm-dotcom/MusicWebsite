@@ -174,6 +174,7 @@ struct NewReleasesView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource(artist.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -205,6 +206,7 @@ struct NewReleasesView: View {
                             }
                             .buttonStyle(MotifPressStyle(scale: 0.97))
                             .carouselItemTransition()
+                            .motifZoomSource(album.id)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -308,40 +310,37 @@ struct NewReleaseDetailView: View {
     @State private var tracks: [CatalogTrack] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var landed = false
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 header
 
-                if landed {
-                    if isLoading {
-                        CatalogLoadingView()
-                            .padding(.horizontal, 20)
-                    } else if let errorMessage {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 20)
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(tracks) { track in
-                                CatalogTrackRow(
-                                    track: track,
-                                    queue: tracks,
-                                    player: player,
-                                    showNowPlaying: $showNowPlaying,
-                                    artworkURL: release.artworkURL
-                                )
-                                if track.id != tracks.last?.id {
-                                    Divider().opacity(0.35)
-                                }
+                if isLoading {
+                    CatalogLoadingView()
+                        .padding(.horizontal, 20)
+                } else if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 20)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(tracks) { track in
+                            CatalogTrackRow(
+                                track: track,
+                                queue: tracks,
+                                player: player,
+                                showNowPlaying: $showNowPlaying,
+                                artworkURL: release.artworkURL
+                            )
+                            if track.id != tracks.last?.id {
+                                Divider().opacity(0.35)
                             }
                         }
-                        .padding(.horizontal, 20)
                     }
+                    .padding(.horizontal, 20)
                 }
 
                 Spacer(minLength: 120)
@@ -351,7 +350,6 @@ struct NewReleaseDetailView: View {
         .scrollIndicators(.hidden)
         .background(AppBackground())
         .motifZoomDestination(release.id)
-        .motifLandingReveal($landed)
         .navigationTitle(release.title)
         .navigationBarTitleDisplayMode(.inline)
         .nativeScrollHeader()
@@ -376,22 +374,20 @@ struct NewReleaseDetailView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
             }
-            .shadow(color: .black.opacity(0.24), radius: 14, y: 8)
+            .shadow(color: .black.opacity(0.24), radius: 24, y: 12)
 
-            if landed {
-                Text(release.title)
-                    .font(.system(size: 28, weight: .bold))
-                    .tracking(-0.7)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 20)
+            Text(release.title)
+                .font(.system(size: 28, weight: .bold))
+                .tracking(-0.7)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
 
-                Text(release.artist)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 20)
-            }
+            Text(release.artist)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)

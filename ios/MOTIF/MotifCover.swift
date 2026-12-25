@@ -128,8 +128,8 @@ actor CatalogArtworkStore {
     }
 }
 
-/// Real artist photos for artist shelves and pages. Deezer's public artist
-/// search needs no key, so an artist card shows a real photo instead of an
+/// Real artist photos for the catalog's artist shelves. Deezer's public
+/// artist search needs no key, so an artist card shows a photo instead of an
 /// album cover or a monogram.
 actor ArtistPhotoStore {
     static let shared = ArtistPhotoStore()
@@ -137,55 +137,31 @@ actor ArtistPhotoStore {
     private static let cacheKey = "motif.catalog.artistPhotos"
 
     private var resolved: [String: String]
-    private var inFlight: [String: Task<String?, Never>] = [:]
+    private var inFlight: Set<String> = []
 
     init() {
         resolved = (UserDefaults.standard.dictionary(forKey: Self.cacheKey) as? [String: String]) ?? [:]
     }
 
     func cachedPhoto(name: String) -> URL? {
-        let key = Self.key(name)
-        guard let value = resolved[key] else { return nil }
-        // Older builds cached 500 px photos. Drop them so the page asks for
-        // the 1000 px original once and keeps it.
-        guard !Self.isLowResolution(value) else {
-            resolved.removeValue(forKey: key)
-            UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
-            return nil
-        }
-        return URL(string: value)
+        resolved[name.lowercased()].flatMap(URL.init(string:))
     }
 
     func photo(name: String) async -> URL? {
         // Demo screenshots stay offline and keep the seeded placeholder covers.
         guard !DemoMode.isEnabled else { return nil }
-        let key = Self.key(name)
-        guard !key.isEmpty else { return nil }
-        if let cached = cachedPhoto(name: name) { return cached }
+        let key = name.lowercased()
+        if let value = resolved[key] { return URL(string: value) }
+        guard !inFlight.contains(key) else { return nil }
+        inFlight.insert(key)
+        defer { inFlight.remove(key) }
 
-        // A grid card and the page it opens can ask at the same moment. Both
-        // wait on one request instead of the second one falling back early.
-        if let existing = inFlight[key] {
-            let value = await existing.value
-            return value.flatMap(URL.init(string:))
-        }
-        let task = Task<String?, Never> { [weak self] in
-            guard let self else { return nil }
-            return await self.fetchPhoto(name: name, key: key)
-        }
-        inFlight[key] = task
-        let value = await task.value
-        inFlight[key] = nil
-        return value.flatMap(URL.init(string:))
-    }
-
-    private func fetchPhoto(name: String, key: String) async -> String? {
         guard var components = URLComponents(
             string: "https://api.deezer.com/search/artist"
         ) else { return nil }
         components.queryItems = [
             URLQueryItem(name: "q", value: name),
-            URLQueryItem(name: "limit", value: "5")
+            URLQueryItem(name: "limit", value: "1")
         ]
         guard let url = components.url else { return nil }
 
@@ -195,36 +171,15 @@ actor ArtistPhotoStore {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              let payload = try? JSONDecoder().decode(DeezerResponse.self, from: data)
+              let payload = try? JSONDecoder().decode(DeezerResponse.self, from: data),
+              let first = payload.data.first,
+              let picture = first.pictureBig ?? first.pictureMedium,
+              !picture.isEmpty
         else { return nil }
-
-        // Prefer an exact name match so a similar artist never wins the photo.
-        let match = payload.data.first { Self.key($0.name) == key }
-            ?? payload.data.first
-        guard let match else { return nil }
-        let picture = match.pictureXL ?? match.pictureBig ?? match.pictureMedium
-        guard let picture, !picture.isEmpty else { return nil }
 
         resolved[key] = picture
         UserDefaults.standard.set(resolved, forKey: Self.cacheKey)
-        return picture
-    }
-
-    private static func key(_ name: String) -> String {
-        name
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(
-                options: [.diacriticInsensitive, .caseInsensitive],
-                locale: .current
-            )
-            .lowercased()
-    }
-
-    private static func isLowResolution(_ value: String) -> Bool {
-        let lower = value.lowercased()
-        return lower.contains("/500x500")
-            || lower.contains("/264x264")
-            || lower.contains("/250x250")
+        return URL(string: picture)
     }
 
     private struct DeezerResponse: Decodable {
@@ -232,14 +187,10 @@ actor ArtistPhotoStore {
     }
 
     private struct Artist: Decodable {
-        let name: String
-        let pictureXL: String?
         let pictureBig: String?
         let pictureMedium: String?
 
         enum CodingKeys: String, CodingKey {
-            case name
-            case pictureXL = "picture_xl"
             case pictureBig = "picture_big"
             case pictureMedium = "picture_medium"
         }
@@ -332,24 +283,22 @@ struct MotifCover: View {
         guard !DemoMode.isEnabled else { return }
         guard artworkURL == nil else { return }
 
-        // An artist card asks for a real artist photo first. A supplied album
-        // cover is only the fallback when no photo can be found.
+        if let suppliedArtwork {
+            artworkURL = suppliedArtwork
+            return
+        }
+
+
+
         if artistPhoto {
             if let cached = await ArtistPhotoStore.shared.cachedPhoto(name: title) {
                 artworkURL = cached
-                warmBackdrop(for: cached)
                 return
             }
             if let photo = await ArtistPhotoStore.shared.photo(name: title) {
                 artworkURL = photo
-                warmBackdrop(for: photo)
                 return
             }
-        }
-
-        if let suppliedArtwork {
-            artworkURL = suppliedArtwork
-            return
         }
 
         if let cached = await CatalogArtworkStore.shared.cachedArtwork(
@@ -367,15 +316,6 @@ struct MotifCover: View {
             album: album
         ) {
             artworkURL = found
-        }
-    }
-
-    /// Samples the page wash before the artist page opens, so the zoom lands
-    /// on the photo's colors instead of a plain white background.
-    private func warmBackdrop(for url: URL) {
-        guard !DemoMode.isEnabled else { return }
-        Task(priority: .utility) {
-            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
         }
     }
 
