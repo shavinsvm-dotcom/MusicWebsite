@@ -423,6 +423,19 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
+extension Color {
+    /// Muted grey highlight for a selected glass control, like the Files app
+    /// bar. It stays grey in both modes instead of flipping to solid black.
+    static var motifGlassHighlight: Color {
+        Color(uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(white: 1.0, alpha: 0.18)
+            }
+            return UIColor(white: 0.0, alpha: 0.11)
+        })
+    }
+}
+
 extension View {
     /// Uses Apple's Liquid Glass on iOS 26 and falls back to a thin system
     /// material on earlier versions. The only hand-built glass in MOTIF is

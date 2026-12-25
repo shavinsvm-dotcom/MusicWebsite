@@ -374,9 +374,8 @@ struct LibraryView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .padding(.horizontal, 14)
                 .frame(height: 33)
-                .background(Capsule().fill(Color.primary.opacity(0.9)))
-                .foregroundStyle(Color(uiColor: .systemBackground))
-                .motifShadow(0.6)
+                .background(Capsule().fill(Color.motifGlassHighlight))
+                .foregroundStyle(Color.primary)
         } else {
             Text(option.title)
                 .font(.system(size: 12, weight: .semibold))

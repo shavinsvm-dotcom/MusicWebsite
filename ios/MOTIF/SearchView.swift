@@ -148,7 +148,7 @@ private struct SearchChipSurface: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if selected {
-            content.background(Capsule().fill(Color.primary))
+            content.background(Capsule().fill(Color.motifGlassHighlight))
         } else {
             content.nativeGlass(Capsule(), interactive: true)
         }
@@ -278,9 +278,7 @@ struct SearchView: View {
                     } label: {
                         Text(item.title)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(
-                                filter == item ? Color(uiColor: .systemBackground) : Color.primary
-                            )
+                            .foregroundStyle(Color.primary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .modifier(SearchChipSurface(selected: filter == item))
@@ -298,7 +296,7 @@ struct SearchView: View {
                         Text("Verified")
                             .font(.system(size: 13, weight: .semibold))
                     }
-                    .foregroundStyle(verifiedOnly ? Color(uiColor: .systemBackground) : Color.primary)
+                    .foregroundStyle(Color.primary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .modifier(SearchChipSurface(selected: verifiedOnly))
