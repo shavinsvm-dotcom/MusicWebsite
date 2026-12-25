@@ -46,8 +46,9 @@ struct LibraryView: View {
             get: { section },
             set: { next in
                 guard next != section else { return }
-                sectionRaw = next.rawValue
-                MotifHaptics.play(.selection)
+                withAnimation(MotifMotion.control) {
+                    sectionRaw = next.rawValue
+                }
             }
         )
     }
@@ -110,7 +111,7 @@ struct LibraryView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if hasContent {
                         librarySearchField
-                        sectionSlider
+                        sectionChips
                         sectionHeader
                     }
 
@@ -129,6 +130,8 @@ struct LibraryView: View {
                                 artistsGrid
                             }
                         }
+                        .id(section)
+                        .transition(.opacity)
                     } else {
                         emptyState
                     }
@@ -136,6 +139,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 120)
+                .motifPageEntrance()
             }
             .scrollIndicators(.hidden)
             .background(AppBackground())
@@ -343,16 +347,44 @@ struct LibraryView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The native iOS segmented slider for the library filters. The system
-    /// draws the sliding grey thumb and its own smooth motion.
-    private var sectionSlider: some View {
-        Picker("Library section", selection: sectionBinding) {
-            ForEach(LibrarySection.allCases) { option in
-                Text(option.title).tag(option)
+    private var sectionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(LibrarySection.allCases) { option in
+                    Button {
+                        sectionBinding.wrappedValue = option
+                    } label: {
+                        sectionChipLabel(option)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.title)
+                    .accessibilityAddTraits(section == option ? .isSelected : [])
+                }
             }
+            .padding(.vertical, 2)
         }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("library.section")
+        .accessibilityLabel("Library section")
+    }
+
+    @ViewBuilder
+    private func sectionChipLabel(_ option: LibrarySection) -> some View {
+        let selected = section == option
+        if selected {
+            Text(option.title)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 14)
+                .frame(height: 33)
+                .background(Capsule().fill(Color.primary.opacity(0.9)))
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .motifShadow(0.6)
+        } else {
+            Text(option.title)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 14)
+                .frame(height: 33)
+                .foregroundStyle(.secondary)
+                .nativeGlass(Capsule(), interactive: true)
+        }
     }
 
     @ViewBuilder
@@ -474,6 +506,7 @@ struct LibraryView: View {
                             LibraryAlbumGridCard(album: album)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+                        .motifZoomSource("album:\(album.id)")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -509,6 +542,7 @@ struct LibraryView: View {
                             LibraryArtistGridCard(artist: artist)
                         }
                         .buttonStyle(MotifPressStyle(scale: 0.95, opacity: 0.92))
+                        .motifZoomSource("artist:\(artist.name)")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -579,6 +613,7 @@ struct LibraryView: View {
             PlaylistTile(playlist: playlist, tracks: tracks)
         }
         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.92))
+        .motifZoomSource(playlist.id.uuidString)
         .contextMenu {
             Button {
                 play(tracks)

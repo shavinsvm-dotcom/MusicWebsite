@@ -120,7 +120,7 @@ struct SmartPlaylistView: View {
                 }
             }
         }
-        .tint(Color.motifControlTint)
+        .tint(.primary)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .animation(reduceMotion ? nil : MotifMotion.settle, value: phase)

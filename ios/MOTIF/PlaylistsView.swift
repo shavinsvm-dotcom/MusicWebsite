@@ -8,13 +8,11 @@ struct PlaylistArtwork: View {
     var card = true
 
     var body: some View {
-        // The tile and the playlist page share the 480 px card decode, so the
-        // page opens with its cover art already cached.
         if let cover = playlist.customCoverURL {
-            ArtworkView(url: cover, seed: playlist.name, card: true)
+            ArtworkView(url: cover, seed: playlist.name, card: card)
                 .id(cover)
         } else {
-            PlaylistMosaic(tracks: tracks, card: true)
+            PlaylistMosaic(tracks: tracks, card: card)
         }
     }
 }
@@ -37,7 +35,7 @@ struct PlaylistMosaic: View {
                 ArtworkView(
                     url: track.artworkURL,
                     seed: track.title + track.artist,
-                    card: true,
+                    card: card,
                     lookupTitle: track.title,
                     lookupArtist: track.artist,
                     lookupAlbum: track.album
@@ -85,19 +83,23 @@ struct PlaylistMosaic: View {
     private func cell(_ index: Int, width: CGFloat, height: CGFloat) -> some View {
         if index < tracks.count {
             let track = tracks[index]
-            // Grid tile and page hero read the same card decode, so opening a
-            // playlist shows its mosaic at once, and provider rows resolve
-            // their real covers instead of a provider thumbnail.
-            ArtworkView(
-                url: track.artworkURL,
-                seed: track.title + track.artist,
-                card: true,
-                lookupTitle: track.title,
-                lookupArtist: track.artist,
-                lookupAlbum: track.album
-            )
-            .frame(width: width, height: height)
-            .clipped()
+            if card {
+                ArtworkView(
+                    url: track.artworkURL,
+                    seed: track.title + track.artist,
+                    thumbnail: true
+                )
+                .frame(width: width, height: height)
+                .clipped()
+            } else {
+                ArtworkView(
+                    url: track.artworkURL,
+                    seed: track.title + track.artist,
+                    card: true
+                )
+                .frame(width: width, height: height)
+                .clipped()
+            }
         } else {
             Color(white: 0.12)
                 .frame(width: width, height: height)
@@ -114,9 +116,6 @@ struct PlaylistTile: View {
             PlaylistArtwork(playlist: playlist, tracks: tracks)
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                // Only the cover feeds the zoom, so the snapshot stays small
-                // and carries no title text or shadow.
-                .motifZoomSource(playlist.id.uuidString)
                 .motifShadow(0.85)
 
             Text(playlist.name)
@@ -133,14 +132,6 @@ struct PlaylistTile: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: playlist.id) {
-            // Sample the cover wash while the tile sits in the grid, so the
-            // playlist page opens with its colour already in place.
-            guard let url = playlist.customCoverURL
-                ?? tracks.compactMap(\.artworkURL).first
-            else { return }
-            _ = await PlaybackBackdropCache.shared.prepareGradient(for: url)
-        }
     }
 }
 

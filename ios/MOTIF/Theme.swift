@@ -423,30 +423,6 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
-extension Color {
-    /// Muted grey highlight for a selected glass control, like the Files app
-    /// bar. It stays grey in both modes instead of flipping to solid black.
-    static var motifGlassHighlight: Color {
-        Color(uiColor: UIColor { traits in
-            if traits.userInterfaceStyle == .dark {
-                return UIColor(white: 1.0, alpha: 0.24)
-            }
-            return UIColor(white: 0.0, alpha: 0.14)
-        })
-    }
-
-    /// Readable muted grey for selected tab items, toolbar buttons and
-    /// controls in the navigation bar. It replaces the hard black/white tint.
-    static var motifControlTint: Color {
-        Color(uiColor: UIColor { traits in
-            if traits.userInterfaceStyle == .dark {
-                return UIColor(white: 0.82, alpha: 1)
-            }
-            return UIColor(white: 0.32, alpha: 1)
-        })
-    }
-}
-
 extension View {
     /// Uses Apple's Liquid Glass on iOS 26 and falls back to a thin system
     /// material on earlier versions. The only hand-built glass in MOTIF is
@@ -637,6 +613,26 @@ private struct MotifTextShadowModifier: ViewModifier {
     }
 }
 
+/// Page entrance from the guide: fade in and rise 7 pt on the smooth spring.
+private struct MotifPageEntranceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 7)
+            .onAppear {
+                guard !shown else { return }
+                if reduceMotion {
+                    shown = true
+                } else {
+                    withAnimation(LiltMotion.smooth) { shown = true }
+                }
+            }
+    }
+}
+
 /// Staggered rise-in for the children of the full-screen player.
 private struct MotifRiseModifier: ViewModifier {
     var delay: Double = 0
@@ -667,6 +663,11 @@ extension View {
     /// Keeps headings readable over the blurred cover background.
     func motifTextShadow() -> some View {
         modifier(MotifTextShadowModifier())
+    }
+
+    /// Page content fades in and rises 7 pt on the smooth spring.
+    func motifPageEntrance() -> some View {
+        modifier(MotifPageEntranceModifier())
     }
 
     /// Staggered rise-in for the full-screen player sections.
@@ -703,6 +704,11 @@ extension View {
     func motifZoomDestination(_ id: String) -> some View {
         modifier(MotifZoomDestinationModifier(id: id))
     }
+
+    /// Gently fades and settles a tab's content when the tab becomes active.
+    func motifTabArrival(_ isActive: Bool) -> some View {
+        modifier(MotifTabArrivalModifier(isActive: isActive))
+    }
 }
 
 private struct MotifZoomSourceModifier: ViewModifier {
@@ -730,6 +736,27 @@ private struct MotifZoomDestinationModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct MotifTabArrivalModifier: ViewModifier {
+    let isActive: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reduceMotion || settled ? 1 : 0)
+            .scaleEffect(reduceMotion || settled ? 1 : 0.985)
+            .onChange(of: isActive) { active in
+                guard active, !reduceMotion else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { settled = false }
+                Task { @MainActor in
+                    withAnimation(LiltMotion.smooth) { settled = true }
+                }
+            }
     }
 }
 
@@ -1444,19 +1471,7 @@ struct DetailBackdrop: View {
     let artworkURL: URL?
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var gradient: PlayerGradient
-
-    init(artworkURL: URL?) {
-        self.artworkURL = artworkURL
-        // Start from an already-sampled cover wash, so the first frame of a
-        // page push is final and never flashes the fallback colours.
-        if let url = artworkURL,
-           let cached = PlaybackBackdropCache.shared.gradient(for: url) {
-            _gradient = State(initialValue: cached)
-        } else {
-            _gradient = State(initialValue: .fallback)
-        }
-    }
+    @State private var gradient = PlayerGradient.fallback
 
     private var base: Color {
         Color(uiColor: .systemBackground)
@@ -1535,18 +1550,11 @@ final class PlaybackBackdropCache {
     func prepareGradient(for url: URL) async -> PlayerGradient {
         if let cached = gradient(for: url) { return cached }
 
-        // A 3×3 colour sample only needs a tiny decode. Any rendition already
-        // in the cache is enough, and reusing it avoids a second download when
-        // a grid tile has already loaded the card art.
-        let artwork: UIImage?
-        if let ready = ArtworkImageCache.shared.card(for: url)
-            ?? ArtworkImageCache.shared.image(for: url)
-            ?? ArtworkImageCache.shared.thumbnail(for: url) {
-            artwork = ready
-        } else {
-            artwork = await ArtworkImageCache.shared.loadThumbnail(for: url)
-        }
-        guard let artwork else {
+        // A 3×3 colour sample only needs a tiny decode. Loading the original
+        // file here used to put a full-resolution cover back into the row
+        // cache, so every list item that reused the artwork rendered a huge
+        // texture.
+        guard let artwork = await ArtworkImageCache.shared.loadThumbnail(for: url) else {
             return .fallback
         }
 
@@ -1874,7 +1882,7 @@ struct GlassActionButton: View {
             .padding(.vertical, prominent ? 11 : 7)
             .background {
                 if prominent {
-                    Capsule().fill(Color.motifGlassHighlight)
+                    Capsule().fill(Color.primary.opacity(0.12))
                 }
             }
             .nativeGlass(Capsule(), interactive: true)
@@ -1909,15 +1917,12 @@ struct LiltPrimaryButton: View {
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(Color(uiColor: .systemBackground))
             .padding(.horizontal, 18)
             .frame(maxWidth: expands ? CGFloat.infinity : nil)
             .frame(height: height)
-            .background(Color.motifGlassHighlight, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            }
-            .motifShadow(0.5)
+            .background(Color.primary, in: Capsule())
+            .motifShadow(0.75)
             .contentShape(Capsule())
         }
         .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.94))

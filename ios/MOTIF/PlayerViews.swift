@@ -3,77 +3,44 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// Screen positions shared by the mini player cover and the full player cover.
-/// They live in separate view trees (the mini player sits in the tab bar
-/// accessory), so the root view flies a stand-in cover between these frames.
-final class PlayerMorphBridge {
-    static let shared = PlayerMorphBridge()
-
-    var miniCoverFrame: CGRect = .zero
-    var miniCornerRadius: CGFloat = 10.5
-    var miniTrackID: UUID?
-    var miniCoverURL: URL?
-    var heroFrame: CGRect = .zero
-    var heroURL: URL?
-}
-
 struct MiniPlayer: View {
-    /// How the mini player is drawn.
-    /// - `floating`: own glass pill above the tab bar (iOS 16–18).
-    /// - `accessory`: inside the system tab accessory, which supplies the
-    ///   Liquid Glass capsule (iOS 26).
-    /// - `inline`: tucked into the minimized tab bar (iOS 26).
-    enum Presentation {
-        case floating
-        case accessory
-        case inline
-    }
-
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
-    var coverHidden: Bool = false
-    var presentation: Presentation = .floating
+    let transitionSourceID: String
+    let transitionNamespace: Namespace.ID
     @State private var artworkURL: URL?
     @State private var previousPulse = 0
     @State private var nextPulse = 0
     @State private var playBounce = false
 
-    private var isInline: Bool { presentation == .inline }
-    private var isFloating: Bool { presentation == .floating }
-
     var body: some View {
-        Group {
-            if let track = player.current {
-                if isInline {
-                    inlinePlayer(track)
-                } else {
-                    fullPlayer(track)
-                }
-            }
-        }
-        .animation(MotifMotion.control, value: player.current == nil)
-        .task(id: player.current?.id) {
-            guard let track = player.current else {
-                artworkURL = nil
-                return
-            }
-            // Drop the last song's resolved cover first so it can never
-            // flash when the mini player returns.
-            artworkURL = nil
-            await resolveArtwork(track)
-        }
-    }
-
-    // MARK: - Full pill
-
-    private func fullPlayer(_ track: Track) -> some View {
+        if let track = player.current {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button {
                         showNowPlaying = true
                     } label: {
                         HStack(spacing: 9) {
-                            cover(track, size: 34, cornerRadius: 10.5, ring: true)
+                            ArtworkView(
+                                url: artworkURL ?? track.artworkURL,
+                                seed: track.title + track.artist,
+                                thumbnail: true
+                            )
+                            .id(track.id)
+                            .frame(width: 34, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+                            .overlay {
+                                ArtworkProgressRing(size: 36, cornerRadius: 11.5)
+                            }
+                            // The cover is the zoom source. The player grows out
+                            // of the small cover, not out of the whole pill.
+                            .modifier(
+                                MiniPlayerTransitionSource(
+                                    sourceID: transitionSourceID,
+                                    namespace: transitionNamespace
+                                )
+                            )
+                            .transition(.opacity)
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(track.title)
@@ -109,7 +76,6 @@ struct MiniPlayer: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .motifBounce(tick: previousPulse)
                                     .frame(width: 30, height: 30)
-                                    .background { Circle().fill(Color.motifGlassHighlight) }
                                     .contentShape(Circle())
                                     .playerGlass(Circle(), interactive: true)
                             }
@@ -133,7 +99,6 @@ struct MiniPlayer: View {
                                         value: playBounce
                                     )
                                     .frame(width: 34, height: 34)
-                                    .background { Circle().fill(Color.motifGlassHighlight) }
                                     .contentShape(Circle())
                                     .playerGlass(Circle(), interactive: true)
                             }
@@ -150,7 +115,6 @@ struct MiniPlayer: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .motifBounce(tick: nextPulse)
                                     .frame(width: 30, height: 30)
-                                    .background { Circle().fill(Color.motifGlassHighlight) }
                                     .contentShape(Circle())
                                     .playerGlass(Circle(), interactive: true)
                             }
@@ -160,137 +124,29 @@ struct MiniPlayer: View {
                     }
                 }
                 .animation(MotifMotion.artwork, value: track.id)
-                .padding(.horizontal, isFloating ? 8 : 10)
-                .frame(height: isFloating ? 46 : 50)
-                .frame(maxWidth: .infinity)
+                .padding(.leading, 8)
+                .padding(.trailing, 8)
+                .frame(height: 46)
             }
-            .background {
-                if isFloating {
-                    Color.clear
-                        .playerGlass(Capsule())
-                }
-            }
-            .contentShape(Capsule())
-            .motifShadow(isFloating ? 1.0 : 0)
-            .padding(.horizontal, isFloating ? 20 : 0)
-            .padding(.bottom, isFloating ? 6 : 0)
-            .transition(
-                isFloating
-                    ? .move(edge: .bottom).combined(with: .opacity)
-                    : .opacity
-            )
-    }
-
-    // MARK: - Inline (minimized tab bar)
-
-    private func inlinePlayer(_ track: Track) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                showNowPlaying = true
-            } label: {
-                HStack(spacing: 7) {
-                    cover(track, size: 26, cornerRadius: 7.5, ring: false)
-                    Text(track.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.9))
-            .layoutPriority(1)
-            .accessibilityLabel("Open player")
-            .accessibilityIdentifier("mini.player")
-
-            Button {
-                playBounce = true
-                withAnimation(MotifMotion.control) {
-                    player.toggle()
-                }
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                    playBounce = false
-                }
-            } label: {
-                PlayPauseGlyph(isPlaying: player.isPlaying, size: 13)
-                    .scaleEffect(playBounce ? 1.16 : 1)
-                    .animation(
-                        .spring(response: 0.22, dampingFraction: 0.55),
-                        value: playBounce
-                    )
-                    .frame(width: 26, height: 26)
-                    .background { Circle().fill(Color.motifGlassHighlight) }
-                    .contentShape(Circle())
-            }
-            .buttonStyle(PlayerControlPressStyle(scale: 0.93, pressedOpacity: 0.9, haptic: .medium))
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-        }
-        .frame(height: 34)
-        .padding(.horizontal, 4)
-        .animation(MotifMotion.artwork, value: track.id)
-        .transition(.opacity)
-    }
-
-    // MARK: - Cover
-
-    private func cover(
-        _ track: Track,
-        size: CGFloat,
-        cornerRadius: CGFloat,
-        ring: Bool
-    ) -> some View {
-        ArtworkView(
-            url: artworkURL ?? track.artworkURL,
-            seed: track.title + track.artist,
-            thumbnail: true
-        )
-        .id(track.id)
-        .frame(width: size, height: size)
-        .background {
-            GeometryReader { proxy in
+            .background(
                 Color.clear
-                    .onAppear {
-                        reportCoverFrame(
-                            proxy.frame(in: .global),
-                            track: track,
-                            cornerRadius: cornerRadius
-                        )
-                    }
-                    .onChange(of: proxy.frame(in: .global)) { frame in
-                        reportCoverFrame(
-                            frame,
-                            track: track,
-                            cornerRadius: cornerRadius
-                        )
-                    }
+                    .playerGlass(Capsule())
+            )
+            .contentShape(Capsule())
+            .task(id: track.id) {
+                // Drop the last song's resolved cover first so it can never
+                // flash when the mini player returns.
+                artworkURL = nil
+                await resolveArtwork(track)
             }
+            .motifShadow(1.0)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 6)
+            .transition(
+                .move(edge: .bottom)
+                    .combined(with: .opacity)
+            )
         }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay {
-            if ring {
-                ArtworkProgressRing(size: size + 2, cornerRadius: cornerRadius + 1)
-            }
-        }
-        // The root view hides this cover while its stand-in copy flies between
-        // the mini player and the player, so no second cover is on screen.
-        .opacity(coverHidden ? 0 : 1)
-        .transition(.opacity)
-    }
-
-    /// Writes the mini player cover's screen frame for the player morph.
-    private func reportCoverFrame(_ frame: CGRect, track: Track, cornerRadius: CGFloat) {
-        let bridge = PlayerMorphBridge.shared
-        bridge.miniCoverFrame = frame
-        bridge.miniCornerRadius = cornerRadius
-        bridge.miniTrackID = track.id
-        bridge.miniCoverURL = artworkURL ?? track.artworkURL
-    }
-
-    private func reportResolvedCover(_ url: URL?, track: Track) {
-        let bridge = PlayerMorphBridge.shared
-        bridge.miniCoverURL = url ?? track.artworkURL
-        bridge.miniTrackID = track.id
     }
 
     /// The mini player draws the catalog's own cover, since provider
@@ -300,7 +156,6 @@ struct MiniPlayer: View {
         guard !DemoMode.isEnabled else { return }
         if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
             artworkURL = url
-            reportResolvedCover(url, track: track)
             return
         }
 
@@ -310,45 +165,18 @@ struct MiniPlayer: View {
             album: track.album
         ) {
             artworkURL = cached
-            reportResolvedCover(cached, track: track)
             return
         }
 
-        let resolved = await CatalogArtworkStore.shared.artwork(
+        artworkURL = await CatalogArtworkStore.shared.artwork(
             title: track.title,
             artist: track.artist,
             album: track.album
         )
-        artworkURL = resolved
-        reportResolvedCover(resolved, track: track)
     }
 
 }
 
-/// Reports the big player cover's screen frame so the stand-in cover can
-/// land on it exactly. The cover stays laid out while hidden, so the frame is
-/// valid from the first layout pass.
-private struct HeroCoverFrameReporter: ViewModifier {
-    let url: URL?
-    let report: (CGRect, URL?) -> Void
-
-    func body(content: Content) -> some View {
-        content.background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear {
-                        report(proxy.frame(in: .global), url)
-                    }
-                    .onChange(of: proxy.frame(in: .global)) { frame in
-                        report(frame, url)
-                    }
-                    .onChange(of: url) { newURL in
-                        report(proxy.frame(in: .global), newURL)
-                    }
-            }
-        }
-    }
-}
 
 private struct PlayerBackdrop: View {
     let artworkURL: URL?
@@ -450,10 +278,6 @@ struct NowPlayingView: View {
 
     let backdropImage: UIImage?
     let onClose: () -> Void
-    /// Keeps the large cover hidden while the stand-in cover flies to it.
-    var heroHidden: Bool = false
-    /// Reports the large cover's screen frame and artwork URL.
-    var onHeroChange: ((CGRect, URL?) -> Void)? = nil
 
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
     @AppStorage("motif.animatedCovers") private var animatedCovers = false
@@ -659,13 +483,6 @@ struct NowPlayingView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                )
-                .opacity(heroHidden ? 0 : 1)
-                .modifier(
-                    HeroCoverFrameReporter(url: artworkSource ?? track.artworkURL) { frame, url in
-                        onHeroChange?(frame, url)
-                        return ()
-                    }
                 )
                 .scaleEffect(player.isPlaying ? 1 : 0.94)
                 .animation(LiltMotion.release, value: player.isPlaying)
@@ -1364,6 +1181,24 @@ private final class ThickTrackSlider: UISlider {
             width: base.width,
             height: trackHeight
         )
+    }
+}
+
+private struct MiniPlayerTransitionSource: ViewModifier {
+    let sourceID: String
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.matchedTransitionSource(id: sourceID, in: namespace) { source in
+                source.clipShape(
+                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                )
+            }
+        } else {
+            content
+        }
     }
 }
 
