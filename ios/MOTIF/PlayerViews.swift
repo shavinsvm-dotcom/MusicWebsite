@@ -3,6 +3,20 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Screen positions shared by the mini player cover and the full player cover.
+/// They live in separate view trees (the mini player sits in the tab bar
+/// accessory), so the root view flies a stand-in cover between these frames.
+final class PlayerMorphBridge {
+    static let shared = PlayerMorphBridge()
+
+    var miniCoverFrame: CGRect = .zero
+    var miniCornerRadius: CGFloat = 10.5
+    var miniTrackID: UUID?
+    var miniCoverURL: URL?
+    var heroFrame: CGRect = .zero
+    var heroURL: URL?
+}
+
 struct MiniPlayer: View {
     /// How the mini player is drawn.
     /// - `floating`: own glass pill above the tab bar (iOS 16–18).
@@ -17,8 +31,7 @@ struct MiniPlayer: View {
 
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
-    let transitionSourceID: String
-    let transitionNamespace: Namespace.ID
+    var coverHidden: Bool = false
     var presentation: Presentation = .floating
     @State private var artworkURL: URL?
     @State private var previousPulse = 0
@@ -234,23 +247,50 @@ struct MiniPlayer: View {
         )
         .id(track.id)
         .frame(width: size, height: size)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        reportCoverFrame(
+                            proxy.frame(in: .global),
+                            track: track,
+                            cornerRadius: cornerRadius
+                        )
+                    }
+                    .onChange(of: proxy.frame(in: .global)) { frame in
+                        reportCoverFrame(
+                            frame,
+                            track: track,
+                            cornerRadius: cornerRadius
+                        )
+                    }
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay {
             if ring {
                 ArtworkProgressRing(size: size + 2, cornerRadius: cornerRadius + 1)
             }
         }
-        // The cover is the zoom source. The player grows out of the small
-        // cover, not out of the whole pill. The clip keeps the snapshot
-        // painted and rounded while it scales, matching this cover's radius.
-        .modifier(
-            MiniPlayerTransitionSource(
-                sourceID: transitionSourceID,
-                namespace: transitionNamespace,
-                cornerRadius: cornerRadius
-            )
-        )
+        // The root view hides this cover while its stand-in copy flies between
+        // the mini player and the player, so no second cover is on screen.
+        .opacity(coverHidden ? 0 : 1)
         .transition(.opacity)
+    }
+
+    /// Writes the mini player cover's screen frame for the player morph.
+    private func reportCoverFrame(_ frame: CGRect, track: Track, cornerRadius: CGFloat) {
+        let bridge = PlayerMorphBridge.shared
+        bridge.miniCoverFrame = frame
+        bridge.miniCornerRadius = cornerRadius
+        bridge.miniTrackID = track.id
+        bridge.miniCoverURL = artworkURL ?? track.artworkURL
+    }
+
+    private func reportResolvedCover(_ url: URL?, track: Track) {
+        let bridge = PlayerMorphBridge.shared
+        bridge.miniCoverURL = url ?? track.artworkURL
+        bridge.miniTrackID = track.id
     }
 
     /// The mini player draws the catalog's own cover, since provider
@@ -260,6 +300,7 @@ struct MiniPlayer: View {
         guard !DemoMode.isEnabled else { return }
         if let url = track.artworkURL, !ArtworkImageCache.isProviderThumbnail(url) {
             artworkURL = url
+            reportResolvedCover(url, track: track)
             return
         }
 
@@ -269,18 +310,45 @@ struct MiniPlayer: View {
             album: track.album
         ) {
             artworkURL = cached
+            reportResolvedCover(cached, track: track)
             return
         }
 
-        artworkURL = await CatalogArtworkStore.shared.artwork(
+        let resolved = await CatalogArtworkStore.shared.artwork(
             title: track.title,
             artist: track.artist,
             album: track.album
         )
+        artworkURL = resolved
+        reportResolvedCover(resolved, track: track)
     }
 
 }
 
+/// Reports the big player cover's screen frame so the stand-in cover can
+/// land on it exactly. The cover stays laid out while hidden, so the frame is
+/// valid from the first layout pass.
+private struct HeroCoverFrameReporter: ViewModifier {
+    let url: URL?
+    let report: (CGRect, URL?) -> Void
+
+    func body(content: Content) -> some View {
+        content.background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        report(proxy.frame(in: .global), url)
+                    }
+                    .onChange(of: proxy.frame(in: .global)) { frame in
+                        report(frame, url)
+                    }
+                    .onChange(of: url) { newURL in
+                        report(proxy.frame(in: .global), newURL)
+                    }
+            }
+        }
+    }
+}
 
 private struct PlayerBackdrop: View {
     let artworkURL: URL?
@@ -382,6 +450,10 @@ struct NowPlayingView: View {
 
     let backdropImage: UIImage?
     let onClose: () -> Void
+    /// Keeps the large cover hidden while the stand-in cover flies to it.
+    var heroHidden: Bool = false
+    /// Reports the large cover's screen frame and artwork URL.
+    var onHeroChange: ((CGRect, URL?) -> Void)? = nil
 
     @ObservedObject private var motionArtwork = MotionArtworkStore.shared
     @AppStorage("motif.animatedCovers") private var animatedCovers = false
@@ -587,6 +659,13 @@ struct NowPlayingView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
+                )
+                .opacity(heroHidden ? 0 : 1)
+                .modifier(
+                    HeroCoverFrameReporter(url: artworkSource ?? track.artworkURL) { frame, url in
+                        onHeroChange?(frame, url)
+                        return ()
+                    }
                 )
                 .scaleEffect(player.isPlaying ? 1 : 0.94)
                 .animation(LiltMotion.release, value: player.isPlaying)
@@ -1285,25 +1364,6 @@ private final class ThickTrackSlider: UISlider {
             width: base.width,
             height: trackHeight
         )
-    }
-}
-
-private struct MiniPlayerTransitionSource: ViewModifier {
-    let sourceID: String
-    let namespace: Namespace.ID
-    var cornerRadius: CGFloat = 10.5
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.matchedTransitionSource(id: sourceID, in: namespace) { source in
-                source.clipShape(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-            }
-        } else {
-            content
-        }
     }
 }
 
