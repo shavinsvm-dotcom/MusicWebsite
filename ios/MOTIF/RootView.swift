@@ -57,7 +57,9 @@ struct RootView: View {
         tabs
             .modifier(
                 MiniPlayerHost(
-                    showNowPlaying: playerPresented,
+                    // The direct state binding keeps the zoom transition working
+                    // from the tab bar accessory on iOS 26.
+                    showNowPlaying: $showNowPlaying,
                     hasTrack: player.current != nil,
                     player: player,
                     transitionSourceID: playerTransitionID,
