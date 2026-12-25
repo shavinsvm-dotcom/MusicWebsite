@@ -17,8 +17,6 @@ struct MiniPlayer: View {
 
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
-    let transitionSourceID: String
-    let transitionNamespace: Namespace.ID
     var presentation: Presentation = .floating
     @State private var artworkURL: URL?
     @State private var previousPulse = 0
@@ -236,16 +234,6 @@ struct MiniPlayer: View {
                 ArtworkProgressRing(size: size + 2, cornerRadius: cornerRadius + 1)
             }
         }
-        // The cover is the zoom source. The player grows out of the small
-        // cover, not out of the whole pill. The clip keeps the snapshot
-        // painted and rounded while it scales, matching this cover's radius.
-        .modifier(
-            MiniPlayerTransitionSource(
-                sourceID: transitionSourceID,
-                namespace: transitionNamespace,
-                cornerRadius: cornerRadius
-            )
-        )
         .transition(.opacity)
     }
 
@@ -1281,25 +1269,6 @@ private final class ThickTrackSlider: UISlider {
             width: base.width,
             height: trackHeight
         )
-    }
-}
-
-private struct MiniPlayerTransitionSource: ViewModifier {
-    let sourceID: String
-    let namespace: Namespace.ID
-    var cornerRadius: CGFloat = 10.5
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.matchedTransitionSource(id: sourceID, in: namespace) { source in
-                source.clipShape(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-            }
-        } else {
-            content
-        }
     }
 }
 

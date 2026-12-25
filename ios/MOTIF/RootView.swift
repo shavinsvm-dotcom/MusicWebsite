@@ -40,7 +40,6 @@ struct RootView: View {
         DemoMode.isEnabled ? nil : LaunchTrace.priorStage()
     @AppStorage("motif.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("motif.automaticLyrics") private var automaticLyrics = true
-    @Namespace private var playerTransition
 
     private var playerPresented: Binding<Bool> {
         Binding(
@@ -59,9 +58,7 @@ struct RootView: View {
                 MiniPlayerHost(
                     showNowPlaying: playerPresented,
                     hasTrack: player.current != nil,
-                    player: player,
-                    transitionSourceID: playerTransitionID,
-                    transitionNamespace: playerTransition
+                    player: player
                 )
             )
             .transaction { transaction in
@@ -108,15 +105,11 @@ struct RootView: View {
                     AirPodsMomentOverlay(monitor: routeMonitor)
                 }
             }
+            // The full player opens with the system full screen cover
+            // animation, the same as the widget-fix build. No zoom here.
             .fullScreenCover(isPresented: $showNowPlaying) {
                 playerCoverContent
                     .environmentObject(ambient)
-                    .modifier(
-                        PlayerZoomDestination(
-                            sourceID: playerTransitionID,
-                            namespace: playerTransition
-                        )
-                    )
             }
             .sheet(item: $lyricsPreview) { track in
                 LyricsView(track: track)
@@ -400,10 +393,6 @@ struct RootView: View {
         }
     }
 
-    private var playerTransitionID: String {
-        "now-playing-\(selectedTab.rawValue)"
-    }
-
     @ViewBuilder
     private var playerCoverContent: some View {
         if player.current?.isPodcastEpisode == true {
@@ -436,11 +425,11 @@ struct RootView: View {
     }
 
     private var forYouTab: some View {
-        withMiniPlayer(CatalogView(showNowPlaying: playerPresented), tab: .forYou)
+        withMiniPlayer(CatalogView(showNowPlaying: playerPresented))
     }
 
     private var newReleasesTab: some View {
-        withMiniPlayer(NewReleasesView(showNowPlaying: playerPresented), tab: .newReleases)
+        withMiniPlayer(NewReleasesView(showNowPlaying: playerPresented))
     }
 
     private var podcastsTab: some View {
@@ -448,8 +437,7 @@ struct RootView: View {
             PodcastsView(
                 showNowPlaying: playerPresented,
                 showsDoneButton: false
-            ),
-            tab: .podcasts
+            )
         )
     }
 
@@ -458,67 +446,42 @@ struct RootView: View {
             SearchView(
                 showNowPlaying: playerPresented,
                 pendingQuery: $pendingSearch
-            ),
-            tab: .search
+            )
         )
     }
 
     private var libraryTab: some View {
-        withMiniPlayer(LibraryView(showNowPlaying: playerPresented), tab: .library)
+        withMiniPlayer(LibraryView(showNowPlaying: playerPresented))
     }
 
     /// iOS 26 shows one mini player inside the tab bar accessory, which the
     /// system also folds into the minimized tab bar while scrolling. Older
     /// versions keep one mini player inset per tab, as before.
     @ViewBuilder
-    private func withMiniPlayer<Content: View>(_ content: Content, tab: AppTab) -> some View {
+    private func withMiniPlayer<Content: View>(_ content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
         } else {
-            legacyMiniPlayer(content, tab: tab)
+            legacyMiniPlayer(content)
         }
     }
 
-    private func legacyMiniPlayer<Content: View>(_ content: Content, tab: AppTab) -> some View {
+    private func legacyMiniPlayer<Content: View>(_ content: Content) -> some View {
         content.modifier(MiniPlayerInset(
             showNowPlaying: playerPresented,
-            currentID: player.current?.id,
-            transitionSourceID: "now-playing-\(tab.rawValue)",
-            transitionNamespace: playerTransition
+            currentID: player.current?.id
         ))
     }
 
 }
 
-private struct PlayerZoomDestination: ViewModifier {
-    let sourceID: String
-    let namespace: Namespace.ID
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.navigationTransition(
-                .zoom(sourceID: sourceID, in: namespace)
-            )
-        } else {
-            content
-        }
-    }
-}
-
 private struct MiniPlayerInset: ViewModifier {
     @Binding var showNowPlaying: Bool
     let currentID: UUID?
-    let transitionSourceID: String
-    let transitionNamespace: Namespace.ID
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom, spacing: 0) {
-            MiniPlayer(
-                showNowPlaying: $showNowPlaying,
-                transitionSourceID: transitionSourceID,
-                transitionNamespace: transitionNamespace
-            )
+            MiniPlayer(showNowPlaying: $showNowPlaying)
                 .padding(.bottom, tabBarClearance)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .animation(MotifMotion.control, value: currentID)
@@ -537,8 +500,6 @@ private struct MiniPlayerHost: ViewModifier {
     @Binding var showNowPlaying: Bool
     let hasTrack: Bool
     let player: PlayerManager
-    let transitionSourceID: String
-    let transitionNamespace: Namespace.ID
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -570,12 +531,8 @@ private struct MiniPlayerHost: ViewModifier {
 
     @available(iOS 26.0, *)
     private var accessory: some View {
-        MiniPlayerBottomAccessory(
-            showNowPlaying: $showNowPlaying,
-            transitionSourceID: transitionSourceID,
-            transitionNamespace: transitionNamespace
-        )
-        .environmentObject(player)
+        MiniPlayerBottomAccessory(showNowPlaying: $showNowPlaying)
+            .environmentObject(player)
     }
 }
 
@@ -584,15 +541,11 @@ private struct MiniPlayerHost: ViewModifier {
 @available(iOS 26.0, *)
 private struct MiniPlayerBottomAccessory: View {
     @Binding var showNowPlaying: Bool
-    let transitionSourceID: String
-    let transitionNamespace: Namespace.ID
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
         MiniPlayer(
             showNowPlaying: $showNowPlaying,
-            transitionSourceID: transitionSourceID,
-            transitionNamespace: transitionNamespace,
             presentation: placement == .inline ? .inline : .accessory
         )
     }
