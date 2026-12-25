@@ -4,43 +4,63 @@ import SwiftUI
 import UIKit
 
 struct MiniPlayer: View {
+    /// How the mini player is drawn.
+    /// - `floating`: own glass pill above the tab bar (iOS 16–18).
+    /// - `accessory`: inside the system tab accessory, which supplies the
+    ///   Liquid Glass capsule (iOS 26).
+    /// - `inline`: tucked into the minimized tab bar (iOS 26).
+    enum Presentation {
+        case floating
+        case accessory
+        case inline
+    }
+
     @EnvironmentObject private var player: PlayerManager
     @Binding var showNowPlaying: Bool
     let transitionSourceID: String
     let transitionNamespace: Namespace.ID
+    var presentation: Presentation = .floating
     @State private var artworkURL: URL?
     @State private var previousPulse = 0
     @State private var nextPulse = 0
     @State private var playBounce = false
 
+    private var isInline: Bool { presentation == .inline }
+    private var isFloating: Bool { presentation == .floating }
+
     var body: some View {
-        if let track = player.current {
+        Group {
+            if let track = player.current {
+                if isInline {
+                    inlinePlayer(track)
+                } else {
+                    fullPlayer(track)
+                }
+            }
+        }
+        .animation(MotifMotion.control, value: player.current == nil)
+        .task(id: player.current?.id) {
+            guard let track = player.current else {
+                artworkURL = nil
+                return
+            }
+            // Drop the last song's resolved cover first so it can never
+            // flash when the mini player returns.
+            artworkURL = nil
+            await resolveArtwork(track)
+        }
+    }
+
+    // MARK: - Full pill
+
+    private func fullPlayer(_ track: Track) -> some View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button {
                         showNowPlaying = true
                     } label: {
                         HStack(spacing: 9) {
-                            ArtworkView(
-                                url: artworkURL ?? track.artworkURL,
-                                seed: track.title + track.artist,
-                                thumbnail: true
-                            )
-                            .id(track.id)
-                            .frame(width: 34, height: 34)
-                            .clipShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
-                            .overlay {
-                                ArtworkProgressRing(size: 36, cornerRadius: 11.5)
-                            }
-                            // The cover is the zoom source. The player grows out
-                            // of the small cover, not out of the whole pill.
-                            .modifier(
-                                MiniPlayerTransitionSource(
-                                    sourceID: transitionSourceID,
-                                    namespace: transitionNamespace
-                                )
-                            )
-                            .transition(.opacity)
+                            cover(track, size: 34, cornerRadius: 10.5, ring: true)
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(track.title)
@@ -76,6 +96,7 @@ struct MiniPlayer: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .motifBounce(tick: previousPulse)
                                     .frame(width: 30, height: 30)
+                                    .background { Circle().fill(Color.motifGlassHighlight) }
                                     .contentShape(Circle())
                                     .playerGlass(Circle(), interactive: true)
                             }
@@ -99,6 +120,7 @@ struct MiniPlayer: View {
                                         value: playBounce
                                     )
                                     .frame(width: 34, height: 34)
+                                    .background { Circle().fill(Color.motifGlassHighlight) }
                                     .contentShape(Circle())
                                     .playerGlass(Circle(), interactive: true)
                             }
@@ -115,6 +137,7 @@ struct MiniPlayer: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .motifBounce(tick: nextPulse)
                                     .frame(width: 30, height: 30)
+                                    .background { Circle().fill(Color.motifGlassHighlight) }
                                     .contentShape(Circle())
                                     .playerGlass(Circle(), interactive: true)
                             }
@@ -124,29 +147,110 @@ struct MiniPlayer: View {
                     }
                 }
                 .animation(MotifMotion.artwork, value: track.id)
-                .padding(.leading, 8)
-                .padding(.trailing, 8)
-                .frame(height: 46)
+                .padding(.horizontal, isFloating ? 8 : 10)
+                .frame(height: isFloating ? 46 : 50)
+                .frame(maxWidth: .infinity)
             }
-            .background(
-                Color.clear
-                    .playerGlass(Capsule())
-            )
+            .background {
+                if isFloating {
+                    Color.clear
+                        .playerGlass(Capsule())
+                }
+            }
             .contentShape(Capsule())
-            .task(id: track.id) {
-                // Drop the last song's resolved cover first so it can never
-                // flash when the mini player returns.
-                artworkURL = nil
-                await resolveArtwork(track)
-            }
-            .motifShadow(1.0)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 6)
+            .motifShadow(isFloating ? 1.0 : 0)
+            .padding(.horizontal, isFloating ? 20 : 0)
+            .padding(.bottom, isFloating ? 6 : 0)
             .transition(
-                .move(edge: .bottom)
-                    .combined(with: .opacity)
+                isFloating
+                    ? .move(edge: .bottom).combined(with: .opacity)
+                    : .opacity
             )
+    }
+
+    // MARK: - Inline (minimized tab bar)
+
+    private func inlinePlayer(_ track: Track) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                showNowPlaying = true
+            } label: {
+                HStack(spacing: 7) {
+                    cover(track, size: 26, cornerRadius: 7.5, ring: false)
+                    Text(track.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MotifPressStyle(scale: 0.97, opacity: 0.9))
+            .layoutPriority(1)
+            .accessibilityLabel("Open player")
+            .accessibilityIdentifier("mini.player")
+
+            Button {
+                playBounce = true
+                withAnimation(MotifMotion.control) {
+                    player.toggle()
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    playBounce = false
+                }
+            } label: {
+                PlayPauseGlyph(isPlaying: player.isPlaying, size: 13)
+                    .scaleEffect(playBounce ? 1.16 : 1)
+                    .animation(
+                        .spring(response: 0.22, dampingFraction: 0.55),
+                        value: playBounce
+                    )
+                    .frame(width: 26, height: 26)
+                    .background { Circle().fill(Color.motifGlassHighlight) }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PlayerControlPressStyle(scale: 0.93, pressedOpacity: 0.9, haptic: .medium))
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
         }
+        .frame(height: 34)
+        .padding(.horizontal, 4)
+        .animation(MotifMotion.artwork, value: track.id)
+        .transition(.opacity)
+    }
+
+    // MARK: - Cover
+
+    private func cover(
+        _ track: Track,
+        size: CGFloat,
+        cornerRadius: CGFloat,
+        ring: Bool
+    ) -> some View {
+        ArtworkView(
+            url: artworkURL ?? track.artworkURL,
+            seed: track.title + track.artist,
+            thumbnail: true
+        )
+        .id(track.id)
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay {
+            if ring {
+                ArtworkProgressRing(size: size + 2, cornerRadius: cornerRadius + 1)
+            }
+        }
+        // The cover is the zoom source. The player grows out of the small
+        // cover, not out of the whole pill. The clip keeps the snapshot
+        // painted and rounded while it scales, matching this cover's radius.
+        .modifier(
+            MiniPlayerTransitionSource(
+                sourceID: transitionSourceID,
+                namespace: transitionNamespace,
+                cornerRadius: cornerRadius
+            )
+        )
+        .transition(.opacity)
     }
 
     /// The mini player draws the catalog's own cover, since provider
@@ -1187,13 +1291,14 @@ private final class ThickTrackSlider: UISlider {
 private struct MiniPlayerTransitionSource: ViewModifier {
     let sourceID: String
     let namespace: Namespace.ID
+    var cornerRadius: CGFloat = 10.5
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.matchedTransitionSource(id: sourceID, in: namespace) { source in
                 source.clipShape(
-                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 )
             }
         } else {
