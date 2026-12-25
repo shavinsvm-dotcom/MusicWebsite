@@ -55,6 +55,15 @@ struct RootView: View {
 
     var body: some View {
         tabs
+            .modifier(
+                MiniPlayerHost(
+                    showNowPlaying: playerPresented,
+                    hasTrack: player.current != nil,
+                    player: player,
+                    transitionSourceID: playerTransitionID,
+                    transitionNamespace: playerTransition
+                )
+            )
             .transaction { transaction in
                 if DemoMode.isEnabled {
                     transaction.disablesAnimations = true
@@ -427,59 +436,56 @@ struct RootView: View {
     }
 
     private var forYouTab: some View {
-        CatalogView(showNowPlaying: playerPresented)
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.forYou.rawValue)",
-                transitionNamespace: playerTransition
-            ))
+        withMiniPlayer(CatalogView(showNowPlaying: playerPresented), tab: .forYou)
     }
 
     private var newReleasesTab: some View {
-        NewReleasesView(showNowPlaying: playerPresented)
-        .modifier(MiniPlayerInset(
-            showNowPlaying: playerPresented,
-            currentID: player.current?.id,
-            transitionSourceID: "now-playing-\(AppTab.newReleases.rawValue)",
-            transitionNamespace: playerTransition
-        ))
+        withMiniPlayer(NewReleasesView(showNowPlaying: playerPresented), tab: .newReleases)
     }
 
     private var podcastsTab: some View {
-        PodcastsView(
-            showNowPlaying: playerPresented,
-            showsDoneButton: false
+        withMiniPlayer(
+            PodcastsView(
+                showNowPlaying: playerPresented,
+                showsDoneButton: false
+            ),
+            tab: .podcasts
         )
-        .modifier(MiniPlayerInset(
-            showNowPlaying: playerPresented,
-            currentID: player.current?.id,
-            transitionSourceID: "now-playing-\(AppTab.podcasts.rawValue)",
-            transitionNamespace: playerTransition
-        ))
     }
 
     private var searchTab: some View {
-        SearchView(
-            showNowPlaying: playerPresented,
-            pendingQuery: $pendingSearch
-        )
-            .modifier(MiniPlayerInset(
+        withMiniPlayer(
+            SearchView(
                 showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.search.rawValue)",
-                transitionNamespace: playerTransition
-            ))
+                pendingQuery: $pendingSearch
+            ),
+            tab: .search
+        )
     }
 
     private var libraryTab: some View {
-        LibraryView(showNowPlaying: playerPresented)
-            .modifier(MiniPlayerInset(
-                showNowPlaying: playerPresented,
-                currentID: player.current?.id,
-                transitionSourceID: "now-playing-\(AppTab.library.rawValue)",
-                transitionNamespace: playerTransition
-            ))
+        withMiniPlayer(LibraryView(showNowPlaying: playerPresented), tab: .library)
+    }
+
+    /// iOS 26 shows one mini player inside the tab bar accessory, which the
+    /// system also folds into the minimized tab bar while scrolling. Older
+    /// versions keep one mini player inset per tab, as before.
+    @ViewBuilder
+    private func withMiniPlayer<Content: View>(_ content: Content, tab: AppTab) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            legacyMiniPlayer(content, tab: tab)
+        }
+    }
+
+    private func legacyMiniPlayer<Content: View>(_ content: Content, tab: AppTab) -> some View {
+        content.modifier(MiniPlayerInset(
+            showNowPlaying: playerPresented,
+            currentID: player.current?.id,
+            transitionSourceID: "now-playing-\(tab.rawValue)",
+            transitionNamespace: playerTransition
+        ))
     }
 
 }
@@ -522,4 +528,72 @@ private struct MiniPlayerInset: ViewModifier {
     /// Keep the mini player tight above the tab bar; the iOS 26 floating bar
     /// already contributes its own safe-area spacing.
     private var tabBarClearance: CGFloat { 0 }
+}
+
+/// Hosts the iOS 26 tab bar accessory mini player and lets the system
+/// minimize the tab bar buttons and the player together while scrolling.
+/// Older versions keep the per-tab mini player inset, so this does nothing.
+private struct MiniPlayerHost: ViewModifier {
+    @Binding var showNowPlaying: Bool
+    let hasTrack: Bool
+    let player: PlayerManager
+    let transitionSourceID: String
+    let transitionNamespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.1, *) {
+            // 26.1+ keeps an empty accessory as a blank pill, so show and hide
+            // it with isEnabled.
+            content
+                .tabViewBottomAccessory(isEnabled: hasTrack) {
+                    accessory
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else if #available(iOS 26.0, *) {
+            // 26.0 hides the accessory when its content is empty.
+            content
+                .tabViewBottomAccessory {
+                    if hasTrack {
+                        accessory
+                    }
+                }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    @available(iOS 26.0, *)
+    private var accessory: some View {
+        MiniPlayerBottomAccessory(
+            showNowPlaying: $showNowPlaying,
+            transitionSourceID: transitionSourceID,
+            transitionNamespace: transitionNamespace
+        )
+        .environmentObject(player)
+    }
+}
+
+/// The iOS 26 bottom accessory: the system provides the Liquid Glass capsule
+/// and tucks the player inline with the tab bar while it is minimized.
+@available(iOS 26.0, *)
+private struct MiniPlayerBottomAccessory: View {
+    @Binding var showNowPlaying: Bool
+    let transitionSourceID: String
+    let transitionNamespace: Namespace.ID
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        MiniPlayer(
+            showNowPlaying: $showNowPlaying,
+            transitionSourceID: transitionSourceID,
+            transitionNamespace: transitionNamespace,
+            presentation: placement == .inline ? .inline : .accessory
+        )
+    }
 }
